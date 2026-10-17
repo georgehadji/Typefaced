@@ -43,3 +43,19 @@ Source: [implementation plan](../implementation-plan.md) §0, §2 (principle 6),
 - **M1 exit criterion** (§14): a byte-stable UFO round-trip on the test corpus.
 - **Golden tests** of UFO round-trips on corpus fixtures (§12.1).
 - **Revisit** if other editors turn out to drop the `com.typefaced.*` keys in practice.
+
+## Amendment (M1 Step 9, 2026-10-17): what "byte-stable UFO round trip" means (gate G1)
+
+A byte-identical *first* save is not possible: a UFO 2 is upgraded to UFO 3, and other writers format plists differently. So the round trip is defined against norad 0.18.4 itself, for every UFO that `norad::Font::load` accepts:
+
+- **(a) No loss beyond norad.** The files `tf_io::save_ufo(tf_io::load_ufo(x))` writes are byte-identical to the files `norad::Font::save(norad::Font::load(x))` writes (norad's default `WriteOptions`). `tf-io` also writes the unknown top-level files of `x` back unchanged; norad drops them.
+- **(b) Fixpoint.** Loading and saving the output again gives byte-identical files.
+- **(c) Semantic.** norad loads the output equal (`PartialEq`) to `x`, apart from the `metainfo.plist` creator (every norad save writes its own).
+- **(d) Loss report.** A test compares the output with `x` (file set, plist key paths per file, XML comments) and prints every difference; the user accepts the list. Incremental save (M1 Step 12) adds: saving an unchanged project writes no file.
+
+Decisions taken with it:
+- **Shadow norad font (gate G10).** `tf-io` keeps the loaded `norad::Font` in a `UfoSession` and saves from a copy of it, so existing glyphs and layers keep their `.glif` file names and folder names; new ones get norad's default names.
+- **Plist keys keep norad's order**, not a sort of our own (M1 deviation 12).
+- **`public.objectLibs` that no object owns** (in `lib.plist` with no `fontinfo.plist`, or in a UFO 1/2) is dropped on load and listed by (d). norad already drops unmatched entries when `fontinfo.plist` exists, and it cannot save a font that still holds the key.
+- **Refused input:** XML comments inside `<glyph>` (`E_UFO_UNSUPPORTED_XML`, gate G3), binary-plist `Uid` values (`E_INVALID_FIELD`), links (symlinks, junctions) anywhere inside a UFO and names in `layercontents.plist`/`contents.plist` that are not plain single file names (`E_PATH_OUTSIDE_PROJECT`), and files over 16 MiB, UFOs over 512 MiB or layers over 100,000 glyphs (`E_LIMIT_EXCEEDED`). All of these are checked before norad parses anything.
+- **Atomic write, for folders:** norad writes `<target>.tf-tmp`, which replaces the target through `<target>.tf-old` (each rename retried 3 times, 100 ms apart, then undone). A load finishes or rolls back an interrupted swap.

@@ -42,6 +42,7 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | Running a command on a document; undo, redo, transactions | `crates/tf-engine/src/document.rs` → `reduce/mod.rs` (dispatch) → `reduce/<family>.rs` |
 | Sandboxes: fork, diff, three-way merge, discard | `crates/tf-engine/src/document.rs` → `sandbox.rs` (merge); the entity diff in `crates/tf-model/src/diff.rs`; DTOs in `crates/tf-commands/src/sandbox.rs` |
 | Domain model of a font project; where each norad field lives | `crates/tf-model/src/lib.rs` |
+| Loading and saving a UFO; checks on untrusted UFO folders | `crates/tf-io/src/ufo.rs`, `crates/tf-io/src/limits.rs` |
 | Boolean operations (remove overlap, union, intersection, difference) | `crates/tf-geometry/src/boolean.rs` (port) → `crates/tf-boolean/src/lib.rs` (linesweeper) |
 | Geometry kernel (hit testing, point edits) | `crates/tf-geometry/src/lib.rs` → `crates/tf-wasm/src/lib.rs` → `packages/geometry-wasm` |
 | UI code | `apps/desktop/src/` |
@@ -94,6 +95,10 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `crates/tf-geometry/` | [CONTEXT.md](crates/tf-geometry/CONTEXT.md) | Geometry kernel crate on packed outlines (domain layer) |
 | `crates/tf-geometry/benches/` | [CONTEXT.md](crates/tf-geometry/benches/CONTEXT.md) | Headless timing of the hit test |
 | `crates/tf-geometry/src/` | [CONTEXT.md](crates/tf-geometry/src/CONTEXT.md) | Hit testing and point edits |
+| `crates/tf-io/` | [CONTEXT.md](crates/tf-io/CONTEXT.md) | UFO adapter crate (adapter layer): norad ↔ `tf-model`, limits and path checks, shadow font, folder swap |
+| `crates/tf-io/src/` | [CONTEXT.md](crates/tf-io/src/CONTEXT.md) | Load and save, mapping, limits, errors |
+| `crates/tf-io/tests/` | [CONTEXT.md](crates/tf-io/tests/CONTEXT.md) | Fixture G1 tests, refused input, recovery; ignored corpus tests |
+| `crates/tf-io/tests/common/` | [CONTEXT.md](crates/tf-io/tests/common/CONTEXT.md) | Temp dirs and the G1 checks |
 | `crates/tf-model/` | [CONTEXT.md](crates/tf-model/CONTEXT.md) | Domain model crate (domain layer): font, glyph table, sources, designspace |
 | `crates/tf-model/benches/` | [CONTEXT.md](crates/tf-model/benches/CONTEXT.md) | Glyph-table and kerning budgets |
 | `crates/tf-model/src/` | [CONTEXT.md](crates/tf-model/src/CONTEXT.md) | Model types, glyph table, invariant checks, entity diff, proptest generators |
@@ -344,6 +349,18 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   ├── src/
 │   │   │   ├── boolean.rs
 │   │   │   └── lib.rs
+│   │   └── Cargo.toml
+│   ├── tf-io/
+│   │   ├── src/
+│   │   │   ├── error.rs
+│   │   │   ├── lib.rs
+│   │   │   ├── limits.rs
+│   │   │   ├── mapping.rs
+│   │   │   └── ufo.rs
+│   │   ├── tests/
+│   │   │   ├── common/mod.rs
+│   │   │   ├── corpus.rs
+│   │   │   └── ufo.rs
 │   │   └── Cargo.toml
 │   ├── tf-model/
 │   │   ├── benches/

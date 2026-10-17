@@ -1,0 +1,27 @@
+[package]
+name = "tf-io"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "UFO adapter: lossless load and save between norad and tf-model (implementation plan §5.17, ADR-0005)"
+
+[package.metadata.typefaced]
+layer = "adapter"
+
+[dependencies]
+# `object-libs` gives an object a lib (`replace_lib`); it pulls `uuid` (v4), which norad
+# only calls when an object with a lib has no identifier (tf-model forbids that).
+norad = { workspace = true, features = ["object-libs"] }
+plist = { workspace = true }
+tf-model = { path = "../tf-model" }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+# Only to check that every `IoError::code` is a `tf_commands::ErrorCode` (the plan's edges for
+# tf-io are tf-model and tf-ports, so it is not a normal dependency).
+tf-commands = { path = "../tf-commands" }
+
+[lints]
+workspace = true

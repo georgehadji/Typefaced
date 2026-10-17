@@ -68,6 +68,26 @@ jobs:
         if: github.event_name == 'push'
         run: pnpm --filter @typefaced/desktop tauri build --debug --no-bundle
 
+  # UFO round trip (gate G1) on the downloaded corpus (gate G7). Builds only tf-io and xtask.
+  corpus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tests/corpus/.cache
+          key: corpus-${{ hashFiles('tests/corpus/manifest.toml') }}
+      # Skips entries whose digest already matches the cache.
+      - run: cargo xtask corpus fetch
+      # Release build: the debug run of 77 UFOs is several times slower.
+      - run: cargo test -p tf-io --release --locked -- --ignored --nocapture
+
   # License and coverage gates. They never build the desktop crate, so no WebKitGTK.
   gates:
     runs-on: ubuntu-latest
