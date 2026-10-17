@@ -3,6 +3,8 @@
 
 #![allow(dead_code)] // Each test binary uses a different subset.
 
+pub mod rich;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -247,4 +249,23 @@ fn plist_keys(bytes: &[u8]) -> BTreeSet<String> {
         }
     }
     out
+}
+
+/// Creates a directory link (a junction on Windows, a symlink elsewhere). Without one a test
+/// is skipped locally but fails in CI, so a green CI run proves the link checks.
+pub fn link_dir(target: &Path, link: &Path) -> bool {
+    #[cfg(windows)]
+    let made = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .output()
+        .is_ok_and(|out| out.status.success());
+    #[cfg(not(windows))]
+    let made = std::os::unix::fs::symlink(target, link).is_ok();
+    assert!(
+        made || std::env::var_os("CI").is_none(),
+        "CI must allow directory links"
+    );
+    made
 }

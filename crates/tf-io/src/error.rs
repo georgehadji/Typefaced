@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 /// A failed load or save. Every message names the file or folder involved.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum IoError {
     /// A file could not be read or written, or norad could not read the UFO.
     #[error("{}: {message}", path.display())]
@@ -35,6 +36,7 @@ pub enum IoError {
 
 impl IoError {
     /// The stable error code (implementation plan §10.1).
+    #[must_use]
     pub fn code(&self) -> &'static str {
         match self {
             Self::Io { .. } => "E_IO",

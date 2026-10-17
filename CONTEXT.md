@@ -358,8 +358,11 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── mapping.rs
 │   │   │   └── ufo.rs
 │   │   ├── tests/
-│   │   │   ├── common/mod.rs
+│   │   │   ├── common/
+│   │   │   │   ├── mod.rs
+│   │   │   │   └── rich.rs
 │   │   │   ├── corpus.rs
+│   │   │   ├── edits.rs
 │   │   │   └── ufo.rs
 │   │   └── Cargo.toml
 │   ├── tf-model/

@@ -554,12 +554,12 @@ pub(crate) fn font_from_norad(ufo: &norad::Font) -> Result<(Font, BTreeMap<Layer
         .iter()
         .map(|l| (l.id, l.name.clone()))
         .collect();
+    let ids: Vec<LayerId> = source.layers.iter().map(|l| l.id).collect();
     let mut font = Font::new(SourceId(0), source).map_err(|e| MappingError(e.to_string()))?;
 
     // One model glyph per name, holding its `.glif` of every layer.
     let mut glyphs: BTreeMap<&str, Glyph> = BTreeMap::new();
-    for (index, layer) in ufo.iter_layers().enumerate() {
-        let id = LayerId(index as u32); // fits: checked above
+    for (&id, layer) in ids.iter().zip(ufo.iter_layers()) {
         for g in layer.iter() {
             let place = format!("glyph {} in layer {}", g.name(), layer.name());
             let data = within(&place, glyph_layer_from(g))?;
@@ -668,20 +668,40 @@ fn sync_layers(
     for name in stale {
         shadow.layers.remove(&name);
     }
+    let rename = |shadow: &mut norad::Font, from: &str, to: &str| {
+        shadow
+            .layers
+            .rename_layer(from, to, false)
+            .map_err(|e| MappingError(format!("layer {from} -> {to}: {e}")))
+    };
+    // Two phases through temporary names, so swaps (a↔b) and chains (a→b, b→c) work.
+    let renames: Vec<(String, &str, String)> = source
+        .layers
+        .iter()
+        .filter_map(|l| {
+            previous
+                .get(&l.id)
+                .filter(|old| old.as_str() != l.name.as_str())
+                .map(|old| (old.clone(), l.name.as_str()))
+        })
+        .enumerate()
+        .map(|(i, (old, wanted))| (old, wanted, format!("tf-io.renaming.{i}")))
+        .collect();
+    for (old, _, temporary) in &renames {
+        rename(shadow, old, temporary)?;
+    }
+    for (_, wanted, temporary) in &renames {
+        rename(shadow, temporary, wanted)?;
+    }
+    // ponytail: norad forgets the loaded layer folder names (its `path_set` starts empty), so
+    // a new layer whose default folder name equals an existing, oddly named folder fails at
+    // save with `E_SAVE_FAILED`; no M1 command adds layers.
     for layer in &source.layers {
-        let wanted = layer.name.as_str();
-        match previous.get(&layer.id) {
-            Some(old) if old != wanted => shadow
+        if !previous.contains_key(&layer.id) {
+            shadow
                 .layers
-                .rename_layer(old, wanted, false)
-                .map_err(|e| MappingError(format!("layer {wanted}: {e}")))?,
-            Some(_) => {}
-            None => {
-                shadow
-                    .layers
-                    .new_layer(wanted)
-                    .map_err(|e| MappingError(format!("layer {wanted}: {e}")))?;
-            }
+                .new_layer(&layer.name)
+                .map_err(|e| MappingError(format!("layer {}: {e}", layer.name)))?;
         }
     }
     Ok(())
