@@ -242,15 +242,14 @@ fn walk(
     Ok(())
 }
 
-/// The names in a folder, exactly as the file system lists them.
+/// The names in a folder, exactly as the file system lists them. A non-UTF-8 name comes back
+/// lossy (with U+FFFD): it is still listed as unlisted, and a plist naming the lossy form
+/// makes norad open a file that does not exist, which fails the load.
 fn entries(dir: &Path) -> Result<BTreeSet<String>, IoError> {
     let mut out = BTreeSet::new();
     for entry in std::fs::read_dir(dir).map_err(|e| IoError::io(dir, &e))? {
         let entry = entry.map_err(|e| IoError::io(dir, &e))?;
-        // A non-UTF-8 name cannot be named by a plist, so it is never looked up.
-        if let Ok(name) = entry.file_name().into_string() {
-            out.insert(name);
-        }
+        out.insert(entry.file_name().to_string_lossy().into_owned());
     }
     Ok(out)
 }
@@ -451,6 +450,24 @@ mod tests {
         for file in files {
             std::fs::write(dir.join("glyphs").join(file), "<glyph/>").unwrap();
         }
+    }
+
+    #[test]
+    fn unlisted_layer_files_are_returned_even_with_non_unicode_names() {
+        let dir = scratch("unlisted");
+        write_glyphs(&dir, &["a.glif"]);
+        std::fs::write(dir.join("glyphs/layerinfo.plist"), plist("<dict/>")).unwrap();
+        std::fs::write(dir.join("glyphs/stray.glif"), "x").unwrap();
+        let mut expected = vec!["glyphs/stray.glif".to_owned()];
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStringExt;
+            let name = std::ffi::OsString::from_wide(&[0xD800, u16::from(b'x')]);
+            std::fs::write(dir.join("glyphs").join(name), "x").unwrap();
+            expected.push("glyphs/\u{FFFD}x".to_owned());
+        }
+        assert_eq!(check_ufo(&dir, LIMITS).unwrap(), expected);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn roomy() -> Limits {
