@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use norad::error::FontLoadError;
 use tf_model::{Font, LayerId, Name};
 
 use crate::IoError;
@@ -37,6 +38,17 @@ pub struct UfoSession {
     /// Relative path → bytes, read at load so a save-as or a changed source folder cannot
     /// lose them.
     extra_files: BTreeMap<PathBuf, Arc<[u8]>>,
+    unlisted_files: Vec<String>,
+}
+
+impl UfoSession {
+    /// Entries of layer folders that `contents.plist` does not list, as `/`-separated paths
+    /// relative to the UFO (`glyphs/stray.glif`). norad ignores them, so the next save drops
+    /// them; the caller reports them as losses (G1(d)). Empty after a save.
+    #[must_use]
+    pub fn unlisted_files(&self) -> &[String] {
+        &self.unlisted_files
+    }
 }
 
 impl std::fmt::Debug for UfoSession {
@@ -46,6 +58,7 @@ impl std::fmt::Debug for UfoSession {
             .field("layers", &self.layer_names)
             .field("glyphs", &self.shadow.glyph_count())
             .field("extra_files", &self.extra_files.keys().collect::<Vec<_>>())
+            .field("unlisted_files", &self.unlisted_files.len())
             .finish()
     }
 }
@@ -58,7 +71,7 @@ pub fn load_ufo(path: &Path) -> Result<(Font, UfoSession), IoError> {
 
 pub(crate) fn load_with(path: &Path, limits: Limits) -> Result<(Font, UfoSession), IoError> {
     recover(path)?;
-    limits::check_ufo(path, limits)?;
+    let unlisted_files = limits::check_ufo(path, limits)?;
     let mut shadow = norad::Font::load(path).map_err(|e| load_error(path, &e))?;
     // norad moves `public.objectLibs` onto font guidelines only while it reads
     // `fontinfo.plist`. Without one (or in a UFO 1/2) the key stays in the lib, owned by no
@@ -72,6 +85,7 @@ pub(crate) fn load_with(path: &Path, limits: Limits) -> Result<(Font, UfoSession
             shadow,
             layer_names,
             extra_files,
+            unlisted_files,
         },
     ))
 }
@@ -147,6 +161,7 @@ pub(crate) fn save_with(
     swap_into_place(&tmp, path, rename).map_err(failed)?;
     session.shadow = shadow;
     session.layer_names = layer_names;
+    session.unlisted_files.clear();
     Ok(())
 }
 
@@ -314,15 +329,22 @@ fn invalid(path: &Path, MappingError(message): MappingError) -> IoError {
 }
 
 /// Maps a norad load error. A `.glif` that fails to parse and holds `<!--` after the start of
-/// `<glyph` is the G3 case (norad accepts comments before `<glyph>`).
-fn load_error(path: &Path, error: &norad::error::FontLoadError) -> IoError {
-    if let norad::error::FontLoadError::Layer { source, .. } = error
+/// `<glyph` is the G3 case (norad accepts comments before `<glyph>`); a folder or
+/// `features.fea` norad cannot read is `E_IO`; anything else is `E_UFO_MALFORMED`.
+fn load_error(path: &Path, error: &FontLoadError) -> IoError {
+    if let FontLoadError::Layer { source, .. } = error
         && let norad::error::LayerLoadError::Glyph { path: glif, .. } = source.as_ref()
         && std::fs::read(glif).is_ok_and(|bytes| comment_inside_glyph(&bytes))
     {
         return IoError::UnsupportedXml { path: glif.clone() };
     }
-    IoError::io(path, error)
+    match error {
+        FontLoadError::AccessUfoDir(_) | FontLoadError::FeatureFile(_) => IoError::io(path, error),
+        _ => IoError::Malformed {
+            path: path.to_path_buf(),
+            message: chain(error),
+        },
+    }
 }
 
 fn comment_inside_glyph(bytes: &[u8]) -> bool {

@@ -159,6 +159,53 @@ fn a_comment_inside_a_glyph_is_refused_naming_the_file() {
 }
 
 #[test]
+fn a_ufo_norad_cannot_parse_is_malformed() {
+    let scratch = TempDir::new("malformed");
+    for (file, from, to) in [
+        ("glyphs/A_.glif", "<outline>", "<outline><bogus"),
+        ("fontinfo.plist", "<dict>", "<dict><key>unitsPerEm</key>"),
+        (
+            "metainfo.plist",
+            "<integer>3</integer>",
+            "<integer>99</integer>",
+        ),
+    ] {
+        let input = scratch.join(&format!("in-{}.ufo", file.len() + to.len()));
+        copy_dir(&min_ufo(), &input);
+        let path = input.join(file);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains(from), "{file}");
+        std::fs::write(&path, text.replacen(from, to, 1)).unwrap();
+        assert_code(load_ufo(&input), "E_UFO_MALFORMED", "in-");
+    }
+}
+
+#[test]
+fn files_a_layer_folder_does_not_list_are_dropped_and_reported() {
+    let scratch = TempDir::new("unlisted");
+    let input = scratch.join("in.ufo");
+    copy_dir(&min_ufo(), &input);
+    std::fs::write(input.join("glyphs/stray.glif"), b"not listed").unwrap();
+    std::fs::create_dir(input.join("glyphs/sub")).unwrap();
+    std::fs::write(input.join("glyphs/sub/x.txt"), b"x").unwrap();
+    let (font, mut session) = load_ufo(&input).unwrap();
+    assert_eq!(
+        session.unlisted_files(),
+        ["glyphs/stray.glif", "glyphs/sub"]
+    );
+    // After a save the session describes the written folder, which has none.
+    save_ufo(&font, &mut session, &scratch.join("out.ufo")).unwrap();
+    assert!(session.unlisted_files().is_empty());
+    let work = scratch.join("work");
+    std::fs::create_dir(&work).unwrap();
+    let report = check_g1(&input, &work);
+    for path in ["glyphs/stray.glif", "glyphs/sub"] {
+        let line = format!("{path}: in a layer folder but not in contents.plist, dropped");
+        assert!(report.losses.contains(&line), "{:?}", report.losses);
+    }
+}
+
+#[test]
 fn a_file_over_the_size_limit_is_refused_before_parsing() {
     let scratch = TempDir::new("limit");
     let input = scratch.join("in.ufo");

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum IoError {
-    /// A file could not be read or written, or norad could not read the UFO.
+    /// A file or folder could not be read or written.
     #[error("{}: {message}", path.display())]
     Io { path: PathBuf, message: String },
     /// A file, the whole UFO or a layer is over a limit (checked before parsing).
@@ -26,6 +26,10 @@ pub enum IoError {
     /// A `.glif` file holds XML comments inside `<glyph>` (gate G3).
     #[error("{}: XML comments inside a glyph are not supported", path.display())]
     UnsupportedXml { path: PathBuf },
+    /// The UFO does not parse: a broken plist or `.glif`, a missing required file, an
+    /// unsupported format version.
+    #[error("{}: {message}", path.display())]
+    Malformed { path: PathBuf, message: String },
     /// A value the model or norad does not accept.
     #[error("{}: {message}", path.display())]
     InvalidField { path: PathBuf, message: String },
@@ -43,6 +47,7 @@ impl IoError {
             Self::LimitExceeded { .. } => "E_LIMIT_EXCEEDED",
             Self::PathOutsideProject { .. } => "E_PATH_OUTSIDE_PROJECT",
             Self::UnsupportedXml { .. } => "E_UFO_UNSUPPORTED_XML",
+            Self::Malformed { .. } => "E_UFO_MALFORMED",
             Self::InvalidField { .. } => "E_INVALID_FIELD",
             Self::SaveFailed { .. } => "E_SAVE_FAILED",
         }
@@ -102,6 +107,13 @@ mod tests {
             (
                 IoError::UnsupportedXml { path: path() },
                 "E_UFO_UNSUPPORTED_XML",
+            ),
+            (
+                IoError::Malformed {
+                    path: path(),
+                    message: "m".into(),
+                },
+                "E_UFO_MALFORMED",
             ),
             (
                 IoError::InvalidField {

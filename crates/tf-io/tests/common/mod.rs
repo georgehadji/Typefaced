@@ -106,6 +106,7 @@ pub fn check_g1(input: &Path, scratch: &Path) -> G1Report {
     // tf-io save of a tf-io load.
     let first = scratch.join("tf-first.ufo");
     let (font, mut session) = load_ufo(input).unwrap();
+    let unlisted = session.unlisted_files().to_vec();
     save_ufo(&font, &mut session, &first).unwrap();
     let first_files = files(&first);
 
@@ -162,6 +163,17 @@ pub fn check_g1(input: &Path, scratch: &Path) -> G1Report {
 
     // (d) loss report: output against input.
     report.losses = loss_report(&input_files, &first_files);
+    for path in unlisted {
+        assert!(
+            !first_files
+                .keys()
+                .any(|k| k == &path || k.starts_with(&format!("{path}/"))),
+            "unlisted {path} was written"
+        );
+        report.losses.push(format!(
+            "{path}: in a layer folder but not in contents.plist, dropped"
+        ));
+    }
     if creator.0 != creator.1 {
         report.losses.push(format!(
             "metainfo.plist: creator {:?} -> {:?}",

@@ -66,11 +66,14 @@ pub(crate) const NORAD_ENTRIES: &[&str] = &[
 
 const LAYER_CONTENTS: &str = "layercontents.plist";
 const CONTENTS: &str = "contents.plist";
+const LAYER_INFO: &str = "layerinfo.plist";
 
 /// Checks a UFO folder: not a link and no links inside, sizes, counts and depth within the
 /// limits, plain names in `data/` and `images/`, and every layer folder and `.glif` name an
-/// existing entry of its folder, used once.
-pub(crate) fn check_ufo(root: &Path, limits: Limits) -> Result<(), IoError> {
+/// existing entry of its folder, used once. Returns the entries of layer folders that
+/// `contents.plist` does not list (`glyphs/stray.glif`): norad ignores them, so a save drops
+/// them.
+pub(crate) fn check_ufo(root: &Path, limits: Limits) -> Result<Vec<String>, IoError> {
     let meta = std::fs::symlink_metadata(root).map_err(|e| IoError::io(root, &e))?;
     if meta.file_type().is_symlink() {
         return Err(outside(
@@ -117,6 +120,7 @@ pub(crate) fn check_ufo(root: &Path, limits: Limits) -> Result<(), IoError> {
         }
     }
     let mut used = BTreeSet::new();
+    let mut unlisted = Vec::new();
     for dir in &layer_dirs {
         checked_entry(&layers_file, dir, &top, &mut used)?;
         let folder = root.join(dir);
@@ -135,11 +139,18 @@ pub(crate) fn check_ufo(root: &Path, limits: Limits) -> Result<(), IoError> {
             });
         }
         let mut files = BTreeSet::new();
-        for (_, file) in glyphs {
-            checked_entry(&contents, &file, &names, &mut files)?;
+        for (_, file) in &glyphs {
+            checked_entry(&contents, file, &names, &mut files)?;
         }
+        let listed: BTreeSet<&str> = glyphs.iter().map(|(_, file)| file.as_str()).collect();
+        unlisted.extend(
+            names
+                .iter()
+                .filter(|n| !listed.contains(n.as_str()) && *n != CONTENTS && *n != LAYER_INFO)
+                .map(|n| format!("{dir}/{n}")),
+        );
     }
-    Ok(())
+    Ok(unlisted)
 }
 
 #[derive(Default)]
@@ -247,11 +258,14 @@ fn entries(dir: &Path) -> Result<BTreeSet<String>, IoError> {
 /// The `(key, string)` pairs of a plist that must be a dictionary of strings
 /// (`contents.plist`) or an array of two-string arrays (`layercontents.plist`).
 fn string_pairs(path: &Path) -> Result<Vec<(String, String)>, IoError> {
-    let invalid = |message: &str| IoError::InvalidField {
+    let invalid = |message: &str| IoError::Malformed {
         path: path.to_path_buf(),
         message: message.to_owned(),
     };
-    let value = plist::Value::from_file(path).map_err(|e| IoError::io(path, &e))?;
+    let value = plist::Value::from_file(path).map_err(|e| IoError::Malformed {
+        path: path.to_path_buf(),
+        message: crate::error::chain(&e),
+    })?;
     match value {
         plist::Value::Dictionary(dict) => dict
             .into_iter()
@@ -592,10 +606,12 @@ mod tests {
             let _ = std::fs::remove_file(dir.join("layercontents.plist"));
             std::fs::write(dir.join(file), plist(body)).unwrap();
             let error = check_ufo(&dir, LIMITS).unwrap_err();
-            assert_eq!(error.code(), "E_INVALID_FIELD", "{body}: {error}");
+            assert_eq!(error.code(), "E_UFO_MALFORMED", "{body}: {error}");
         }
         std::fs::write(dir.join("layercontents.plist"), "not a plist").unwrap();
-        assert_eq!(check_ufo(&dir, LIMITS).unwrap_err().code(), "E_IO");
+        let error = check_ufo(&dir, LIMITS).unwrap_err();
+        assert_eq!(error.code(), "E_UFO_MALFORMED");
+        assert!(error.to_string().contains("layercontents.plist"), "{error}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
