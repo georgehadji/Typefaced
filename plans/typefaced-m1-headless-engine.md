@@ -47,7 +47,7 @@ After that, M2 (build pipeline) can start.
 | 8 | Engine actor and command journal | 7, 9 | strongest | 1.5 d | DONE (#25) |
 | 9 | `tf-io`: UFO read and write, corpus round trip | 1 | strongest | 2 d | DONE (#21) |
 | 10 | `tf-io`: designspace and multi-master projects | 9 | strongest | 1.5 d | DONE (#26) |
-| 11 | `tf-io`: the `.typefaced` package | 10 | default | 1.5 d | TODO |
+| 11 | `tf-io`: the `.typefaced` package | 10 | default | 1.5 d | DONE (#27) |
 | 12 | `tf-io`: incremental save and external-change guard | 7, 10 | default | 1.5 d | TODO |
 | 13 | Document commands, repository port and `tf-cli` | 8, 11, 12 | default | 1.5 d | TODO |
 | 14 | M1 exit review and handoff | all | strongest | 0.5 d | TODO |
