@@ -10,5 +10,9 @@ description = "Ports: the traits the engine calls and adapters implement (implem
 [package.metadata.typefaced]
 layer = "application"
 
+[dependencies]
+# `FontRepository` loads and saves model fonts (M1 Step 13).
+tf-model = { path = "../tf-model" }
+
 [lints]
 workspace = true

@@ -59,6 +59,12 @@ impl FileJournal {
 }
 
 impl JournalStore for FileJournal {
+    fn clear(&mut self) -> io::Result<()> {
+        self.file.set_len(0)?;
+        self.file.seek(SeekFrom::Start(0))?;
+        self.file.sync_data()
+    }
+
     fn append(&mut self, line: &[u8]) -> io::Result<()> {
         // One write per line, so a crash tears at most the last one.
         let mut record = Vec::with_capacity(line.len() + 1);

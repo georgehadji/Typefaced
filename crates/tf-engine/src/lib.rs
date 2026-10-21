@@ -23,6 +23,7 @@
 pub mod ctx;
 pub mod document;
 pub mod engine;
+mod files;
 pub mod history;
 pub mod journal;
 mod map;
@@ -33,7 +34,7 @@ mod sandbox;
 
 pub use ctx::{ExecCtx, Origin, Revision, TxnId};
 pub use document::{DocState, Document, Outcome};
-pub use engine::{DocHandle, Engine, EngineEvent};
+pub use engine::{Created, DocHandle, Engine, EngineEvent};
 pub use history::{CoalesceKey, DEFAULT_CAP, History};
 pub use journal::{JournalError, MemoryJournal, replay};
 pub use reduce::{Event, Reduced, Touched, reduce};

@@ -32,6 +32,7 @@ mod journal;
 mod limits;
 mod mapping;
 mod package;
+mod repository;
 mod ufo;
 
 pub use designspace::{DesignspaceSession, MAX_SOURCES, load_designspace, save_designspace};
@@ -44,4 +45,5 @@ pub use package::{
     FORMAT_VERSION, MAX_COMPRESSION_RATIO, MAX_PACKAGE_BYTES, MAX_PACKAGE_ENTRIES, PackageSession,
     RATIO_FREE_BYTES, load_package, save_package,
 };
+pub use repository::Repository;
 pub use ufo::{UfoSession, load_ufo, save_ufo};

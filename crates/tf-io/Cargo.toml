@@ -19,10 +19,10 @@ tf-model = { path = "../tf-model" }
 # The `JournalStore` port that `FileJournal` implements (M1 Step 8).
 tf-ports = { path = "../tf-ports" }
 thiserror = { workspace = true }
-# Package manifest and project id check (M1 Step 11, G5); Step 13 adds `uuid`'s `v4`.
+# Package manifest; `uuid` checks a project id and makes new ones (`v4`, M1 Steps 11, 13).
 serde = { workspace = true }
 serde_json = { workspace = true }
-uuid = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
 # `deflate-flate2-zlib-rs` alone: deflate through flate2 + zlib-rs (already in the lock),
 # without zopfli and the other backends that `deflate` and the defaults pull.
 zip = { workspace = true, features = ["deflate-flate2-zlib-rs"] }

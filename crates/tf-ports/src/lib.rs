@@ -1,8 +1,13 @@
 //! Ports: the traits the application layer calls and adapters implement (implementation
 //! plan §5.10). M1 holds only the ports it needs (M1 deviation 7): [`JournalStore`]
-//! (Step 8); `FontRepository` comes in Step 13. No engine type appears here.
+//! (Step 8) and [`FontRepository`] (Step 13). No engine type appears here; model types
+//! (`tf_model::Font`) do.
 
 use std::io;
+
+mod repository;
+
+pub use repository::{FontRepository, Format, Loaded, PortError, SessionId};
 
 /// An append-only store of opaque lines: the command journal of one document (ADR-0003).
 /// The engine writes one serialized entry per line and parses them itself; the store never
@@ -17,6 +22,9 @@ pub trait JournalStore: Send {
     /// Every complete line, in append order. A torn last line (a crash during `append`) is
     /// dropped.
     fn read_all(&self) -> io::Result<Vec<Vec<u8>>>;
+
+    /// Removes every line, durably: the engine starts a new journal after a save.
+    fn clear(&mut self) -> io::Result<()>;
 }
 
 /// The complete lines of a journal's bytes, for stores that keep `line\n` records. The `\n`

@@ -4494,6 +4494,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tf-cli"
+version = "0.1.0"
+dependencies = [
+ "norad",
+ "serde_json",
+ "tf-commands",
+ "tf-engine",
+ "tf-io",
+]
+
+[[package]]
 name = "tf-commands"
 version = "0.1.0"
 dependencies = [
@@ -4573,6 +4584,9 @@ dependencies = [
 [[package]]
 name = "tf-ports"
 version = "0.1.0"
+dependencies = [
+ "tf-model",
+]
 
 [[package]]
 name = "tf-wasm"

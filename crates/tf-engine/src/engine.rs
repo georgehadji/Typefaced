@@ -10,7 +10,12 @@
 //! Readers call [`DocHandle::snapshot`]: one `ArcSwap::load`, no lock and no message.
 //! The actor fills [`ExecCtx::at_ms`] from its clock, so coalescing and the journal see
 //! the time the call ran. The thread ends when the last handle is dropped.
+//!
+//! File commands (M1 Step 13): [`Engine::create`] runs `doc.new` and `doc.open`; the actor
+//! runs `doc.save`, `doc.saveAs` and `doc.close` itself ([`crate::files`]), through the
+//! engine's [`FontRepository`], without a journal record: a save starts a new journal.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -22,10 +27,11 @@ use tf_commands::query::SandboxId;
 use tf_commands::sandbox::{ChangeSelection, ChangeSet, MergeReport};
 use tf_commands::{Command, CommandError, ErrorCode, Patch};
 use tf_model::Font;
-use tf_ports::JournalStore;
+use tf_ports::{FontRepository, JournalStore, SessionId};
 
 use crate::ctx::{ExecCtx, Revision, TxnId};
 use crate::document::{DocState, Document, Outcome};
+use crate::files::{self, Files};
 use crate::journal::{self, FORMAT, Header, JournalError, Op, Record, Reply};
 use crate::patch;
 use crate::reduce::Event;
@@ -51,6 +57,17 @@ pub enum EngineEvent {
 /// Opens documents, each on its own actor thread.
 pub struct Engine {
     clock: Clock,
+    repository: Option<Arc<dyn FontRepository>>,
+}
+
+/// A document [`Engine::create`] made.
+#[derive(Debug)]
+pub struct Created {
+    pub handle: DocHandle,
+    /// What the load accepted but the user should know, one line each.
+    pub warnings: Vec<String>,
+    /// Opened from a newer format: `doc.save` refuses it.
+    pub read_only: bool,
 }
 
 impl Default for Engine {
@@ -69,7 +86,60 @@ impl Engine {
     pub fn with_clock(clock: impl Fn() -> u64 + Send + Sync + 'static) -> Self {
         Self {
             clock: Arc::new(clock),
+            repository: None,
         }
+    }
+
+    /// This engine with `repository` for the file commands (`doc.open`, `doc.save`, …).
+    #[must_use]
+    pub fn with_repository(mut self, repository: Arc<dyn FontRepository>) -> Self {
+        self.repository = Some(repository);
+        self
+    }
+
+    /// Runs `doc.new` or `doc.open` and opens the document with a new journal in `store`
+    /// (which must be empty). Any other command is refused (`E_INVALID_FIELD`): it needs a
+    /// document, so it goes to [`DocHandle::execute`].
+    pub fn create(
+        &self,
+        command: &Command,
+        store: Box<dyn JournalStore>,
+    ) -> Result<Created, CommandError> {
+        let (font, source, warnings, read_only, session) = match command {
+            Command::DocNew(p) => (files::template(p.template)?, None, Vec::new(), false, None),
+            Command::DocOpen(p) => {
+                let repository = self.repository.as_ref().ok_or_else(files::no_repository)?;
+                let loaded = repository.load(&p.path).map_err(files::port_error)?;
+                (
+                    loaded.font,
+                    Some(p.path.clone()),
+                    loaded.warnings,
+                    loaded.read_only,
+                    Some(loaded.session),
+                )
+            }
+            other => {
+                return Err(CommandError::new(
+                    ErrorCode::InvalidField,
+                    format!(
+                        "{} needs an open document; only doc.new and doc.open create one",
+                        other.id().as_str()
+                    ),
+                ));
+            }
+        };
+        let journal_error = |e: JournalError| CommandError::new(ErrorCode::Io, e.to_string());
+        let opened = self.open_with(font, source, store, session, read_only);
+        if opened.is_err()
+            && let (Some(repository), Some(session)) = (&self.repository, session)
+        {
+            repository.close(session);
+        }
+        Ok(Created {
+            handle: opened.map_err(journal_error)?,
+            warnings,
+            read_only,
+        })
     }
 
     /// Opens `font` at revision 0 and starts a journal in `store` whose header names
@@ -79,7 +149,18 @@ impl Engine {
         &self,
         font: Font,
         source: Option<String>,
+        store: Box<dyn JournalStore>,
+    ) -> Result<DocHandle, JournalError> {
+        self.open_with(font, source, store, None, false)
+    }
+
+    fn open_with(
+        &self,
+        font: Font,
+        source: Option<String>,
         mut store: Box<dyn JournalStore>,
+        session: Option<SessionId>,
+        read_only: bool,
     ) -> Result<DocHandle, JournalError> {
         if !store.read_all()?.is_empty() {
             return Err(JournalError::NotEmpty);
@@ -87,11 +168,19 @@ impl Engine {
         let document = Document::new(font);
         let header = Header {
             format: FORMAT,
-            source,
+            source: source.clone(),
             revision: document.state().revision,
         };
         journal::write(store.as_mut(), &header)?;
-        self.spawn(document, store)
+        let files = Files {
+            repository: self.repository.clone(),
+            session,
+            path: source,
+            read_only,
+            saved: document.state().font.clone(),
+            closed: false,
+        };
+        self.spawn(document, store, files)
     }
 
     /// Replays the journal in `store` on `initial` (the font as loaded from the header's
@@ -103,6 +192,14 @@ impl Engine {
         mut store: Box<dyn JournalStore>,
     ) -> Result<DocHandle, JournalError> {
         let lines = store.read_all()?;
+        let files = Files {
+            repository: self.repository.clone(),
+            session: None,
+            path: None,
+            read_only: false,
+            saved: initial.clone(),
+            closed: false,
+        };
         let replayed = journal::replay(initial, &lines)?;
         if let Some((txn, _)) = replayed.rolled_back {
             let record = Record {
@@ -112,13 +209,18 @@ impl Engine {
             };
             journal::write(store.as_mut(), &record)?;
         }
-        self.spawn(replayed.document, store)
+        let files = Files {
+            path: replayed.header.source.clone(),
+            ..files
+        };
+        self.spawn(replayed.document, store, files)
     }
 
     fn spawn(
         &self,
         document: Document,
         store: Box<dyn JournalStore>,
+        files: Files,
     ) -> Result<DocHandle, JournalError> {
         let current = Arc::new(ArcSwap::new(Arc::clone(document.state())));
         let journaled = Arc::new(AtomicBool::new(true));
@@ -131,6 +233,7 @@ impl Engine {
             clock: Arc::clone(&self.clock),
             current: Arc::clone(&current),
             subscribers: Vec::new(),
+            files,
         };
         thread::Builder::new()
             .name("tf-document".to_owned())
@@ -303,6 +406,7 @@ struct Actor {
     clock: Clock,
     current: Arc<ArcSwap<DocState>>,
     subscribers: Vec<Sender<EngineEvent>>,
+    files: Files,
 }
 
 impl Actor {
@@ -314,7 +418,12 @@ impl Actor {
                     let _ = reply.send(self.call(op));
                 }
                 Message::Diff { sandbox, reply } => {
-                    let _ = reply.send(self.document.diff(sandbox));
+                    let diff = if self.files.closed {
+                        Err(files::closed())
+                    } else {
+                        self.document.diff(sandbox)
+                    };
+                    let _ = reply.send(diff);
                 }
                 Message::Subscribe { reply } => {
                     // Unbounded: a subscriber that stops reading grows its queue, but the
@@ -325,9 +434,35 @@ impl Actor {
                 }
             }
         }
+        // Every handle is gone without `doc.close`: free the session (a package's work
+        // folder) all the same.
+        if let (Some(repository), Some(session)) =
+            (&self.files.repository, self.files.session.take())
+        {
+            repository.close(session);
+        }
     }
 
     fn call(&mut self, op: Op) -> Result<Reply, CommandError> {
+        if self.files.closed {
+            return Err(files::closed());
+        }
+        if let Op::Command {
+            txn,
+            sandbox,
+            command,
+            ..
+        } = &op
+            && files::is_file_command(command)
+        {
+            if txn.is_some() || sandbox.is_some() || self.document.transaction().is_some() {
+                return Err(CommandError::new(
+                    ErrorCode::TransactionOpen,
+                    "file commands run outside transactions and sandboxes",
+                ));
+            }
+            return self.file_command(command).map(Reply::Outcome);
+        }
         let at_ms = (self.clock)();
         let before = Arc::clone(self.document.state());
         let reply = journal::apply(&mut self.document, &op, at_ms)?;
@@ -351,6 +486,127 @@ impl Actor {
             }
         }
         Ok(reply)
+    }
+
+    /// `doc.save`, `doc.saveAs` and `doc.close` ([`crate::files`]).
+    fn file_command(&mut self, command: &Command) -> Result<Outcome, CommandError> {
+        let state = Arc::clone(self.document.state());
+        let repository = self
+            .files
+            .repository
+            .clone()
+            .ok_or_else(files::no_repository);
+        match command {
+            Command::DocSave(_) => {
+                if self.files.read_only {
+                    return Err(CommandError::new(
+                        ErrorCode::ReadOnly,
+                        "the document was opened from a newer format; use doc.saveAs",
+                    ));
+                }
+                let session = self.files.session.ok_or_else(|| {
+                    let message = if self.files.path.is_some() {
+                        // A recovered document: its file was never opened in the repository.
+                        "the document's file is not open in the repository; use doc.saveAs"
+                    } else {
+                        "the document has no file yet; use doc.saveAs"
+                    };
+                    CommandError::new(ErrorCode::InvalidField, message)
+                })?;
+                repository?
+                    .save(session, &state.font, false)
+                    .map_err(files::port_error)?;
+                self.saved(&state);
+            }
+            Command::DocSaveAs(p) => {
+                // A newer format's file is never rewritten in this build's format.
+                if self.files.read_only
+                    && self
+                        .files
+                        .path
+                        .as_deref()
+                        .is_some_and(|path| files::same_path(path, &p.path))
+                {
+                    return Err(CommandError::new(
+                        ErrorCode::ReadOnly,
+                        "the document was opened from a newer format; save it elsewhere",
+                    ));
+                }
+                let repository = repository?;
+                let session = repository
+                    .save_as(
+                        self.files.session,
+                        &state.font,
+                        files::format(p.format),
+                        &p.path,
+                        p.overwrite,
+                    )
+                    .map_err(files::port_error)?;
+                if let Some(old) = self.files.session.replace(session)
+                    && old != session
+                {
+                    repository.close(old);
+                }
+                self.files.path = Some(p.path.clone());
+                self.files.read_only = false;
+                self.saved(&state);
+            }
+            Command::DocClose(p) => {
+                if !p.discard && state.font != self.files.saved {
+                    return Err(CommandError::new(
+                        ErrorCode::UnsavedChanges,
+                        "the document has unsaved changes; save it or close with discard",
+                    ));
+                }
+                if let (Ok(repository), Some(session)) = (repository, self.files.session.take()) {
+                    repository.close(session);
+                }
+                // Nothing in the journal is worth recovering any more: the document is
+                // saved, or its changes were discarded.
+                if let Some(store) = self.journal.as_mut() {
+                    let _ = store.clear();
+                }
+                self.files.closed = true;
+            }
+            other => {
+                return Err(CommandError::new(
+                    ErrorCode::InvalidField,
+                    format!(
+                        "{} creates a document; call Engine::create",
+                        other.id().as_str()
+                    ),
+                ));
+            }
+        }
+        Ok(Outcome {
+            revision: state.revision,
+            events: Vec::new(),
+            touched: BTreeSet::new(),
+        })
+    }
+
+    /// After a successful save: `state` is the new saved state, and the journal starts over
+    /// from it, naming the saved file.
+    fn saved(&mut self, state: &Arc<DocState>) {
+        self.files.saved = state.font.clone();
+        let Some(store) = self.journal.as_mut() else {
+            return;
+        };
+        let header = Header {
+            format: FORMAT,
+            source: self.files.path.clone(),
+            revision: state.revision,
+        };
+        let restarted = store
+            .clear()
+            .and_then(|()| journal::write(store.as_mut(), &header));
+        if let Err(error) = restarted {
+            self.journal = None;
+            self.journaled.store(false, Ordering::Release);
+            self.broadcast(EngineEvent::JournalFailed {
+                message: error.to_string(),
+            });
+        }
     }
 
     fn record(&mut self, record: &Record) {
@@ -587,6 +843,10 @@ mod tests {
         fn read_all(&self) -> io::Result<Vec<Vec<u8>>> {
             Ok(Vec::new())
         }
+
+        fn clear(&mut self) -> io::Result<()> {
+            Ok(())
+        }
     }
 
     /// A store whose second flush waits for `release`, after telling `entered`.
@@ -612,6 +872,10 @@ mod tests {
 
         fn read_all(&self) -> io::Result<Vec<Vec<u8>>> {
             Ok(Vec::new())
+        }
+
+        fn clear(&mut self) -> io::Result<()> {
+            Ok(())
         }
     }
 

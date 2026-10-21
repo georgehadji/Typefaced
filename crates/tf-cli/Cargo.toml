@@ -1,0 +1,31 @@
+[package]
+name = "tf-cli"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "typefaced: the headless command line over the engine (implementation plan §5.18)"
+
+[package.metadata.typefaced]
+layer = "driver"
+
+[[bin]]
+# The desktop binary is `typefaced-desktop`, so the names do not clash.
+name = "typefaced"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = { workspace = true }
+tf-commands = { path = "../tf-commands" }
+tf-engine = { path = "../tf-engine" }
+# Only to build the repository the engine is given (the composition root); the CLI never
+# calls tf-io's load or save functions (AGENTS.md: no back doors).
+tf-io = { path = "../tf-io" }
+
+[dev-dependencies]
+# The convert test compares the round-tripped UFO with the fixture as norad reads both.
+norad = { workspace = true }
+
+[lints]
+workspace = true
