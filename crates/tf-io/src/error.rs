@@ -36,6 +36,13 @@ pub enum IoError {
     /// Saving failed; the target on disk is unchanged.
     #[error("saving {} failed: {message}", path.display())]
     SaveFailed { path: PathBuf, message: String },
+    /// A `.typefaced` package is not a zip, has no valid manifest, or holds entries the
+    /// format does not allow (outside its layout, colliding names).
+    #[error("{}: {message}", path.display())]
+    PackageInvalid { path: PathBuf, message: String },
+    /// The document opened read-only (a newer package format) and cannot be saved.
+    #[error("{}: {message}", path.display())]
+    ReadOnly { path: PathBuf, message: String },
 }
 
 impl IoError {
@@ -50,6 +57,8 @@ impl IoError {
             Self::Malformed { .. } => "E_UFO_MALFORMED",
             Self::InvalidField { .. } => "E_INVALID_FIELD",
             Self::SaveFailed { .. } => "E_SAVE_FAILED",
+            Self::PackageInvalid { .. } => "E_PACKAGE_INVALID",
+            Self::ReadOnly { .. } => "E_READ_ONLY",
         }
     }
 
@@ -128,6 +137,20 @@ mod tests {
                     message: "m".into(),
                 },
                 "E_SAVE_FAILED",
+            ),
+            (
+                IoError::PackageInvalid {
+                    path: path(),
+                    message: "m".into(),
+                },
+                "E_PACKAGE_INVALID",
+            ),
+            (
+                IoError::ReadOnly {
+                    path: path(),
+                    message: "m".into(),
+                },
+                "E_READ_ONLY",
             ),
         ];
         for (error, code) in cases {

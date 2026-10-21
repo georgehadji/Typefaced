@@ -34,6 +34,10 @@ smallvec = "1"
 # tauri-specta is a release candidate: specta must match its exact version.
 specta = { version = "=2.0.0-rc.25", features = ["derive"] }
 thiserror = "2"
+# The project id of a `.typefaced` package (M1 Step 11, G5).
+uuid = "1"
+# The `.typefaced` package (M1 Step 11): tf-io turns on the deflate backend only.
+zip = { version = "=9.0.3", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

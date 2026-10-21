@@ -5,16 +5,18 @@ Crate `tf-io`, layer `adapter`: the anti-corruption layer between norad 0.18.4 a
 it. It checks untrusted UFOs before norad parses them, maps them to the model following the
 inventory table in `tf-model`'s crate docs, keeps the loaded `norad::Font` as a shadow so
 saves keep glyph file names (gate G10), and saves through a temporary sibling folder. It loads and saves designspace projects (one model font, a source per UFO, the
-designspace file kept byte for byte unless it changed). It also
+designspace file kept byte for byte unless it changed), and reads and writes the `.typefaced`
+package (a zip checked as untrusted input, extracted into a caller's work folder, written
+deterministically). It also
 keeps a document's command journal in a file (`FileJournal`, the `tf-ports` port). Up:
 [crates/CONTEXT.md](../CONTEXT.md).
 
 | File | What it does |
 |---|---|
-| `Cargo.toml` | Crate manifest: `norad` with its `object-libs` feature (pulls `uuid`), `plist` (reads `layercontents.plist` and `contents.plist` before norad), `tf-model`, `tf-ports` (`JournalStore`), `thiserror`; the `journal` bench (no harness); `tf-commands` as a dev-dependency only (a test checks every error code against `ErrorCode`) |
+| `Cargo.toml` | Crate manifest: `norad` with its `object-libs` feature (pulls `uuid`), `plist` (reads `layercontents.plist` and `contents.plist` before norad), `tf-model`, `tf-ports` (`JournalStore`), `thiserror`; `zip` 9.0.3 with only `deflate-flate2-zlib-rs`, `serde`/`serde_json` (the package manifest) and `uuid` (checks the project id); the `journal` bench (no harness); `tf-commands` as a dev-dependency only (a test checks every error code against `ErrorCode`) |
 
 | Subfolder | Context |
 |---|---|
 | `benches/` | [CONTEXT.md](benches/CONTEXT.md): journal append + sync timing |
-| `src/` | [CONTEXT.md](src/CONTEXT.md): UFO and designspace load and save, mapping, limits, errors, the journal file |
-| `tests/` | [CONTEXT.md](tests/CONTEXT.md): fixture tests (G1 on `min.ufo` and a rich UFO, G10, refused input, swap recovery) and the ignored corpus tests |
+| `src/` | [CONTEXT.md](src/CONTEXT.md): UFO, designspace and package load and save, mapping, limits, errors, the journal file |
+| `tests/` | [CONTEXT.md](tests/CONTEXT.md): fixture tests (G1 on `min.ufo` and a rich UFO, G10, refused input, swap recovery, designspace projects, packages) and the ignored corpus tests |
