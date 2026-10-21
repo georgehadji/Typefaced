@@ -67,6 +67,12 @@ Build the WASM kernel, then the frontend, before any cargo command: the frontend
 | Test corpus (downloaded, not committed) | `cargo xtask corpus fetch` · `cargo xtask corpus verify` |
 | Corpus-backed compiler tests (after `corpus fetch`) | `cargo test -p tf-compile -- --ignored` |
 | CLI: summary or conversion of a `.ufo`, `.designspace` or `.typefaced` (the output extension picks the format) | `cargo run -p tf-cli -- info <path> [--json]` · `cargo run -p tf-cli -- convert <input> <output> [--force]` |
+| Corpus-backed `tf-io` tests: G1 round trip of every corpus UFO and designspace, full-load timing (after `corpus fetch`) | `cargo test -p tf-io --release -- --ignored --nocapture` |
+| Corpus-backed boolean regression (after `corpus fetch`) | `cargo test -p tf-boolean -- --ignored --nocapture` |
+| Model benchmarks (glyph table, kerning; 50 µs gates) | `cargo bench -p tf-model` |
+| Engine gates (commit p95 < 8 ms; memory) | `cargo bench -p tf-engine --bench commit` · `cargo bench -p tf-engine --bench memory` |
+| Boolean timings (no budget) | `cargo bench -p tf-boolean` |
+| Journal append + sync timing | `cargo bench -p tf-io --bench journal` |
 | Compile a source to TTF or OTF (the output extension picks the format; OTF from `.ufo` only) | `cargo run --release -p tf-compile --example compile -- <input> <out.ttf or out.otf>` |
 | Check a built font (needs fontTools and `pip install --user opentype-sanitizer`) | `python -m ots <font>` · `ttx -l <font>` · `ttx -t "CFF " -o <out.ttx> <font.otf>` |
 | AI client tests | `pnpm --filter @typefaced/ai test` |
@@ -79,7 +85,9 @@ Build the WASM kernel, then the frontend, before any cargo command: the frontend
 GitHub Actions (`.github/workflows/ci.yml`) runs on every PR and on pushes to `main`:
 - `windows` (windows-latest): the invariants in order: install, WASM build, frontend build, fmt, clippy,
   clippy and `bench::` tests with the `bench` feature,
-  tests, bindings diff, `pnpm lint && pnpm typecheck && pnpm test:ci` (TS coverage >= 80%),
+  tests, the model benchmarks and the engine commit and memory gates, bindings diff, `pnpm lint && pnpm typecheck && pnpm test:ci` (TS coverage >= 80%),
   `cargo xtask check-deps`, no API keys, clean tree. On `main` also the debug app build.
+- `corpus` (ubuntu-latest): `cargo xtask corpus fetch` (cached), then
+  `cargo test -p tf-io --release -- --ignored --nocapture` (the G1 round trip on the corpus).
 - `gates` (ubuntu-latest): `cargo deny check`, `cargo xtask licenses-npm`,
   `cargo xtask context check`, `cargo xtask coverage`. It never builds the desktop crate.

@@ -396,6 +396,8 @@ pub enum Provenance { Drawn, Traced { source: AssetId }, Generated { recipe: Rec
 - Serde round-trip tests.
 - Target coverage ≥ 90%.
 
+**M1 outcome (2026-10-21).** As built, a `Font` holds one source per UFO, each with its own font info, lib, groups, kerning (`imbl::OrdMap`, in norad's write order) and features. Glyphs live in a `GlyphTable` on `imbl::Vector<Arc<Glyph>>` with tombstones, and the per-master data (`GlyphLayer`: width, code points, contours, components, anchors, lib) sits in each glyph's layer map. The model has no serde yet (the journal stores commands), and the `BooleanEngine` trait lives in `tf-geometry`. Line coverage 99.76%. See the M1 plan's deviations 3, 5 and 6 and [m1-exit.md](milestones/m1-exit.md).
+
 ### 5.2 `tf-geometry` — geometry kernel (native and WASM)
 
 **Responsibility.** All the curve mathematics:
@@ -661,6 +663,8 @@ This is what lets the AI create whole glyph sets reliably (§6.6).
 | `FontInstaller` | Windows per-user install | macOS/Linux |
 | `Clock`, `IdGen` | system | fakes in tests |
 
+**M1 outcome (2026-10-21).** `tf-ports` holds `JournalStore` (append, flush, read, clear) and `FontRepository` (`load`, `save` with `force`, `save_as` to a format with `overwrite`, `close`). The engine holds only a `SessionId`, and errors carry the stable code as text. The crate depends on `tf-model`. `BooleanEngine` is in `tf-geometry`, and there is no `Clock` port: time is an `ExecCtx` input. M1 plan deviations 2, 6, 7 and 22.
+
 ### 5.11 `tf-commands` — the API contract
 
 **Responsibility.** The single, versioned catalogue of commands (mutations) and queries (reads). It is used by the UI, the AI agent, the MCP server, the CLI and future scripting. It holds types and metadata only, no logic.
@@ -743,6 +747,8 @@ pub struct ExecCtx { pub origin: Origin /* User | Ai{session} | Mcp{client} | Cl
   - merge(all) equals applying the sandbox's commands to the base when nothing conflicts.
 - Journal replay tests and concurrency tests.
 - Coverage ≥ 90%.
+
+**M1 outcome (2026-10-21).** The engine is synchronous: one `std::thread` actor per document with an `mpsc` mailbox and blocking calls, snapshots through `ArcSwap`, and events in revision order. There is no async runtime; the desktop will call it through `spawn_blocking`. The journal is JSON lines through `JournalStore`, appended and synced before a change is published; replay rolls back an open transaction. `doc.new` and `doc.open` run on `Engine::create`; `doc.save`, `doc.saveAs` and `doc.close` run on the actor through `FontRepository`, outside the journal (a save starts it again). The commit gate is p95 0.29 ms at 5,000 points against 8 ms. M1 plan deviations 1, 2, 17, 18 and 22.
 
 ### 5.13 `tf-build` + `tf-compile` — export pipeline
 
@@ -930,6 +936,16 @@ Every finding carries an explanation and, where possible, a quick-fix command.
 - limits on glyph count, component recursion depth, SVG size and nesting;
 - SVG external references disabled;
 - every import runs under a timeout.
+
+**M1 outcome (2026-10-21).** `tf-io` is the anti-corruption layer over norad 0.18.4:
+- untrusted UFOs are checked before norad parses them (sizes, counts, links, the names in `layercontents.plist` and `contents.plist`);
+- XML comments inside `<glyph>` refuse the UFO (`E_UFO_UNSUPPORTED_XML`, gate G3);
+- a shadow `norad::Font` keeps glyph file and layer folder names (gate G10), and saves go through a temporary sibling and a folder swap;
+- designspace files keep their loaded bytes (M7 needs a lossless writer);
+- saving in place is incremental, and in-memory stamps refuse to overwrite files another program changed (`E_EXTERNAL_CHANGE`);
+- the `.typefaced` package and `Repository`, the `FontRepository` adapter, live here too.
+
+There is no parse-time limit, because norad cannot be interrupted. M1 plan deviations 8, 12, 19, 20 and 21; ADR-0005 amendments.
 
 ### 5.18 `tf-ai-host`, `tf-mcp`, `tf-platform`, `tf-cli` and the desktop shell
 
@@ -1380,6 +1396,14 @@ Other editors preserve these keys without understanding them.
 - Stable ordering everywhere: `IndexMap`, sorted plist keys, canonical number formatting.
 - Saving an unchanged project produces **no diff**, which matters for git users and for the build cache.
 
+**M1 outcome (2026-10-21).**
+- Key order follows norad's writer, not sorted plist keys: byte stability is defined against norad (gate G1).
+- Saving an unchanged project writes nothing at all, and a one-glyph edit rewrites one `.glif`.
+- `.typefaced` (gate G5): `manifest.json` is `{formatVersion, appVersion, projectId, entry}`; a single-UFO project stores only `masters/<name>.ufo`; entries are deflated except PNG, JPEG and zip, sorted, with a fixed timestamp, so an unchanged save gives the same bytes; reading enforces name, size, count and ratio limits.
+- The recovery folder comes with M4; M1 journals go where the caller says.
+
+ADR-0005 amendments (Steps 9–12); M1 plan deviations 12, 19, 20 and 21.
+
 ---
 
 ## 10. Cross-cutting concerns
@@ -1616,7 +1640,7 @@ gantt
 | R13 | Claude API or OpenRouter API changes | Medium / Medium | Official SDK; app-side model routes in one place; eval regression suite; re-verify with the `claude-api` skill and OpenRouter's API reference each quarter; the egress allowlists make every new API feature a deliberate change |
 | R14 | Legal status of AI-generated designs; OFL rules | Low / High | Provenance; own recipes; Reserved Font Name checks; legal review before launch |
 | R15 | OpenRouter as a second party (added after Spike 4) | Medium / Medium | Prompts and font data go to whichever upstream provider OpenRouter selects; its availability and pricing also matter (it reserves credit for the full `max_tokens`). Controls: the user's OpenRouter privacy settings, now; whether to send `provider` data-collection or ZDR preferences is an open user decision; the `LlmClient` port keeps the provider swappable (ADR-009, accepted risk 3) |
-| R16 | Untrusted UFO input through norad (added after Spikes 1 and 5) | Medium / Medium | Two quick-xml advisories (RUSTSEC-2026-0194 and RUSTSEC-2026-0195) reach us through norad 0.18.4; they are ignored in `deny.toml` because the impact is denial of service on a crafted file. Remove the ignores when norad moves to quick-xml ≥ 0.41. Add limits on file size and parse time in `tf-io`. norad also rejects XML comments inside `<glyph>`, so the M1 UFO reader must decide how to handle them |
+| R16 | Untrusted UFO input through norad (added after Spikes 1 and 5) | Medium / Medium | Two quick-xml advisories (RUSTSEC-2026-0194 and RUSTSEC-2026-0195) reach us through norad 0.18.4; they are ignored in `deny.toml` because the impact is denial of service on a crafted file. Remove the ignores when norad moves to quick-xml ≥ 0.41. Add limits on file size and parse time in `tf-io`. norad also rejects XML comments inside `<glyph>`, so the M1 UFO reader must decide how to handle them. **M1 (2026-10-21):** `tf-io` checks size, count, depth, links and plist names before norad parses; there is no parse-time limit (M1 deviation 8); XML comments in `<glyph>` refuse the UFO (gate G3). norad 0.19.2 (2026-10-12) depends on quick-xml 0.42: moving to it in M2 lets `deny.toml` drop both ignores, after a G1 corpus re-run |
 
 ---
 
@@ -1768,6 +1792,8 @@ LGPL is excluded as the default so the policy stays simple.
 
 **Not added.** libpng-2.0 and IJG are permissive but not on the list. They would be needed only if the Skia fallback of the boolean engine (§5.2) is ever adopted with the prebuilt Skia binaries.
 
+**M1:** no licence was added, and `deny.toml` is unchanged. `imbl` (MPL-2.0) is used unmodified, under *Allowed with conditions*.
+
 **Enforcement.** `cargo-deny` (`deny.toml`) and `cargo xtask licenses-npm` run in every PR (CI job `gates`). The `allow` list in `deny.toml` is the single list for Rust and npm. The third-party notices are generated per release (§11.3); that generator does not exist yet.
 
 ---
@@ -1838,3 +1864,6 @@ Use these for every change, especially when an AI assistant writes the code. The
 | 2026-10-14 | §15 | R3, R10 and R13 updated; R15 (OpenRouter as a second party) and R16 (untrusted UFO input through norad) added; R9 corrected to the pinned `=2.0.0-rc.25` | Spikes 1, 3, 4 and 5; Step 2 |
 | 2026-10-14 | Appendix B | `Apache-2.0 WITH LLVM-exception` added to the allowed list (`Unlicense` was already there); M0 additions listed; libpng-2.0 and IJG noted as not added; enforcement names `cargo xtask licenses-npm` | `deny.toml`; M0 Steps 3.1 and 9.2 |
 | 2026-10-21 | §7.2 | Packed point flags gain an open bit (`8`) on the first point of an open contour (a UFO `move` point), so open contours survive the packed form | M1 Step 6, M1 deviation 16 |
+| 2026-10-21 | §5.1, §5.10, §5.12, §5.17, §9 | M1 outcome notes: per-source font data; the ports as built (`JournalStore`, `FontRepository`); the synchronous actor and the file commands; `tf-io` as built (checks, shadow font, incremental save, external-change guard, package); deterministic output against norad | M1 Steps 1–13; `docs/milestones/m1-exit.md` |
+| 2026-10-21 | §15 | R16: the M1 limits and gate G3; norad 0.19.2 with quick-xml 0.42 | M1 Steps 9 and 14 |
+| 2026-10-21 | Appendix B | M1 added no licence | M1 Step 14 |
