@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "File adapter: lossless UFO load and save between norad and tf-model (implementation plan §5.17, ADR-0005), and the command journal file"
+description = "File adapter: lossless UFO and designspace load and save between norad and tf-model (implementation plan §5.17, ADR-0005), the .typefaced package, and the command journal file"
 
 [package.metadata.typefaced]
 layer = "adapter"
@@ -19,6 +19,13 @@ tf-model = { path = "../tf-model" }
 # The `JournalStore` port that `FileJournal` implements (M1 Step 8).
 tf-ports = { path = "../tf-ports" }
 thiserror = { workspace = true }
+# Package manifest and project id check (M1 Step 11, G5); Step 13 adds `uuid`'s `v4`.
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+# `deflate-flate2-zlib-rs` alone: deflate through flate2 + zlib-rs (already in the lock),
+# without zopfli and the other backends that `deflate` and the defaults pull.
+zip = { workspace = true, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
 # Only to check that every `IoError::code` is a `tf_commands::ErrorCode` (the plan's edges for

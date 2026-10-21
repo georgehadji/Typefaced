@@ -10,6 +10,9 @@
 //! - [`load_designspace`] and [`save_designspace`] do the same for a designspace and every UFO
 //!   it names, as one model font; the designspace file keeps its loaded bytes unless the
 //!   designspace changed (M1 deviation 19).
+//! - [`load_package`] and [`save_package`] read and write a `.typefaced` package (a zip,
+//!   gate G5): its entries are checked as untrusted input and extracted into a work folder
+//!   the caller gives, then the project inside loads as above; a save is deterministic.
 //! - [`FileJournal`] keeps a document's command journal in a file (the `JournalStore` port
 //!   of `tf-ports`, M1 Step 8).
 //! - Errors are [`IoError`]s with stable codes ([`IoError::code`]).
@@ -23,6 +26,7 @@ mod error;
 mod journal;
 mod limits;
 mod mapping;
+mod package;
 mod ufo;
 
 pub use designspace::{DesignspaceSession, MAX_SOURCES, load_designspace, save_designspace};
@@ -30,5 +34,9 @@ pub use error::IoError;
 pub use journal::FileJournal;
 pub use limits::{
     MAX_FILE_BYTES, MAX_GLYPHS_PER_LAYER, MAX_UFO_BYTES, check_name, check_relative_path,
+};
+pub use package::{
+    FORMAT_VERSION, MAX_COMPRESSION_RATIO, MAX_PACKAGE_BYTES, MAX_PACKAGE_ENTRIES, PackageSession,
+    RATIO_FREE_BYTES, load_package, save_package,
 };
 pub use ufo::{UfoSession, load_ufo, save_ufo};

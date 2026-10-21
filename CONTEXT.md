@@ -366,6 +366,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── lib.rs
 │   │   │   ├── limits.rs
 │   │   │   ├── mapping.rs
+│   │   │   ├── package.rs
 │   │   │   └── ufo.rs
 │   │   ├── tests/
 │   │   │   ├── common/
@@ -374,6 +375,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── corpus.rs
 │   │   │   ├── designspace.rs
 │   │   │   ├── edits.rs
+│   │   │   ├── package.rs
 │   │   │   └── ufo.rs
 │   │   └── Cargo.toml
 │   ├── tf-model/
