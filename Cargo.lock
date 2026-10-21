@@ -63,6 +63,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
+name = "arc-swap"
+version = "1.9.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "380962b3d93b99642e50b9febf72c071e97e8b32d86eae9cf4ef582bb960ae6e"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
 name = "archery"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4503,11 +4512,15 @@ dependencies = [
 name = "tf-engine"
 version = "0.1.0"
 dependencies = [
+ "arc-swap",
  "proptest",
+ "serde",
  "serde_json",
  "tf-commands",
  "tf-geometry",
  "tf-model",
+ "tf-ports",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -4526,6 +4539,7 @@ dependencies = [
  "plist",
  "tf-commands",
  "tf-model",
+ "tf-ports",
  "thiserror 2.0.21",
 ]
 
@@ -4539,6 +4553,10 @@ dependencies = [
  "smallvec",
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "tf-ports"
+version = "0.1.0"
 
 [[package]]
 name = "tf-wasm"

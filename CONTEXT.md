@@ -40,6 +40,7 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | AI egress: API key storage, request policy, streaming proxy | `crates/tf-ai-host/src/` → `apps/desktop/src-tauri/src/ai.rs` |
 | AI client in the webview (SDK, custom fetch, tools) | `packages/ai/src/` |
 | Running a command on a document; undo, redo, transactions | `crates/tf-engine/src/document.rs` → `reduce/mod.rs` (dispatch) → `reduce/<family>.rs` |
+| The document actor: threads, snapshots, events; the command journal and its replay | `crates/tf-engine/src/engine.rs` → `journal.rs`; the port in `crates/tf-ports/src/lib.rs`; the file store in `crates/tf-io/src/journal.rs` |
 | Sandboxes: fork, diff, three-way merge, discard | `crates/tf-engine/src/document.rs` → `sandbox.rs` (merge); the entity diff in `crates/tf-model/src/diff.rs`; DTOs in `crates/tf-commands/src/sandbox.rs` |
 | Domain model of a font project; where each norad field lives | `crates/tf-model/src/lib.rs` |
 | Loading and saving a UFO; checks on untrusted UFO folders | `crates/tf-io/src/ufo.rs`, `crates/tf-io/src/limits.rs` |
@@ -86,22 +87,25 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `crates/tf-compile/examples/` | [CONTEXT.md](crates/tf-compile/examples/CONTEXT.md) | Timing programs for Spikes 1 and 2 |
 | `crates/tf-compile/tests/` | [CONTEXT.md](crates/tf-compile/tests/CONTEXT.md) | Fixture, corpus, designspace 5 and OTF tests |
 | `crates/tf-compile/tests/data/` | [CONTEXT.md](crates/tf-compile/tests/data/CONTEXT.md) | Input files for the tests |
-| `crates/tf-engine/` | [CONTEXT.md](crates/tf-engine/CONTEXT.md) | Document engine crate (application layer): reducers, history, transactions, sandboxes |
+| `crates/tf-engine/` | [CONTEXT.md](crates/tf-engine/CONTEXT.md) | Document engine crate (application layer): reducers, history, transactions, sandboxes, the document actor and its journal |
 | `crates/tf-engine/benches/` | [CONTEXT.md](crates/tf-engine/benches/CONTEXT.md) | Commit gate and memory budgets |
 | `crates/tf-engine/benches/common/` | [CONTEXT.md](crates/tf-engine/benches/common/CONTEXT.md) | Fonts and edits the engine benches share |
 | `crates/tf-engine/proptest-regressions/` | [CONTEXT.md](crates/tf-engine/proptest-regressions/CONTEXT.md) | Failure seeds that proptest replays |
-| `crates/tf-engine/src/` | [CONTEXT.md](crates/tf-engine/src/CONTEXT.md) | Document, history, execution context, DTO mapping, patches, sandbox merge |
+| `crates/tf-engine/src/` | [CONTEXT.md](crates/tf-engine/src/CONTEXT.md) | Document, actor, journal, history, execution context, DTO mapping, patches, sandbox merge |
 | `crates/tf-engine/src/reduce/` | [CONTEXT.md](crates/tf-engine/src/reduce/CONTEXT.md) | Reducer dispatch, one file per command family |
 | `crates/tf-geometry/` | [CONTEXT.md](crates/tf-geometry/CONTEXT.md) | Geometry kernel crate on packed outlines (domain layer) |
 | `crates/tf-geometry/benches/` | [CONTEXT.md](crates/tf-geometry/benches/CONTEXT.md) | Headless timing of the hit test |
 | `crates/tf-geometry/src/` | [CONTEXT.md](crates/tf-geometry/src/CONTEXT.md) | Hit testing and point edits |
-| `crates/tf-io/` | [CONTEXT.md](crates/tf-io/CONTEXT.md) | UFO adapter crate (adapter layer): norad ↔ `tf-model`, limits and path checks, shadow font, folder swap |
-| `crates/tf-io/src/` | [CONTEXT.md](crates/tf-io/src/CONTEXT.md) | Load and save, mapping, limits, errors |
+| `crates/tf-io/` | [CONTEXT.md](crates/tf-io/CONTEXT.md) | File adapter crate (adapter layer): norad ↔ `tf-model`, limits and path checks, shadow font, folder swap; the journal file |
+| `crates/tf-io/benches/` | [CONTEXT.md](crates/tf-io/benches/CONTEXT.md) | Journal append + sync timing |
+| `crates/tf-io/src/` | [CONTEXT.md](crates/tf-io/src/CONTEXT.md) | Load and save, mapping, limits, errors, the journal file |
 | `crates/tf-io/tests/` | [CONTEXT.md](crates/tf-io/tests/CONTEXT.md) | Fixture G1 tests, refused input, recovery; ignored corpus tests |
 | `crates/tf-io/tests/common/` | [CONTEXT.md](crates/tf-io/tests/common/CONTEXT.md) | Temp dirs and the G1 checks |
 | `crates/tf-model/` | [CONTEXT.md](crates/tf-model/CONTEXT.md) | Domain model crate (domain layer): font, glyph table, sources, designspace |
 | `crates/tf-model/benches/` | [CONTEXT.md](crates/tf-model/benches/CONTEXT.md) | Glyph-table and kerning budgets |
 | `crates/tf-model/src/` | [CONTEXT.md](crates/tf-model/src/CONTEXT.md) | Model types, glyph table, invariant checks, entity diff, proptest generators |
+| `crates/tf-ports/` | [CONTEXT.md](crates/tf-ports/CONTEXT.md) | Ports crate (application layer): `JournalStore` |
+| `crates/tf-ports/src/` | [CONTEXT.md](crates/tf-ports/src/CONTEXT.md) | The port traits |
 | `crates/tf-wasm/` | [CONTEXT.md](crates/tf-wasm/CONTEXT.md) | WebAssembly facade crate over `tf-geometry` (driver layer) |
 | `crates/tf-wasm/src/` | [CONTEXT.md](crates/tf-wasm/src/CONTEXT.md) | The exported WASM functions |
 | `docs/` | [CONTEXT.md](docs/CONTEXT.md) | Research, implementation plan |
@@ -337,7 +341,9 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   │   └── structure.rs
 │   │   │   ├── ctx.rs
 │   │   │   ├── document.rs
+│   │   │   ├── engine.rs
 │   │   │   ├── history.rs
+│   │   │   ├── journal.rs
 │   │   │   ├── lib.rs
 │   │   │   ├── map.rs
 │   │   │   ├── patch.rs
@@ -351,8 +357,10 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   └── lib.rs
 │   │   └── Cargo.toml
 │   ├── tf-io/
+│   │   ├── benches/journal.rs
 │   │   ├── src/
 │   │   │   ├── error.rs
+│   │   │   ├── journal.rs
 │   │   │   ├── lib.rs
 │   │   │   ├── limits.rs
 │   │   │   ├── mapping.rs
@@ -383,6 +391,9 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── table.rs
 │   │   │   ├── testing.rs
 │   │   │   └── validate.rs
+│   │   └── Cargo.toml
+│   ├── tf-ports/
+│   │   ├── src/lib.rs
 │   │   └── Cargo.toml
 │   └── tf-wasm/
 │       ├── src/lib.rs

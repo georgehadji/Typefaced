@@ -1,0 +1,43 @@
+//! Ports: the traits the application layer calls and adapters implement (implementation
+//! plan §5.10). M1 holds only the ports it needs (M1 deviation 7): [`JournalStore`]
+//! (Step 8); `FontRepository` comes in Step 13. No engine type appears here.
+
+use std::io;
+
+/// An append-only store of opaque lines: the command journal of one document (ADR-0003).
+/// The engine writes one serialized entry per line and parses them itself; the store never
+/// looks inside a line.
+pub trait JournalStore: Send {
+    /// Appends one line. `line` holds no newline; the store adds the separator.
+    fn append(&mut self, line: &[u8]) -> io::Result<()>;
+
+    /// Makes every line appended so far durable.
+    fn flush(&mut self) -> io::Result<()>;
+
+    /// Every complete line, in append order. A torn last line (a crash during `append`) is
+    /// dropped.
+    fn read_all(&self) -> io::Result<Vec<Vec<u8>>>;
+}
+
+/// The complete lines of a journal's bytes, for stores that keep `line\n` records. The `\n`
+/// is not part of a line. Bytes after the last `\n` are a torn line and are dropped.
+pub fn complete_lines(bytes: &[u8]) -> Vec<&[u8]> {
+    let end = bytes.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+    let mut lines: Vec<&[u8]> = bytes[..end].split(|&b| b == b'\n').collect();
+    // The split after the last `\n` (or of no bytes at all) is empty.
+    lines.pop();
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn complete_lines_drop_a_torn_tail() {
+        assert!(complete_lines(b"").is_empty());
+        assert!(complete_lines(b"torn").is_empty());
+        assert_eq!(complete_lines(b"a\n"), [b"a" as &[u8]]);
+        assert_eq!(complete_lines(b"a\n\nb\nto"), [b"a" as &[u8], b"", b"b"]);
+    }
+}

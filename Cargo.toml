@@ -12,6 +12,8 @@ publish = false
 [workspace.dependencies]
 # Shared versions (M1 Step 1). Members use `name = { workspace = true }` plus their own
 # `features`. Pre-1.0 font crates are pinned exactly; upgrade them together (ADR-0006).
+# The engine publishes snapshots through `ArcSwap` (M1 Step 8, ADR-0003).
+arc-swap = "1"
 imbl = "=7.0.2"
 indexmap = "2"
 insta = { version = "1.49.0", default-features = false }

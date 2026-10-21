@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "UFO adapter: lossless load and save between norad and tf-model (implementation plan §5.17, ADR-0005)"
+description = "File adapter: lossless UFO load and save between norad and tf-model (implementation plan §5.17, ADR-0005), and the command journal file"
 
 [package.metadata.typefaced]
 layer = "adapter"
@@ -16,12 +16,18 @@ layer = "adapter"
 norad = { workspace = true, features = ["object-libs"] }
 plist = { workspace = true }
 tf-model = { path = "../tf-model" }
+# The `JournalStore` port that `FileJournal` implements (M1 Step 8).
+tf-ports = { path = "../tf-ports" }
 thiserror = { workspace = true }
 
 [dev-dependencies]
 # Only to check that every `IoError::code` is a `tf_commands::ErrorCode` (the plan's edges for
 # tf-io are tf-model and tf-ports, so it is not a normal dependency).
 tf-commands = { path = "../tf-commands" }
+
+[[bench]]
+name = "journal"
+harness = false
 
 [lints]
 workspace = true

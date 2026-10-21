@@ -37,3 +37,13 @@ Source: [implementation plan](../implementation-plan.md) §2 (principles 3, 5), 
 - **M1 exit criteria** (§14): undo and sandbox property tests green, and coverage of at least 90%. `cargo xtask coverage` gates domain and application crates at 90% (Step 3.1).
 - **Budget:** the §10.4 memory budget runs in CI as a benchmark.
 - **Revisit** if the memory budget fails, or if the [ADR-0017](0017-persistent-collections.md) spike finds no collection that meets its thresholds.
+
+## Amendment (M1 Step 8, 2026-10-21)
+
+The actor and the journal exist in `tf-engine` (`engine.rs`, `journal.rs`), with the `JournalStore` port in `tf-ports` and the file store in `tf-io` (`journal.rs`).
+
+- **A synchronous actor** (M1 deviation 1). §5.12 sketches an `async` `EngineApi` with tokio `broadcast` events. Instead, each open document runs on its own `std::thread`, fed by a `std::sync::mpsc` mailbox. A call sends a message and blocks until the actor replies, and subscribers get `std::sync::mpsc` receivers of `EngineEvent`s in revision order. The CLI needs no async runtime; the desktop shell (M4) calls the engine through `tokio::task::spawn_blocking`.
+- **Read-copy-update as decided.** After each change the actor stores the new `Arc<DocState>` in an `ArcSwap`. `DocHandle::snapshot` is one `ArcSwap::load`: no lock and no message.
+- **Time is an input.** The actor fills `ExecCtx.at_ms` from its clock (M1 deviation 2), and the journal records it, so coalescing replays the same.
+- **The journal.** One JSON line per entry: a header (format, source path, revision at open), then one record per successful call (revision after it, time, and the call: a command with its origin, transaction, sandbox and base, or a transaction or sandbox call). The actor appends and syncs each record before it publishes the snapshot. Replay runs the records through the same function as the actor and checks each revision; a transaction left open at the end is rolled back. A failed append keeps the change, stops the journal and tells the subscribers.
+- **Validation:** concurrent readers never see a revision go backwards and events arrive in revision order; a journal cut at any byte replays to its last complete record (property test); the file store survives a torn last line. Append + `sync_data` measured on the dev machine: p95 0.26 ms, under the 8 ms limit, so every record is synced.

@@ -101,6 +101,12 @@ impl Document {
         Self::at(Arc::new(DocState::new(font, Revision(0))), cap)
     }
 
+    /// A document on `font` at `revision`, with the default history cap: where a journal
+    /// replay starts ([`crate::journal`]).
+    pub(crate) fn starting_at(font: Font, revision: Revision) -> Self {
+        Self::at(Arc::new(DocState::new(font, revision)), DEFAULT_CAP)
+    }
+
     fn at(state: Arc<DocState>, cap: usize) -> Self {
         Self {
             state,
