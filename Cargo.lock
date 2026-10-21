@@ -2463,6 +2463,7 @@ dependencies = [
  "serde_derive",
  "serde_repr",
  "thiserror 2.0.21",
+ "uuid",
 ]
 
 [[package]]
@@ -4515,6 +4516,17 @@ version = "0.1.0"
 dependencies = [
  "kurbo",
  "proptest",
+]
+
+[[package]]
+name = "tf-io"
+version = "0.1.0"
+dependencies = [
+ "norad",
+ "plist",
+ "tf-commands",
+ "tf-model",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

@@ -77,6 +77,8 @@ error_codes! {
     PathOutsideProject = "E_PATH_OUTSIDE_PROJECT",
     /// A `.glif` file holds XML that norad cannot read (e.g. comments in `<outline>`).
     UfoUnsupportedXml = "E_UFO_UNSUPPORTED_XML",
+    /// A UFO does not parse (broken plist or `.glif`, missing required file, unknown version).
+    UfoMalformed = "E_UFO_MALFORMED",
     /// The `.typefaced` package is malformed.
     PackageInvalid = "E_PACKAGE_INVALID",
     /// Saving failed; the files on disk are unchanged.
@@ -123,7 +125,7 @@ mod tests {
     fn every_m1_code_exists_once() {
         let codes: HashSet<&str> = ErrorCode::ALL.iter().map(|c| c.as_str()).collect();
 
-        assert_eq!(ErrorCode::ALL.len(), 28);
+        assert_eq!(ErrorCode::ALL.len(), 29);
         assert_eq!(codes.len(), ErrorCode::ALL.len());
         assert!(codes.iter().all(|c| c.starts_with("E_")));
     }
@@ -161,6 +163,7 @@ mod tests {
                 "E_LIMIT_EXCEEDED",
                 "E_PATH_OUTSIDE_PROJECT",
                 "E_UFO_UNSUPPORTED_XML",
+                "E_UFO_MALFORMED",
                 "E_PACKAGE_INVALID",
                 "E_SAVE_FAILED",
                 "E_IO",

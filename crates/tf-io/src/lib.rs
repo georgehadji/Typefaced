@@ -1,0 +1,25 @@
+//! `tf-io`: the anti-corruption layer between norad 0.18.4 and `tf-model` (implementation
+//! plan §5.17, ADR-0005). norad types never leave this crate.
+//!
+//! - [`load_ufo`] checks an untrusted UFO folder before norad parses it (size and count
+//!   limits, paths that could leave the folder, links), then maps it to a [`tf_model::Font`]
+//!   and a [`UfoSession`].
+//! - [`save_ufo`] writes the model back through the session's shadow `norad::Font`, so glyph
+//!   files and layer folders keep their names (gate G10), into a temporary sibling folder that
+//!   then replaces the target.
+//! - Errors are [`IoError`]s with stable codes ([`IoError::code`]).
+//!
+//! Round-trip contract (gate G1, ADR-0005 amendment): for every UFO norad loads, the files
+//! `save_ufo` writes are byte-identical to the files `norad::Font::save` writes for the same
+//! input; a second load and save is a fixpoint; norad reads the output equal to the input.
+
+mod error;
+mod limits;
+mod mapping;
+mod ufo;
+
+pub use error::IoError;
+pub use limits::{
+    MAX_FILE_BYTES, MAX_GLYPHS_PER_LAYER, MAX_UFO_BYTES, check_name, check_relative_path,
+};
+pub use ufo::{UfoSession, load_ufo, save_ufo};
