@@ -85,7 +85,9 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `crates/tf-compile/tests/` | [CONTEXT.md](crates/tf-compile/tests/CONTEXT.md) | Fixture, corpus, designspace 5 and OTF tests |
 | `crates/tf-compile/tests/data/` | [CONTEXT.md](crates/tf-compile/tests/data/CONTEXT.md) | Input files for the tests |
 | `crates/tf-engine/` | [CONTEXT.md](crates/tf-engine/CONTEXT.md) | Document engine crate (application layer): reducers, history, transactions |
-| `crates/tf-engine/src/` | [CONTEXT.md](crates/tf-engine/src/CONTEXT.md) | Document, history, execution context, DTO mapping |
+| `crates/tf-engine/benches/` | [CONTEXT.md](crates/tf-engine/benches/CONTEXT.md) | Commit gate and memory budgets |
+| `crates/tf-engine/benches/common/` | [CONTEXT.md](crates/tf-engine/benches/common/CONTEXT.md) | Fonts and edits the engine benches share |
+| `crates/tf-engine/src/` | [CONTEXT.md](crates/tf-engine/src/CONTEXT.md) | Document, history, execution context, DTO mapping, patches |
 | `crates/tf-engine/src/reduce/` | [CONTEXT.md](crates/tf-engine/src/reduce/CONTEXT.md) | Reducer dispatch, one file per command family |
 | `crates/tf-geometry/` | [CONTEXT.md](crates/tf-geometry/CONTEXT.md) | Geometry kernel crate on packed outlines (domain layer) |
 | `crates/tf-geometry/benches/` | [CONTEXT.md](crates/tf-geometry/benches/CONTEXT.md) | Headless timing of the hit test |
@@ -293,6 +295,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── error.rs
 │   │   │   ├── lib.rs
 │   │   │   ├── packed.rs
+│   │   │   ├── patch.rs
 │   │   │   ├── query.rs
 │   │   │   └── registry.rs
 │   │   └── Cargo.toml
@@ -312,6 +315,10 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   └── otf.rs
 │   │   └── Cargo.toml
 │   ├── tf-engine/
+│   │   ├── benches/
+│   │   │   ├── common/mod.rs
+│   │   │   ├── commit.rs
+│   │   │   └── memory.rs
 │   │   ├── src/
 │   │   │   ├── reduce/
 │   │   │   │   ├── font.rs
@@ -324,6 +331,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── history.rs
 │   │   │   ├── lib.rs
 │   │   │   ├── map.rs
+│   │   │   ├── patch.rs
 │   │   │   └── query.rs
 │   │   └── Cargo.toml
 │   ├── tf-geometry/

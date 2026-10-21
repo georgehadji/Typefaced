@@ -8,8 +8,8 @@ use tf_commands::command as dto;
 use tf_commands::{CommandError, ErrorCode, PackedOutline};
 use tf_geometry::flags;
 use tf_model::{
-    Contour, Font, Glyph, GlyphId, LayerId, ModelError, Name, PointKind, Source, SourceId,
-    Transform,
+    Contour, Font, Glyph, GlyphId, GlyphLayer, LayerId, ModelError, Name, Point, PointKind, Source,
+    SourceId, Transform,
 };
 
 pub(crate) fn glyph_id(id: dto::GlyphId) -> GlyphId {
@@ -26,6 +26,22 @@ pub(crate) fn glyph(font: &Font, id: GlyphId) -> Result<&Arc<Glyph>, CommandErro
         .ok_or_else(|| CommandError::new(ErrorCode::GlyphNotFound, format!("no glyph {}", id.0)))
 }
 
+/// The live glyph `id` and its data in `layer`; `E_GLYPH_NOT_FOUND` or `E_LAYER_NOT_FOUND`.
+pub(crate) fn glyph_layer(
+    font: &Font,
+    id: GlyphId,
+    layer: LayerId,
+) -> Result<(&Arc<Glyph>, &Arc<GlyphLayer>), CommandError> {
+    let glyph = glyph(font, id)?;
+    let data = glyph.layers.get(&layer).ok_or_else(|| {
+        CommandError::new(
+            ErrorCode::LayerNotFound,
+            format!("glyph {} has no layer {}", glyph.name, layer.0),
+        )
+    })?;
+    Ok((glyph, data))
+}
+
 /// The source a font-data command or query names; the default source for `null`.
 /// `E_SOURCE_NOT_FOUND` when there is no such source.
 pub(crate) fn source(
@@ -38,9 +54,7 @@ pub(crate) fn source(
         .ok_or_else(|| CommandError::new(ErrorCode::SourceNotFound, format!("no source {}", id.0)))
 }
 
-/// Contours as a packed outline (§7.2). The packed form has no `move` type: the first point
-/// of an open contour is packed as a line point.
-// shortcut: open contours read back as closed; Step 6 decides how the packed form marks them.
+/// Contours as a packed outline (§7.2). A `move` point is a line point with the open bit.
 pub(crate) fn packed_outline(contours: &[Contour]) -> PackedOutline {
     let mut packed = PackedOutline {
         coords: Vec::new(),
@@ -50,21 +64,66 @@ pub(crate) fn packed_outline(contours: &[Contour]) -> PackedOutline {
     for contour in contours {
         for point in &contour.points {
             packed.coords.extend([point.x, point.y]);
-            let kind = match point.kind {
-                PointKind::OffCurve => flags::OFF_CURVE,
-                PointKind::Move | PointKind::Line => flags::LINE,
-                PointKind::Curve => flags::CURVE,
-                PointKind::QCurve => flags::QCURVE,
-            };
-            packed
-                .flags
-                .push(kind | if point.smooth { flags::SMOOTH } else { 0 });
+            packed.flags.push(flag(point));
         }
         // The model refuses empty contours, so every end is the index of a point.
         let end = packed.flags.len().saturating_sub(1);
         packed.contour_ends.push(count(end));
     }
     packed
+}
+
+/// The packed flag byte of a point.
+pub(crate) fn flag(point: &Point) -> u8 {
+    let kind = match point.kind {
+        PointKind::OffCurve => flags::OFF_CURVE,
+        PointKind::Move => flags::LINE | flags::OPEN,
+        PointKind::Line => flags::LINE,
+        PointKind::Curve => flags::CURVE,
+        PointKind::QCurve => flags::QCURVE,
+    };
+    kind | if point.smooth { flags::SMOOTH } else { 0 }
+}
+
+/// The point a packed flag byte and position describe. The flag must be valid
+/// (`PackedOutline::validate` or `Point::validate` ran).
+pub(crate) fn point(x: f64, y: f64, flag: u8) -> Point {
+    let kind = match flag & flags::TYPE_MASK {
+        flags::OFF_CURVE => PointKind::OffCurve,
+        flags::CURVE => PointKind::Curve,
+        flags::QCURVE => PointKind::QCurve,
+        _ if flag & flags::OPEN != 0 => PointKind::Move,
+        _ => PointKind::Line,
+    };
+    Point {
+        smooth: flag & flags::SMOOTH != 0,
+        ..Point::new(x, y, kind)
+    }
+}
+
+/// A validated packed outline as contours with plain points (no names, identifiers or
+/// libs). Whether the point sequences follow the UFO rules is the model's check.
+pub(crate) fn contours(packed: &PackedOutline) -> Vec<Contour> {
+    let mut start = 0;
+    packed
+        .contour_ends
+        .iter()
+        .map(|&end| {
+            let range = start..=end as usize;
+            start = end as usize + 1;
+            Contour::new(
+                range
+                    .map(|i| {
+                        point(
+                            packed.coords[2 * i],
+                            packed.coords[2 * i + 1],
+                            packed.flags[i],
+                        )
+                    })
+                    .collect(),
+            )
+        })
+        .collect()
 }
 
 /// A model transform as its wire form.
@@ -77,6 +136,34 @@ pub(crate) fn transform(t: &Transform) -> dto::Transform {
         dx: t.x_offset,
         dy: t.y_offset,
     }
+}
+
+/// The contour and the position in it of each packed point index of `increasing` (strictly
+/// increasing), in one pass over the contours; `None` when an index is past the last point.
+pub(crate) fn positions(contours: &[Contour], increasing: &[u32]) -> Option<Vec<(usize, usize)>> {
+    let mut out = Vec::with_capacity(increasing.len());
+    let (mut c, mut start) = (0, 0);
+    for &index in increasing {
+        let index = index as usize;
+        while index >= start + contours.get(c)?.points.len() {
+            start += contours[c].points.len();
+            c += 1;
+        }
+        out.push((c, index - start));
+    }
+    Some(out)
+}
+
+/// A wire transform as the model's; `E_INVALID_FIELD` when a value is not finite.
+pub(crate) fn model_transform(field: &str, t: &dto::Transform) -> Result<Transform, CommandError> {
+    Ok(Transform {
+        x_scale: units(field, t.xx)?,
+        xy_scale: units(field, t.xy)?,
+        yx_scale: units(field, t.yx)?,
+        y_scale: units(field, t.yy)?,
+        x_offset: units(field, t.dx)?,
+        y_offset: units(field, t.dy)?,
+    })
 }
 
 /// A count or index as a wire `u32` (IPC integers are 32 bits; nothing a client counts
@@ -190,7 +277,7 @@ mod tests {
             point(5.0, PointKind::Curve, true),
             point(6.0, PointKind::QCurve, false),
         ]);
-        let packed = packed_outline(&[open, curve]);
+        let packed = packed_outline(&[open.clone(), curve.clone()]);
         assert_eq!(
             packed.coords,
             [
@@ -200,7 +287,7 @@ mod tests {
         assert_eq!(
             packed.flags,
             [
-                flags::LINE,
+                flags::LINE | flags::OPEN,
                 flags::LINE,
                 flags::OFF_CURVE,
                 flags::OFF_CURVE,
@@ -210,6 +297,7 @@ mod tests {
         );
         assert_eq!(packed.contour_ends, [1, 5]);
         assert_eq!(packed.validate(), Ok(()));
+        assert_eq!(contours(&packed), [open, curve]);
         assert_eq!(packed_outline(&[]).point_count(), 0);
     }
 
@@ -233,6 +321,15 @@ mod tests {
                 dx: 5.0,
                 dy: 6.0
             }
+        );
+        assert_eq!(model_transform("matrix", &transform(&t)), Ok(t));
+        let bad = dto::Transform {
+            dy: f64::NAN,
+            ..transform(&t)
+        };
+        assert_eq!(
+            model_transform("matrix", &bad).unwrap_err().code,
+            ErrorCode::InvalidField
         );
         assert_eq!(count(7), 7);
         assert_eq!(count(usize::MAX), u32::MAX);

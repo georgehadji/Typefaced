@@ -77,3 +77,22 @@ Accepted by the user with the restated commit budget, which replaces the round-t
 - **The page-side round trip is recorded, not gated.** Idle reference on the spike machine: p95 7.8 to 8.5 ms for a 1-point binary commit and 17.0 to 17.3 ms for 5,000 points, against an empty `invoke` of p95 7.1 to 9.0 ms.
 - The binary-payload, asynchronous-commit and delta-patch rules of the amendments above stay.
 - **Open:** the spike's reducer only swaps an `Arc`, so the Rust-side gate has no meaningful number yet. A Rust benchmark of decode, reducer and patch encode becomes the gate when the real reducers exist (M1).
+
+## Amendment (M1 Step 6, 2026-10-21)
+
+The Rust-side commit gate now has its benchmark and its numbers: `crates/tf-engine/benches/commit.rs`.
+
+- **What one sample times:** decode the binary `glyph.movePoints` bytes, `Document::execute` (the real reducer, model checks and history push) and build and encode the patch (`tf_engine::patch`, `tf_commands::Patch`).
+- **The document:** 1,000 glyphs of 100 points, one glyph of 5,000 points, 200 undo steps already pushed (so each commit also drops the oldest step). 1,000 samples per size.
+- **Measured** (one local run, Intel Core Ultra 9 275HX, Windows, `cargo bench` profile):
+
+  | Points moved | p50 | p95 | p99 |
+  |---|---|---|---|
+  | 1 | 0.052 ms | 0.128 ms | 0.169 ms |
+  | 100 | 0.049 ms | 0.067 ms | 0.077 ms |
+  | 1,000 | 0.078 ms | 0.089 ms | 0.110 ms |
+  | 5,000 | 0.273 ms | 0.308 ms | 0.393 ms |
+
+- **Where the gate runs:** the CI `windows` job (`cargo bench -p tf-engine --bench commit --locked`), which fails when any p95 is 8 ms or more. The memory budgets of §10.4 and ADR-0017 run next to it (`--bench memory`).
+- **Patches:** a moved-points patch carries only the moved indices and their coordinates; a structural change carries the layer's whole packed outline; other changes are small JSON ops. Byte layout: `crates/tf-commands/src/patch.rs`.
+- **Packed flags:** bit 3 (`8`) marks the first point of an open contour (a UFO `move` point; M1 plan deviation 16). Without it the packed form could only describe closed contours.

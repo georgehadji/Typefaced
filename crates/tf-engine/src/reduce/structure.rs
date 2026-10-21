@@ -155,33 +155,21 @@ pub(super) fn delete(state: &DocState, p: &GlyphDelete) -> Result<Reduced, Comma
 pub(super) fn set_width(state: &DocState, p: &GlyphSetWidth) -> Result<Reduced, CommandError> {
     let width = map::units("width", p.width)?;
     let (id, layer) = (map::glyph_id(p.id), map::layer_id(p.layer));
-    let font = &state.font;
-    let glyph = map::glyph(font, id)?;
-    let data = glyph.layers.get(&layer).ok_or_else(|| {
-        CommandError::new(
-            ErrorCode::LayerNotFound,
-            format!("glyph {} has no layer {}", glyph.name, layer.0),
-        )
-    })?;
+    let (glyph, data) = map::glyph_layer(&state.font, id, layer)?;
     if data.width == width {
         return Ok(Reduced::unchanged(state));
     }
-    let mut edited = (**glyph).clone();
-    edited.layers.insert(
-        layer,
-        Arc::new(GlyphLayer {
-            width,
-            ..(**data).clone()
-        }),
-    );
-    let mut next = font.clone();
-    next.replace_glyph(id, Arc::new(edited))
-        .map_err(map::model_error)?;
-    Ok(Reduced::new(
+    let data = GlyphLayer {
+        width,
+        ..(**data).clone()
+    };
+    super::write_layer(
         state,
-        next,
-        BTreeSet::from([Touched::GlyphLayer(id, layer)]),
-    ))
+        (id, glyph),
+        layer,
+        data,
+        Touched::GlyphLayer(id, layer),
+    )
 }
 
 /// `glyph.rename`: renames a glyph and every reference to it: components in every layer,

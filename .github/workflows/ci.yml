@@ -51,6 +51,11 @@ jobs:
       # Glyph-table and kerning budgets (50 µs p95) on CI hardware; exits 1 when one fails.
       - name: Model benchmarks
         run: cargo bench -p tf-model --locked
+      # The commit gate (decode + execute + patch encode, p95 < 8 ms) and the memory budgets.
+      - name: Engine benchmarks
+        run: |
+          cargo bench -p tf-engine --bench commit --locked
+          cargo bench -p tf-engine --bench memory --locked
       - name: Bindings are up to date
         run: git diff --exit-code packages/bindings
       - run: pnpm lint && pnpm typecheck && pnpm test:ci

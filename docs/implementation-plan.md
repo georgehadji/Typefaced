@@ -1208,7 +1208,7 @@ flowchart LR
 - **Large fonts:** glyph data loads lazily. The grid requests glyphs for the visible rows, and the core renders thumbnails (`Rasterizer` port) when fonts exceed about 5,000 glyphs.
 - **Outline payloads** use a packed binary format:
   - `Float64Array` coordinates;
-  - `Uint8Array` point-type flags (on-curve kind + smooth);
+  - `Uint8Array` point-type flags (on-curve kind + smooth, and an open bit on the first point of an open contour);
   - `Uint32Array` contour ends.
 
   Binary is mandatory for outline data: raw request bodies and `tauri::ipc::Response` bytes (Spike 3, ADR-002). At 5,000 points a binary commit round trip had p95 17.0–17.3 ms against 46.0–47.6 ms for JSON. Commands carrying fewer than about 100 values may stay JSON.
@@ -1837,3 +1837,4 @@ Use these for every change, especially when an AI assistant writes the code. The
 | 2026-10-14 | §16 | ADR-008 and ADR-017 rows state the decisions the spikes made | Spikes 5 and 6 |
 | 2026-10-14 | §15 | R3, R10 and R13 updated; R15 (OpenRouter as a second party) and R16 (untrusted UFO input through norad) added; R9 corrected to the pinned `=2.0.0-rc.25` | Spikes 1, 3, 4 and 5; Step 2 |
 | 2026-10-14 | Appendix B | `Apache-2.0 WITH LLVM-exception` added to the allowed list (`Unlicense` was already there); M0 additions listed; libpng-2.0 and IJG noted as not added; enforcement names `cargo xtask licenses-npm` | `deny.toml`; M0 Steps 3.1 and 9.2 |
+| 2026-10-21 | §7.2 | Packed point flags gain an open bit (`8`) on the first point of an open contour (a UFO `move` point), so open contours survive the packed form | M1 Step 6, M1 deviation 16 |
