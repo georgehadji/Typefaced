@@ -43,7 +43,7 @@ After that, M2 (build pipeline) can start.
 | 4 | `tf-engine` core: document, reducer dispatch, history | 1, 3 | strongest | 2 d | DONE (#20) |
 | 5 | Reducers: glyph structure, font data, queries | 4 | strongest | 1.5 d | DONE (#22) |
 | 6 | Reducers: outlines, components, anchors; patches; commit gate | 4 | strongest | 2 d | DONE (#23) |
-| 7 | Sandboxes: entity diff and three-way merge | 5, 6 | strongest | 2 d | TODO |
+| 7 | Sandboxes: entity diff and three-way merge | 5, 6 | strongest | 2 d | DONE (#24) |
 | 8 | Engine actor and command journal | 7, 9 | strongest | 1.5 d | TODO |
 | 9 | `tf-io`: UFO read and write, corpus round trip | 1 | strongest | 2 d | TODO |
 | 10 | `tf-io`: designspace and multi-master projects | 9 | strongest | 1.5 d | TODO |
@@ -137,6 +137,7 @@ The M0 exit report ([m0-exit.md](../docs/milestones/m0-exit.md), *Carry-over ite
 14. **The 2 s full-load budget (§10.4) is measured, not gated** in M1: an ignored corpus test prints it.
 15. **ADR-0010's "feature block" is the whole features text of a source** in M1, because there is no feature parser to find blocks.
 16. **Packed outlines mark open contours.** §7.2's point flags are the point type and the smooth bit, and its contours are closed. A UFO open contour starts with a `move` point, so Step 6 adds bit 3 (`8`, `flags::OPEN`) on that first point, a line point. Without it, a `query.getGlyph` → `glyph.setOutline` round trip would close every open contour.
+17. **Two more merge conflicts, and dangling references the sandbox made itself.** Step 7 lists two causes of a conflict on an existing entity: both sides changed it, or the merged font would hold a dangling reference. The merge also leaves out a glyph whose new name the document already uses (`nameInUse`; merging it would break name uniqueness) and a layer list or designspace the model refuses (`invalid`; no M1 command changes either). A reference counts as dangling only if the merge broke it: an entity neither side changed keeps the references it had, because `glyph.delete` itself leaves kerning pairs and group members that name the deleted glyph. The property test checks this rule, and an oracle scans the whole merged font for broken references.
 
 ## User gates
 
@@ -979,3 +980,4 @@ cargo xtask coverage
 | 2026-10-16 | Wave A decisions: (1) kerning first sides with no pairs stay out of `tf-model`; Step 9 restores them on save from the shadow norad font (G10), so they are not a G1(d) loss; (2) Step 5 checks dangling components per source (the base glyph needs a layer in the same UFO); (3) the rename path in the glyph-table bench stays recorded, not gated; (4) Step 2: no `catch_unwind` (the ±1e7 coordinate guard is enough), proptest seed stays random in CI, arrayvec's `serde` feature noted in the PR; (5) Step 3: integer bounds left out of schemas (serde enforces them), `oneOf` written as `anyOf`, `features.setCode` in the Workbench only | Step 1–3 review questions | User |
 | 2026-10-17 | Step 4 decisions: (1) Step 5 makes `glyph.delete` (and `glyph.rename`) also update kerning pairs, group members and glyph order in the same undo step; (2) code-point uniqueness uses the default layer only (as `Font::codepoints` and the compiler): Step 5 aligns `glyph.create` and `glyph.setCodepoints`; (3) accepted: `Origin::Ai { session: u32 }` and `Mcp { client: u32 }`; `movePoints`/`transform` coalesce by glyph and layer; additive tf-model `GlyphTable::reserve` / `Font::reserve_glyph_slots` so glyph ids are never reused after undo; undo, redo and rollback produce a new revision; (4) Steps 5 and 6 both add a module line to `crates/tf-engine/src/lib.rs` (shared file in wave C) | Step 4 review questions | User |
 | 2026-10-21 | Deviation 16: packed point flags gain an open bit for open contours | Step 6: the packed form could not hold a UFO open contour, so `query.getGlyph` returned it closed | — |
+| 2026-10-21 | Deviation 17: the sandbox merge also reports name clashes and refused changes; a reference that neither side's change touched is not a merge conflict | Step 7: a renamed glyph can take a name the document now uses, and `glyph.delete` keeps kerning and groups that name the deleted glyph | — |

@@ -69,9 +69,12 @@ pub enum PatchOp {
         /// What changed.
         entity: FontEntity,
     },
+    /// The designspace changed; the replica reads it again with a query.
+    Designspace,
 }
 
-/// Font data a [`PatchOp::FontData`] names.
+/// Font data of one source, as a [`PatchOp::FontData`] or a sandbox
+/// [`Entity`](crate::sandbox::Entity) names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, JsonSchema)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum FontEntity {
@@ -99,6 +102,8 @@ pub enum FontEntity {
         /// The key.
         key: String,
     },
+    /// The layer list.
+    Layers,
 }
 
 impl Patch {

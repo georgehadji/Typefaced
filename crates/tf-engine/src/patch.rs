@@ -5,7 +5,8 @@
 //! - [`Touched::Points`]: the moved points only, with their new coordinates;
 //! - [`Touched::GlyphLayer`]: the layer's whole packed outline and a `layer` op;
 //! - [`Touched::Glyph`]: a `glyph` op, then every layer as above;
-//! - font data: a `fontData` op naming what to read again.
+//! - font data and the designspace: a `fontData` or `designspace` op naming what to read
+//!   again.
 //!
 //! A wider entry covers a narrower one: points of a layer that is sent whole are not sent
 //! again.
@@ -82,6 +83,11 @@ pub fn patch(state: &DocState, touched: &BTreeSet<Touched>) -> Patch {
             ),
             Touched::Features(source) => (source, FontEntity::Features),
             Touched::SourceLib(source, key) => (source, FontEntity::Lib { key: key.clone() }),
+            Touched::Layers(source) => (source, FontEntity::Layers),
+            Touched::Designspace => {
+                patch.ops.push(PatchOp::Designspace);
+                continue;
+            }
         };
         patch.ops.push(PatchOp::FontData {
             source: SourceId(source.0),
@@ -308,6 +314,7 @@ mod tests {
             Touched::Group(s, n("public.kern1.A")),
             Touched::Features(s),
             Touched::SourceLib(s, "public.glyphOrder".into()),
+            Touched::Layers(s),
         ]);
 
         let patch = patch(&state, &touched);
@@ -340,9 +347,13 @@ mod tests {
                 FontEntity::Lib {
                     key: "public.glyphOrder".into()
                 },
+                FontEntity::Layers,
             ]
         );
         assert_eq!(patch.revision, 4);
+
+        let designspace = super::patch(&state, &BTreeSet::from([Touched::Designspace]));
+        assert_eq!(designspace.ops, [PatchOp::Designspace]);
     }
 
     #[test]

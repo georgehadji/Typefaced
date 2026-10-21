@@ -9,7 +9,8 @@
 //! - [`error`]: [`CommandError`] and every stable error code;
 //! - [`packed`]: the binary codecs of packed outlines and of `glyph.movePoints`;
 //! - [`patch`]: the [`Patch`] the engine sends the UI replica after a change, and its
-//!   binary codec.
+//!   binary codec;
+//! - [`sandbox`]: the change set of a sandbox, the selection a merge takes and its report.
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -76,6 +77,7 @@ pub mod packed;
 pub mod patch;
 pub mod query;
 pub mod registry;
+pub mod sandbox;
 
 pub use command::{Command, CommandId};
 pub use error::{CommandError, ErrorCode};

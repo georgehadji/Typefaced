@@ -44,8 +44,9 @@ pub struct ExecCtx {
     /// command must name it (`E_TRANSACTION_OPEN` otherwise); naming one that is not open
     /// fails with `E_NO_TRANSACTION`.
     pub txn: Option<TxnId>,
-    /// The sandbox to run in. Sandboxes come with Step 7: until then any value fails with
-    /// `E_SANDBOX_NOT_FOUND`.
+    /// The sandbox to run in ([`Document::fork`](crate::Document::fork)); one that is not
+    /// open fails with `E_SANDBOX_NOT_FOUND`. In a sandbox, `txn` and `base` refer to the
+    /// sandbox's own transaction and revision.
     pub sandbox: Option<SandboxId>,
     /// The revision the sender saw. When set and not current, the command fails with
     /// `E_STALE_BASE`.

@@ -8,6 +8,7 @@
 //! - A [`Source`] is one UFO's font-level data (M1 deviation 3). A [`Glyph`] holds one
 //!   [`GlyphLayer`] (one `.glif`) per [`LayerId`]; every layer belongs to one source.
 //! - Model data names glyphs (components, kerning, groups), never IDs.
+//! - [`diff`] compares two fonts entity by entity (sandboxes, incremental saves).
 //! - Pure: no I/O, no serde (M1 deviation 5). `tf-io` maps norad types to these.
 //!
 //! # Inventory: where every norad 0.18.4 field lives
@@ -58,6 +59,7 @@
 //! | Project files outside the UFOs (`.typefaced` package, `typefaced/` folder) | [`Font::project`] ([`ProjectFiles`]) | opaque bytes | Filled by Step 11 |
 
 mod designspace;
+pub mod diff;
 mod error;
 mod font;
 mod glyph;

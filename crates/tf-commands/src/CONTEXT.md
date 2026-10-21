@@ -10,7 +10,8 @@ Up: [tf-commands/CONTEXT.md](../CONTEXT.md).
 | `registry.rs` | One `Descriptor` per command and query (title, description, example, kind, workspaces, AI exposure, parallel safety); the `fontinfo.plist` keys `font.setInfo` accepts; the strict JSON Schema of each payload (every field required, optional fields nullable, no keyword that Claude's strict tool schemas refuse); the schema snapshot test |
 | `error.rs` | `CommandError` and `ErrorCode`: every stable `E_*` code of M1 |
 | `packed.rs` | `PackedOutline` and the binary codecs of packed outlines and `glyph.movePoints`: little-endian, validated, never panic; the shared point-flag check (also `Point::validate`), the open bit only on a line point that starts a contour |
-| `patch.rs` | `Patch`, what the engine sends the UI replica: moved points (`glyph.movePoints` layout), whole layer outlines, JSON `PatchOp`s (glyph, layer, font data); its binary codec |
+| `patch.rs` | `Patch`, what the engine sends the UI replica: moved points (`glyph.movePoints` layout), whole layer outlines, JSON `PatchOp`s (glyph, layer, font data, designspace); its binary codec. `FontEntity` names one item of a source's font data |
+| `sandbox.rs` | Sandbox DTOs: `Entity` (fork glyph, new glyph by name, font data, designspace), the `ChangeSet` of `query.diff`, the `ChangeSelection` a merge takes and its `MergeReport` (conflicts with their reasons, merged new glyphs with their IDs) |
 
 | Subfolder | Context |
 |---|---|
