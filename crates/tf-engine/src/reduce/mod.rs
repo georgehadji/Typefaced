@@ -112,10 +112,14 @@ pub fn reduce(state: &DocState, command: &Command) -> Result<Reduced, CommandErr
     use Command as C;
     // No wildcard: a new catalog command must get an arm.
     match command {
+        // File commands run on the engine and the actor (`crate::files`), never here.
         C::DocNew(_) | C::DocOpen(_) | C::DocSave(_) | C::DocSaveAs(_) | C::DocClose(_) => {
             Err(CommandError::new(
                 ErrorCode::NotImplemented,
-                format!("{} is not implemented yet", command.id().as_str()),
+                format!(
+                    "{} reaches files: the engine runs it, not a reducer",
+                    command.id().as_str()
+                ),
             ))
         }
         C::DocUndo(_) | C::DocRedo(_) => Err(history_only(command.id())),

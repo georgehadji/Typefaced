@@ -96,8 +96,9 @@ pub struct PackageSession {
     work: PathBuf,
     manifest: Manifest,
     project: Project,
-    /// The package file last read or written, and its stamp (M1 Step 12).
-    stamp: (PathBuf, Stamp),
+    /// The package file last read or written, and its stamp (M1 Step 12); `None` for a
+    /// package not written yet.
+    stamp: Option<(PathBuf, Stamp)>,
 }
 
 impl PackageSession {
@@ -119,6 +120,77 @@ impl PackageSession {
     pub fn work(&self) -> &Path {
         &self.work
     }
+
+    /// The UFO session of a single-UFO package and the UFO's folder name.
+    #[must_use]
+    pub(crate) fn ufo(&self) -> Option<(&str, &UfoSession)> {
+        let name = self.manifest.entry.strip_prefix("masters/")?;
+        match &self.project {
+            Project::Ufo(session) => Some((name, session)),
+            Project::Designspace(_) => None,
+        }
+    }
+
+    /// The designspace session of a designspace package.
+    #[must_use]
+    pub(crate) fn designspace(&self) -> Option<&DesignspaceSession> {
+        match &self.project {
+            Project::Designspace(session) => Some(session),
+            Project::Ufo(_) => None,
+        }
+    }
+}
+
+/// The project of a new package (`doc.saveAs` to `.typefaced`, M1 Step 13).
+#[derive(Debug)]
+pub(crate) enum NewProject {
+    /// One UFO, stored as `masters/<name>`; `name` ends in `.ufo`.
+    Ufo {
+        name: String,
+        session: Box<UfoSession>,
+    },
+    /// A designspace, stored as `font.designspace`; its sources must name UFOs under
+    /// `masters/`, or the save is refused (G5 layout).
+    Designspace(Box<DesignspaceSession>),
+}
+
+/// A session for a new package of `project`, to be written by [`save_package`]. `work`
+/// (an empty folder or none yet; its parent must exist) receives the project; the manifest
+/// gets `app_version` and `project_id`, or a new UUID.
+pub(crate) fn new_package(
+    project: NewProject,
+    work: &Path,
+    app_version: &str,
+    project_id: Option<&str>,
+) -> Result<PackageSession, IoError> {
+    let (entry, project) = match project {
+        NewProject::Ufo { name, session } => {
+            if crate::check_name(&name).is_err() || !name.ends_with(".ufo") {
+                return Err(IoError::InvalidField {
+                    path: work.to_path_buf(),
+                    message: format!("{name:?} is not a UFO folder name"),
+                });
+            }
+            (format!("{MASTERS}/{name}"), Project::Ufo(session))
+        }
+        NewProject::Designspace(session) => (DESIGNSPACE.to_owned(), Project::Designspace(session)),
+    };
+    prepare_work(work)?;
+    let project_id = project_id
+        .filter(|id| uuid::Uuid::parse_str(id).is_ok())
+        .map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned);
+    Ok(PackageSession {
+        work: work.to_path_buf(),
+        manifest: Manifest {
+            format_version: FORMAT_VERSION,
+            app_version: app_version.to_owned(),
+            project_id,
+            entry,
+            other: serde_json::Map::new(),
+        },
+        project,
+        stamp: None,
+    })
 }
 
 /// Loads a `.typefaced` package, extracting its project into `work`, which must be an empty
@@ -179,7 +251,7 @@ pub(crate) fn load_with(
         work: work.to_path_buf(),
         manifest,
         project,
-        stamp: (path.to_path_buf(), incremental::stamp_file(path)?),
+        stamp: Some((path.to_path_buf(), incremental::stamp_file(path)?)),
     };
     Ok((font, session))
 }
@@ -217,11 +289,19 @@ pub fn save_package(
             )));
         }
     }
-    if !force && session.stamp.0 == path && !incremental::same_bytes(path, &session.stamp.1)? {
+    if !force
+        && let Some((stamped, stamp)) = &session.stamp
+        && stamped == path
+        && !incremental::same_bytes(path, stamp)?
+    {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
         return Err(incremental::external(path, name.into_iter().collect()));
     }
     let entry = session.work.join(&session.manifest.entry);
+    // A new package's work folder is empty: `masters/` comes with the first save.
+    if let Some(parent) = entry.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| IoError::io(parent, &e))?;
+    }
     match &mut session.project {
         Project::Ufo(ufo) => save_ufo(font, ufo, &entry, force)?,
         Project::Designspace(designspace) => save_designspace(font, designspace, &entry, force)?,
@@ -237,7 +317,7 @@ pub fn save_package(
     entries.insert(MANIFEST.to_owned(), Content::Bytes(manifest.into()));
     check_entries(&entries).map_err(failed)?;
     write_atomic(path, &entries).map_err(failed)?;
-    session.stamp = (path.to_path_buf(), incremental::stamp_file(path)?);
+    session.stamp = Some((path.to_path_buf(), incremental::stamp_file(path)?));
     Ok(())
 }
 

@@ -66,6 +66,7 @@ Build the WASM kernel, then the frontend, before any cargo command: the frontend
 | `CONTEXT.md` maps | `cargo xtask context check` · regenerate the root file map: `cargo xtask context update` |
 | Test corpus (downloaded, not committed) | `cargo xtask corpus fetch` · `cargo xtask corpus verify` |
 | Corpus-backed compiler tests (after `corpus fetch`) | `cargo test -p tf-compile -- --ignored` |
+| CLI: summary or conversion of a `.ufo`, `.designspace` or `.typefaced` (the output extension picks the format) | `cargo run -p tf-cli -- info <path> [--json]` · `cargo run -p tf-cli -- convert <input> <output> [--force]` |
 | Compile a source to TTF or OTF (the output extension picks the format; OTF from `.ufo` only) | `cargo run --release -p tf-compile --example compile -- <input> <out.ttf or out.otf>` |
 | Check a built font (needs fontTools and `pip install --user opentype-sanitizer`) | `python -m ots <font>` · `ttx -l <font>` · `ttx -t "CFF " -o <out.ttx> <font.otf>` |
 | AI client tests | `pnpm --filter @typefaced/ai test` |

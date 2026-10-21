@@ -45,6 +45,8 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | Domain model of a font project; where each norad field lives | `crates/tf-model/src/lib.rs` |
 | Loading and saving a UFO; checks on untrusted UFO folders | `crates/tf-io/src/ufo.rs`, `crates/tf-io/src/limits.rs` |
 | Loading and saving a designspace project (masters, sparse layers, kept file bytes) | `crates/tf-io/src/designspace.rs` → `ufo.rs`; conversions in `mapping.rs` |
+| Opening and saving documents (`doc.new`, `doc.open`, `doc.save`, `doc.saveAs`, `doc.close`) | `crates/tf-engine/src/engine.rs` (`Engine::create`, the actor) → `files.rs`; the port in `crates/tf-ports/src/repository.rs`; the adapter in `crates/tf-io/src/repository.rs` |
+| The command line (`typefaced info`, `convert`) | `crates/tf-cli/src/main.rs` |
 | Boolean operations (remove overlap, union, intersection, difference) | `crates/tf-geometry/src/boolean.rs` (port) → `crates/tf-boolean/src/lib.rs` (linesweeper) |
 | Geometry kernel (hit testing, point edits) | `crates/tf-geometry/src/lib.rs` → `crates/tf-wasm/src/lib.rs` → `packages/geometry-wasm` |
 | UI code | `apps/desktop/src/` |
@@ -80,6 +82,9 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `crates/tf-cff/` | [CONTEXT.md](crates/tf-cff/CONTEXT.md) | CFF writer crate (domain layer): cubic outlines to a `CFF ` table |
 | `crates/tf-cff/src/` | [CONTEXT.md](crates/tf-cff/src/CONTEXT.md) | Builder, charstring encoder, byte encodings |
 | `crates/tf-cff/tests/` | [CONTEXT.md](crates/tf-cff/tests/CONTEXT.md) | Tables built and read back with read-fonts and skrifa |
+| `crates/tf-cli/` | [CONTEXT.md](crates/tf-cli/CONTEXT.md) | Command-line crate (driver layer): `typefaced info` and `convert` over the engine |
+| `crates/tf-cli/src/` | [CONTEXT.md](crates/tf-cli/src/CONTEXT.md) | The `typefaced` binary |
+| `crates/tf-cli/tests/` | [CONTEXT.md](crates/tf-cli/tests/CONTEXT.md) | Tests that run the binary |
 | `crates/tf-commands/` | [CONTEXT.md](crates/tf-commands/CONTEXT.md) | Typed command catalog crate (application layer) |
 | `crates/tf-commands/src/` | [CONTEXT.md](crates/tf-commands/src/CONTEXT.md) | Commands, queries, registry, error codes, packed-outline codecs, patches, sandbox DTOs |
 | `crates/tf-commands/src/snapshots/` | [CONTEXT.md](crates/tf-commands/src/snapshots/CONTEXT.md) | insta snapshots of the command and query schemas |
@@ -105,7 +110,7 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `crates/tf-model/` | [CONTEXT.md](crates/tf-model/CONTEXT.md) | Domain model crate (domain layer): font, glyph table, sources, designspace |
 | `crates/tf-model/benches/` | [CONTEXT.md](crates/tf-model/benches/CONTEXT.md) | Glyph-table and kerning budgets |
 | `crates/tf-model/src/` | [CONTEXT.md](crates/tf-model/src/CONTEXT.md) | Model types, glyph table, invariant checks, entity diff, proptest generators |
-| `crates/tf-ports/` | [CONTEXT.md](crates/tf-ports/CONTEXT.md) | Ports crate (application layer): `JournalStore` |
+| `crates/tf-ports/` | [CONTEXT.md](crates/tf-ports/CONTEXT.md) | Ports crate (application layer): `JournalStore`, `FontRepository` |
 | `crates/tf-ports/src/` | [CONTEXT.md](crates/tf-ports/src/CONTEXT.md) | The port traits |
 | `crates/tf-wasm/` | [CONTEXT.md](crates/tf-wasm/CONTEXT.md) | WebAssembly facade crate over `tf-geometry` (driver layer) |
 | `crates/tf-wasm/src/` | [CONTEXT.md](crates/tf-wasm/src/CONTEXT.md) | The exported WASM functions |
@@ -263,6 +268,10 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   └── outline.rs
 │   │   ├── tests/read_back.rs
 │   │   └── Cargo.toml
+│   ├── tf-cli/
+│   │   ├── src/main.rs
+│   │   ├── tests/cli.rs
+│   │   └── Cargo.toml
 │   ├── tf-commands/
 │   │   ├── src/
 │   │   │   ├── snapshots/
@@ -343,6 +352,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── ctx.rs
 │   │   │   ├── document.rs
 │   │   │   ├── engine.rs
+│   │   │   ├── files.rs
 │   │   │   ├── history.rs
 │   │   │   ├── journal.rs
 │   │   │   ├── lib.rs
@@ -368,6 +378,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── limits.rs
 │   │   │   ├── mapping.rs
 │   │   │   ├── package.rs
+│   │   │   ├── repository.rs
 │   │   │   └── ufo.rs
 │   │   ├── tests/
 │   │   │   ├── common/
@@ -378,6 +389,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── edits.rs
 │   │   │   ├── incremental.rs
 │   │   │   ├── package.rs
+│   │   │   ├── repository.rs
 │   │   │   └── ufo.rs
 │   │   └── Cargo.toml
 │   ├── tf-model/
@@ -400,7 +412,9 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   └── validate.rs
 │   │   └── Cargo.toml
 │   ├── tf-ports/
-│   │   ├── src/lib.rs
+│   │   ├── src/
+│   │   │   ├── lib.rs
+│   │   │   └── repository.rs
 │   │   └── Cargo.toml
 │   └── tf-wasm/
 │       ├── src/lib.rs

@@ -267,6 +267,11 @@ impl JournalStore for MemoryJournal {
             .map(<[u8]>::to_vec)
             .collect())
     }
+
+    fn clear(&mut self) -> io::Result<()> {
+        self.lock()?.clear();
+        Ok(())
+    }
 }
 
 #[cfg(test)]

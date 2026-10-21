@@ -4,8 +4,9 @@ Crate `tf-engine`, layer `application`: the document engine (implementation plan
 ADR-0003). Pure reducers turn a catalog command into the next `DocState`; a synchronous
 `Document` owns one document's state, its undo/redo history, its open transaction and its
 sandboxes. The actor runs each `Document` on a thread of its own, publishes snapshots through
-`ArcSwap` and writes a command journal through the `tf-ports` `JournalStore` port; the crate
-does no file or network I/O. Depends inward only, on `tf-model`, `tf-commands`,
+`ArcSwap` and writes a command journal through the `tf-ports` `JournalStore` port; the file
+commands (`doc.open`, `doc.save`, …) go through the `FontRepository` port. The crate does no
+file or network I/O itself. Depends inward only, on `tf-model`, `tf-commands`,
 `tf-geometry` (point flags) and `tf-ports`. Up: [crates/CONTEXT.md](../CONTEXT.md).
 
 | File | What it does |

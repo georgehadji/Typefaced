@@ -1,0 +1,335 @@
+//! [`Repository`]: `tf-io`'s [`FontRepository`] (M1 Step 13). It keeps each open document's
+//! session (a UFO, designspace or package session, with its path) behind a [`SessionId`],
+//! so the engine never sees `tf-io` types. Packages are extracted into a folder per session
+//! under the work root the caller gives; closing a session deletes it.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use tf_model::Font;
+use tf_ports::{FontRepository, Format, Loaded, PortError, SessionId};
+
+use crate::IoError;
+use crate::designspace::{DesignspaceSession, load_designspace, save_designspace};
+use crate::package::{NewProject, PackageSession, load_package, new_package, save_package};
+use crate::ufo::{UfoSession, load_ufo, save_ufo};
+
+/// The name of the UFO in a package made from a document that has none.
+const DEFAULT_UFO: &str = "font.ufo";
+
+// Boxed: a `UfoSession` holds a whole norad font.
+enum Entry {
+    Ufo(PathBuf, Box<UfoSession>),
+    Designspace(PathBuf, Box<DesignspaceSession>),
+    Package(PathBuf, Box<PackageSession>),
+}
+
+#[derive(Default)]
+struct State {
+    next: u32,
+    sessions: BTreeMap<SessionId, Entry>,
+}
+
+/// Loads and saves UFO folders, designspace projects and `.typefaced` packages.
+pub struct Repository {
+    work_root: PathBuf,
+    app_version: String,
+    state: Mutex<State>,
+}
+
+impl Repository {
+    /// A repository that extracts packages under `work_root` (created when needed; the caller
+    /// deletes it when done) and writes `app_version` into new packages.
+    pub fn new(work_root: impl Into<PathBuf>, app_version: impl Into<String>) -> Self {
+        Self {
+            work_root: work_root.into(),
+            app_version: app_version.into(),
+            state: Mutex::new(State::default()),
+        }
+    }
+
+    // shortcut: one lock across every load and save, so documents save one at a time; give
+    // each session its own lock if parallel saves matter (desktop, M4).
+    fn lock(&self) -> Result<MutexGuard<'_, State>, PortError> {
+        // A panic inside a save leaves the map itself consistent: go on with it.
+        Ok(self.state.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// A fresh session id and its package work folder (not created yet).
+    fn allocate(&self, state: &mut State) -> Result<(SessionId, PathBuf), PortError> {
+        std::fs::create_dir_all(&self.work_root)
+            .map_err(|e| port(&IoError::io(&self.work_root, &e)))?;
+        state.next = state.next.wrapping_add(1);
+        let id = SessionId(state.next);
+        Ok((id, self.work_root.join(format!("package-{}", id.0))))
+    }
+}
+
+fn port(error: &IoError) -> PortError {
+    PortError::new(error.code(), error.to_string())
+}
+
+fn not_open(session: SessionId) -> PortError {
+    PortError::new("E_IO", format!("no open session {}", session.0))
+}
+
+/// The UFO's name inside a package: its stem with a lower-case `.ufo`, or [`DEFAULT_UFO`]
+/// when that is not a plain name.
+fn package_name(source: &Path) -> String {
+    let name = source
+        .file_stem()
+        .map(|stem| format!("{}.ufo", stem.to_string_lossy()));
+    name.filter(|n| crate::check_name(n).is_ok())
+        .unwrap_or_else(|| DEFAULT_UFO.to_owned())
+}
+
+/// The lower-case extension of `path`.
+fn extension(path: &Path) -> String {
+    path.extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default()
+}
+
+/// One line per model warning, by glyph name.
+fn warnings(font: &Font) -> Vec<String> {
+    font.warnings()
+        .into_iter()
+        .map(|warning| match warning {
+            tf_model::Warning::DanglingComponent { glyph, base, .. } => {
+                let name = font.glyph(glyph).map_or("?", |g| g.name.as_str());
+                format!("glyph {name}: component base {base} is not in the font")
+            }
+        })
+        .collect()
+}
+
+fn unlisted(path: &Path, session: &UfoSession) -> Vec<String> {
+    session
+        .unlisted_files()
+        .iter()
+        .map(|file| {
+            format!(
+                "{}: {file} is not in its layer's contents.plist; a full save drops it",
+                path.display()
+            )
+        })
+        .collect()
+}
+
+impl FontRepository for Repository {
+    fn load(&self, path: &str) -> Result<Loaded, PortError> {
+        let target = Path::new(path);
+        let mut state = self.lock()?;
+        let (id, work) = self.allocate(&mut state)?;
+        let (font, entry, read_only, mut notes) = match extension(target).as_str() {
+            "typefaced" => {
+                let (font, session) = load_package(target, &work).map_err(|e| {
+                    let _ = std::fs::remove_dir_all(&work);
+                    port(&e)
+                })?;
+                let notes = session
+                    .ufo()
+                    .map(|(_, ufo)| unlisted(target, ufo))
+                    .unwrap_or_default();
+                let read_only = session.read_only();
+                (
+                    font,
+                    Entry::Package(target.into(), Box::new(session)),
+                    read_only,
+                    notes,
+                )
+            }
+            "designspace" => {
+                let (font, session) = load_designspace(target).map_err(|e| port(&e))?;
+                let entry = Entry::Designspace(target.into(), Box::new(session));
+                (font, entry, false, Vec::new())
+            }
+            "ufo" => {
+                let (font, session) = load_ufo(target).map_err(|e| port(&e))?;
+                let notes = unlisted(target, &session);
+                (
+                    font,
+                    Entry::Ufo(target.into(), Box::new(session)),
+                    false,
+                    notes,
+                )
+            }
+            _ => {
+                return Err(PortError::new(
+                    "E_IO",
+                    format!("{path}: unknown format; expected .ufo, .designspace or .typefaced"),
+                ));
+            }
+        };
+        notes.extend(warnings(&font));
+        state.sessions.insert(id, entry);
+        Ok(Loaded {
+            font,
+            warnings: notes,
+            read_only,
+            session: id,
+        })
+    }
+
+    fn save(&self, session: SessionId, font: &Font, force: bool) -> Result<(), PortError> {
+        let mut state = self.lock()?;
+        let entry = state
+            .sessions
+            .get_mut(&session)
+            .ok_or_else(|| not_open(session))?;
+        let saved = match entry {
+            Entry::Ufo(path, s) => save_ufo(font, s, path, force),
+            Entry::Designspace(path, s) => save_designspace(font, s, path, force),
+            Entry::Package(path, s) => save_package(font, s, path, force),
+        };
+        saved.map_err(|e| port(&e))
+    }
+
+    fn save_as(
+        &self,
+        session: Option<SessionId>,
+        font: &Font,
+        format: Format,
+        path: &str,
+        overwrite: bool,
+    ) -> Result<SessionId, PortError> {
+        let target = Path::new(path);
+        let expected = match format {
+            Format::Ufo => "ufo",
+            Format::Designspace => "designspace",
+            Format::Typefaced => "typefaced",
+        };
+        if extension(target) != expected {
+            return Err(PortError::new(
+                "E_INVALID_FIELD",
+                format!("{path}: a {expected} file must end in .{expected}"),
+            ));
+        }
+        if !overwrite && std::fs::symlink_metadata(target).is_ok() {
+            return Err(PortError::new(
+                "E_TARGET_EXISTS",
+                format!("{path} exists; set overwrite to replace it"),
+            ));
+        }
+        let mut state = self.lock()?;
+        let current = match session {
+            Some(id) => Some(state.sessions.get(&id).ok_or_else(|| not_open(id))?),
+            None => None,
+        };
+        let failed = |message: &str| PortError::new("E_SAVE_FAILED", format!("{path}: {message}"));
+        let only_designspace = "only a document opened from a designspace can be saved as one";
+        let entry = match format {
+            Format::Ufo => {
+                if font.sources().count() != 1 {
+                    return Err(failed(
+                        "a UFO holds one source; save a multi-source document as a designspace \
+                         or a .typefaced package",
+                    ));
+                }
+                let mut ufo = match current {
+                    Some(Entry::Ufo(_, s)) => (**s).clone(),
+                    Some(Entry::Package(_, s)) => {
+                        s.ufo().map(|(_, u)| u.clone()).unwrap_or_default()
+                    }
+                    _ => UfoSession::default(),
+                };
+                save_ufo(font, &mut ufo, target, overwrite).map_err(|e| port(&e))?;
+                Entry::Ufo(target.into(), Box::new(ufo))
+            }
+            Format::Designspace => {
+                let mut designspace = match current {
+                    Some(Entry::Designspace(_, s)) => (**s).clone(),
+                    Some(Entry::Package(_, s)) => s
+                        .designspace()
+                        .cloned()
+                        .ok_or_else(|| failed(only_designspace))?,
+                    _ => return Err(failed(only_designspace)),
+                };
+                // The masters are written next to the designspace: none may be replaced
+                // without `overwrite`.
+                let root = target.parent().unwrap_or(Path::new(""));
+                let taken = font.designspace().and_then(|d| {
+                    d.masters
+                        .iter()
+                        .map(|m| root.join(&m.filename))
+                        .find(|ufo| std::fs::symlink_metadata(ufo).is_ok())
+                });
+                if let (false, Some(ufo)) = (overwrite, taken) {
+                    return Err(PortError::new(
+                        "E_TARGET_EXISTS",
+                        format!("{} exists; set overwrite to replace it", ufo.display()),
+                    ));
+                }
+                save_designspace(font, &mut designspace, target, overwrite)
+                    .map_err(|e| port(&e))?;
+                Entry::Designspace(target.into(), Box::new(designspace))
+            }
+            Format::Typefaced => {
+                let project = match current {
+                    Some(Entry::Ufo(source, s)) => NewProject::Ufo {
+                        name: package_name(source),
+                        session: Box::new((**s).clone()),
+                    },
+                    Some(Entry::Designspace(_, s)) => {
+                        // G5: a package holds `font.designspace` and `masters/*.ufo` only.
+                        let outside = font.designspace().is_some_and(|d| {
+                            d.masters
+                                .iter()
+                                .any(|m| !m.filename.starts_with("masters/"))
+                        });
+                        if outside {
+                            return Err(failed(
+                                "a package keeps a designspace's UFOs under masters/; this                                  designspace names UFOs elsewhere",
+                            ));
+                        }
+                        NewProject::Designspace(s.clone())
+                    }
+                    Some(Entry::Package(_, s)) => match (s.ufo(), s.designspace()) {
+                        (Some((name, ufo)), _) => NewProject::Ufo {
+                            name: name.to_owned(),
+                            session: Box::new(ufo.clone()),
+                        },
+                        (None, Some(designspace)) => {
+                            NewProject::Designspace(Box::new(designspace.clone()))
+                        }
+                        (None, None) => return Err(failed("the package has no project")),
+                    },
+                    None if font.designspace().is_some() => {
+                        return Err(failed("a new designspace document cannot be packaged yet"));
+                    }
+                    None => NewProject::Ufo {
+                        name: DEFAULT_UFO.to_owned(),
+                        session: Box::default(),
+                    },
+                };
+                let (id, work) = self.allocate(&mut state)?;
+                let id_hint = font.project().id.clone();
+                let saved = new_package(project, &work, &self.app_version, id_hint.as_deref())
+                    .and_then(|mut package| {
+                        save_package(font, &mut package, target, overwrite).map(|()| package)
+                    });
+                let package = saved.map_err(|e| {
+                    let _ = std::fs::remove_dir_all(&work);
+                    port(&e)
+                })?;
+                state
+                    .sessions
+                    .insert(id, Entry::Package(target.into(), Box::new(package)));
+                return Ok(id);
+            }
+        };
+        let (id, _) = self.allocate(&mut state)?;
+        state.sessions.insert(id, entry);
+        Ok(id)
+    }
+
+    fn close(&self, session: SessionId) {
+        let Ok(mut state) = self.lock() else {
+            return;
+        };
+        if let Some(Entry::Package(_, package)) = state.sessions.remove(&session) {
+            let _ = std::fs::remove_dir_all(package.work());
+        }
+    }
+}

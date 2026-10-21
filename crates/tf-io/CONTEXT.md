@@ -7,13 +7,14 @@ inventory table in `tf-model`'s crate docs, keeps the loaded `norad::Font` as a 
 saves keep glyph file names (gate G10), and saves through a temporary sibling folder. It loads and saves designspace projects (one model font, a source per UFO, the
 designspace file kept byte for byte unless it changed), and reads and writes the `.typefaced`
 package (a zip checked as untrusted input, extracted into a caller's work folder, written
-deterministically). It also
+deterministically). `Repository` implements the `tf-ports` `FontRepository` over all
+three formats. It also
 keeps a document's command journal in a file (`FileJournal`, the `tf-ports` port). Up:
 [crates/CONTEXT.md](../CONTEXT.md).
 
 | File | What it does |
 |---|---|
-| `Cargo.toml` | Crate manifest: `norad` with its `object-libs` feature (pulls `uuid`), `plist` (reads `layercontents.plist` and `contents.plist` before norad), `tf-model`, `tf-ports` (`JournalStore`), `thiserror`; `zip` 9.0.3 with only `deflate-flate2-zlib-rs`, `serde`/`serde_json` (the package manifest) and `uuid` (checks the project id); the `journal` bench (no harness); `tf-commands` as a dev-dependency only (a test checks every error code against `ErrorCode`) |
+| `Cargo.toml` | Crate manifest: `norad` with its `object-libs` feature (pulls `uuid`), `plist` (reads `layercontents.plist` and `contents.plist` before norad), `tf-model`, `tf-ports` (`JournalStore`), `thiserror`; `zip` 9.0.3 with only `deflate-flate2-zlib-rs`, `serde`/`serde_json` (the package manifest) and `uuid` with `v4` (checks and makes project ids); the `journal` bench (no harness); `tf-commands` as a dev-dependency only (a test checks every error code against `ErrorCode`) |
 
 | Subfolder | Context |
 |---|---|
