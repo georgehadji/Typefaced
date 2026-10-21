@@ -40,6 +40,10 @@ pub enum IoError {
     /// format does not allow (outside its layout, colliding names).
     #[error("{}: {message}", path.display())]
     PackageInvalid { path: PathBuf, message: String },
+    /// Files the save would overwrite changed on disk since they were last read or saved
+    /// (another program edited them); the save wrote nothing over them.
+    #[error("{}: changed on disk since it was last read or saved: {}", path.display(), files.join(", "))]
+    ExternalChange { path: PathBuf, files: Vec<String> },
     /// The document opened read-only (a newer package format) and cannot be saved.
     #[error("{}: {message}", path.display())]
     ReadOnly { path: PathBuf, message: String },
@@ -58,6 +62,7 @@ impl IoError {
             Self::InvalidField { .. } => "E_INVALID_FIELD",
             Self::SaveFailed { .. } => "E_SAVE_FAILED",
             Self::PackageInvalid { .. } => "E_PACKAGE_INVALID",
+            Self::ExternalChange { .. } => "E_EXTERNAL_CHANGE",
             Self::ReadOnly { .. } => "E_READ_ONLY",
         }
     }
@@ -144,6 +149,13 @@ mod tests {
                     message: "m".into(),
                 },
                 "E_PACKAGE_INVALID",
+            ),
+            (
+                IoError::ExternalChange {
+                    path: path(),
+                    files: vec!["glyphs/A_.glif".into()],
+                },
+                "E_EXTERNAL_CHANGE",
             ),
             (
                 IoError::ReadOnly {

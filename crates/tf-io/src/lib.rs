@@ -13,6 +13,10 @@
 //! - [`load_package`] and [`save_package`] read and write a `.typefaced` package (a zip,
 //!   gate G5): its entries are checked as untrusted input and extracted into a work folder
 //!   the caller gives, then the project inside loads as above; a save is deterministic.
+//! - Saving back where a project was loaded is incremental (M1 Step 12): nothing is written
+//!   for an unchanged source, only the changed `.glif` files when only glyph layers changed;
+//!   files another program changed since are not overwritten (`E_EXTERNAL_CHANGE`) unless
+//!   the caller forces the save.
 //! - [`FileJournal`] keeps a document's command journal in a file (the `JournalStore` port
 //!   of `tf-ports`, M1 Step 8).
 //! - Errors are [`IoError`]s with stable codes ([`IoError::code`]).
@@ -23,6 +27,7 @@
 
 mod designspace;
 mod error;
+mod incremental;
 mod journal;
 mod limits;
 mod mapping;

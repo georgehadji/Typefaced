@@ -39,6 +39,17 @@ impl Drop for TempDir {
     }
 }
 
+/// `font` with glyph `A` renamed: a change only a full save writes (an unchanged in-place
+/// save writes nothing, M1 Step 12).
+pub fn needs_full_save(font: &tf_model::Font) -> tf_model::Font {
+    let mut font = font.clone();
+    let id = font.glyphs().id_of("A").unwrap();
+    let mut glyph = (**font.glyph(id).unwrap()).clone();
+    glyph.name = tf_model::Name::new("Renamed").unwrap();
+    font.replace_glyph(id, std::sync::Arc::new(glyph)).unwrap();
+    font
+}
+
 /// The committed fixture `tests/fixtures/min.ufo`.
 pub fn min_ufo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/min.ufo")
@@ -104,13 +115,13 @@ pub fn check_g1(input: &Path, scratch: &Path) -> G1Report {
     let first = scratch.join("tf-first.ufo");
     let (font, mut session) = load_ufo(input).unwrap();
     let unlisted = session.unlisted_files().to_vec();
-    save_ufo(&font, &mut session, &first).unwrap();
+    save_ufo(&font, &mut session, &first, false).unwrap();
     let report = check_output(input, &first, &unlisted, &scratch.join("norad.ufo"));
 
     // (b) fixpoint: load + save of the output gives the same bytes.
     let second = scratch.join("tf-second.ufo");
     let (font, mut session) = load_ufo(&first).unwrap();
-    save_ufo(&font, &mut session, &second).unwrap();
+    save_ufo(&font, &mut session, &second, false).unwrap();
     let diff = differing(&files(&first), &files(&second));
     assert!(diff.is_empty(), "G1(b) {}: {diff:?}", input.display());
     report
@@ -197,7 +208,7 @@ pub fn check_g1_designspace(input: &Path, scratch: &Path) -> Vec<String> {
     let first = scratch.join("first").join(name);
     std::fs::create_dir_all(first.parent().unwrap()).unwrap();
     let (font, mut session) = load_designspace(input).unwrap();
-    save_designspace(&font, &mut session, &first).unwrap();
+    save_designspace(&font, &mut session, &first, false).unwrap();
     assert!(
         std::fs::read(&first).unwrap() == std::fs::read(input).unwrap(),
         "G1(a) {}: the designspace file changed",
@@ -225,7 +236,7 @@ pub fn check_g1_designspace(input: &Path, scratch: &Path) -> Vec<String> {
     let second = scratch.join("second").join(name);
     std::fs::create_dir_all(second.parent().unwrap()).unwrap();
     let (font, mut session) = load_designspace(&first).unwrap();
-    save_designspace(&font, &mut session, &second).unwrap();
+    save_designspace(&font, &mut session, &second, false).unwrap();
     let diff = differing(
         &files(first.parent().unwrap()),
         &files(second.parent().unwrap()),
