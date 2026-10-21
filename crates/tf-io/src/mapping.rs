@@ -1,6 +1,8 @@
 //! Pure conversions between norad 0.18.4 and `tf-model`, following the inventory table in
-//! `tf-model`'s crate docs. No I/O: [`font_from_norad`] reads a loaded `norad::Font`, and
-//! [`apply_to_norad`] writes the model into the session's shadow `norad::Font` (gate G10).
+//! `tf-model`'s crate docs. No I/O: [`font_from_norad`] reads a loaded `norad::Font` (or
+//! [`source_from_norad`] and [`glyphs_from_norad`] one source of a designspace),
+//! [`apply_to_norad`] writes one source into its session's shadow `norad::Font` (gate G10), and
+//! [`designspace_from_norad`] and [`designspace_to_norad`] convert the designspace.
 //!
 //! Object identifiers are always passed to norad's constructors and `replace_lib` is called
 //! only for an object that has a lib (and so an identifier), so norad never mints a UUID and
@@ -10,10 +12,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use norad::designspace as ds;
 use tf_model::{
-    Anchor, Color, Component, Contour, FileStore, Font, FontInfo, Glyph, GlyphLayer, Groups,
-    Guideline, Identifier, Image, Kerning, LayerId, LibDict, LibValue, Line, Name, Point,
-    PointKind, Source, SourceId, SourceLayer, Transform, keys,
+    Anchor, Axis, AxisMapping, AxisMappingEntry, AxisMappings, Color, Component, Condition,
+    ConditionSet, Contour, Designspace, Dimension, FileStore, Font, FontInfo, Glyph, GlyphLayer,
+    Groups, Guideline, Identifier, Image, Instance, Kerning, LayerId, LibDict, LibValue, Line,
+    LocalizedString, Master, Name, Point, PointKind, Rule, RuleProcessing, Rules, Source, SourceId,
+    SourceLayer, Substitution, Transform, keys,
 };
 
 /// A value one side cannot hold. The message names the place (file, glyph, key).
@@ -528,9 +533,27 @@ fn store_to<T: norad::datastore::DataType>(
 /// The model of one loaded UFO (source 0, layers numbered in file order, default first) and
 /// each layer's norad name, so a save can find the layer in the shadow font.
 pub(crate) fn font_from_norad(ufo: &norad::Font) -> Result<(Font, BTreeMap<LayerId, Name>)> {
+    let (source, names) = source_from_norad(ufo, 0)?;
+    let mut glyphs = BTreeMap::new();
+    glyphs_from_norad(ufo, &names, &mut glyphs)?;
+    let mut font = Font::new(SourceId(0), source).map_err(|e| MappingError(e.to_string()))?;
+    insert_glyphs(&mut font, glyphs)?;
+    Ok((font, names))
+}
+
+/// The source of one loaded UFO, its layers numbered in file order from `first_layer`
+/// (default first), and each layer's norad name.
+pub(crate) fn source_from_norad(
+    ufo: &norad::Font,
+    first_layer: u32,
+) -> Result<(Source, BTreeMap<LayerId, Name>)> {
     let mut layers = Vec::new();
     for (index, layer) in ufo.iter_layers().enumerate() {
-        let id = LayerId(u32::try_from(index).map_err(|_| MappingError("too many layers".into()))?);
+        let id = u32::try_from(index)
+            .ok()
+            .and_then(|i| i.checked_add(first_layer))
+            .map(LayerId)
+            .ok_or_else(|| MappingError("too many layers".into()))?;
         let place = format!("layer {}", layer.name());
         layers.push(SourceLayer {
             id,
@@ -554,16 +577,21 @@ pub(crate) fn font_from_norad(ufo: &norad::Font) -> Result<(Font, BTreeMap<Layer
         .iter()
         .map(|l| (l.id, l.name.clone()))
         .collect();
-    let ids: Vec<LayerId> = source.layers.iter().map(|l| l.id).collect();
-    let mut font = Font::new(SourceId(0), source).map_err(|e| MappingError(e.to_string()))?;
+    Ok((source, names))
+}
 
-    // One model glyph per name, holding its `.glif` of every layer.
-    let mut glyphs: BTreeMap<&str, Glyph> = BTreeMap::new();
-    for (&id, layer) in ids.iter().zip(ufo.iter_layers()) {
+/// Adds the `.glif`s of `ufo` to `glyphs`, one model glyph per name across every layer (and
+/// every source of a designspace). `names` is the layer map [`source_from_norad`] returned.
+pub(crate) fn glyphs_from_norad(
+    ufo: &norad::Font,
+    names: &BTreeMap<LayerId, Name>,
+    glyphs: &mut BTreeMap<String, Glyph>,
+) -> Result<()> {
+    for (&id, layer) in names.keys().zip(ufo.iter_layers()) {
         for g in layer.iter() {
             let place = format!("glyph {} in layer {}", g.name(), layer.name());
             let data = within(&place, glyph_layer_from(g))?;
-            let glyph = match glyphs.entry(g.name().as_str()) {
+            let glyph = match glyphs.entry(g.name().to_string()) {
                 std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
                 std::collections::btree_map::Entry::Vacant(e) => {
                     e.insert(Glyph::new(within(&place, name_from(g.name()))?))
@@ -572,25 +600,30 @@ pub(crate) fn font_from_norad(ufo: &norad::Font) -> Result<(Font, BTreeMap<Layer
             glyph.layers.insert(id, Arc::new(data));
         }
     }
+    Ok(())
+}
+
+/// Inserts the collected glyphs, in name order, so glyph IDs follow names.
+pub(crate) fn insert_glyphs(font: &mut Font, glyphs: BTreeMap<String, Glyph>) -> Result<()> {
     for glyph in glyphs.into_values() {
         let place = format!("glyph {}", glyph.name);
         font.insert_glyph(Arc::new(glyph))
             .map_err(|e| MappingError(format!("{place}: {e}")))?;
     }
-    Ok((font, names))
+    Ok(())
 }
 
-/// Writes the font's default source into `shadow`, the norad font it was loaded from (or an
-/// empty one). Existing layers and glyphs keep their folder and file names (G10); layers and
-/// glyphs the model no longer has are removed. Returns each layer's new norad name.
+/// Writes source `source_id` of the font into `shadow`, the norad font it was loaded from (or
+/// an empty one). Existing layers and glyphs keep their folder and file names (G10); layers
+/// and glyphs the model no longer has are removed. Returns each layer's new norad name.
 pub(crate) fn apply_to_norad(
     font: &Font,
+    source_id: SourceId,
     old_names: &BTreeMap<LayerId, Name>,
     shadow: &mut norad::Font,
 ) -> Result<BTreeMap<LayerId, Name>> {
-    let source_id = font.default_source();
     let Some(source) = font.source(source_id) else {
-        return fail("the font has no default source");
+        return fail(format!("the font has no source {}", source_id.0));
     };
     shadow.font_info = within("fontinfo.plist", font_info_to(&source.font_info))?;
     shadow.lib = within("lib.plist", lib_to_plist(&source.lib))?;
@@ -705,6 +738,266 @@ fn sync_layers(
         }
     }
     Ok(())
+}
+
+// ---- designspace --------------------------------------------------------------------------
+
+/// The model of a loaded designspace; `masters` holds one [`Master`] per `<source>`, in
+/// order, with its model source and layer already resolved.
+pub(crate) fn designspace_from_norad(
+    doc: &ds::DesignSpaceDocument,
+    masters: Vec<Master>,
+) -> Result<Designspace> {
+    Ok(Designspace {
+        format: doc.format,
+        axes: doc.axes.iter().map(axis_from).collect(),
+        axis_mappings: doc.axis_mappings.as_ref().map(|m| AxisMappings {
+            description: m.description.clone(),
+            mappings: m
+                .mappings
+                .iter()
+                .map(|e| AxisMappingEntry {
+                    description: e.description.clone(),
+                    input: e.input.iter().map(dimension_from).collect(),
+                    output: e.output.iter().map(dimension_from).collect(),
+                })
+                .collect(),
+        }),
+        rules: Rules {
+            processing: match doc.rules.processing {
+                ds::RuleProcessing::First => RuleProcessing::First,
+                ds::RuleProcessing::Last => RuleProcessing::Last,
+            },
+            rules: doc
+                .rules
+                .rules
+                .iter()
+                .map(|rule| {
+                    Ok(Rule {
+                        name: rule.name.clone(),
+                        condition_sets: rule
+                            .condition_sets
+                            .iter()
+                            .map(|set| ConditionSet {
+                                conditions: set
+                                    .conditions
+                                    .iter()
+                                    .map(|c| Condition {
+                                        name: c.name.clone(),
+                                        minimum: c.minimum,
+                                        maximum: c.maximum,
+                                    })
+                                    .collect(),
+                            })
+                            .collect(),
+                        substitutions: rule
+                            .substitutions
+                            .iter()
+                            .map(|s| {
+                                Ok(Substitution {
+                                    name: name_from(&s.name)?,
+                                    with: name_from(&s.with)?,
+                                })
+                            })
+                            .collect::<Result<_>>()?,
+                    })
+                })
+                .collect::<Result<_>>()?,
+        },
+        masters,
+        instances: doc
+            .instances
+            .iter()
+            .map(|i| {
+                Ok(Instance {
+                    name: i.name.clone(),
+                    familyname: i.familyname.clone(),
+                    stylename: i.stylename.clone(),
+                    filename: i.filename.clone(),
+                    postscriptfontname: i.postscriptfontname.clone(),
+                    stylemapfamilyname: i.stylemapfamilyname.clone(),
+                    stylemapstylename: i.stylemapstylename.clone(),
+                    location: i.location.iter().map(dimension_from).collect(),
+                    lib: within("instance lib", lib_from_plist(&i.lib))?,
+                })
+            })
+            .collect::<Result<_>>()?,
+        lib: within("designspace lib", lib_from_plist(&doc.lib))?,
+    })
+}
+
+/// norad's form of a model designspace; `layer_name` gives the norad name of a master's
+/// layer.
+pub(crate) fn designspace_to_norad(
+    designspace: &Designspace,
+    layer_name: impl Fn(&Master) -> Result<Option<String>>,
+) -> Result<ds::DesignSpaceDocument> {
+    Ok(ds::DesignSpaceDocument {
+        format: designspace.format,
+        axes: designspace.axes.iter().map(axis_to).collect(),
+        axis_mappings: designspace
+            .axis_mappings
+            .as_ref()
+            .map(|m| ds::AxisMappings {
+                description: m.description.clone(),
+                mappings: m
+                    .mappings
+                    .iter()
+                    .map(|e| ds::AxisMappingEntry {
+                        description: e.description.clone(),
+                        input: e.input.iter().map(dimension_to).collect(),
+                        output: e.output.iter().map(dimension_to).collect(),
+                    })
+                    .collect(),
+            }),
+        rules: ds::Rules {
+            processing: match designspace.rules.processing {
+                RuleProcessing::First => ds::RuleProcessing::First,
+                RuleProcessing::Last => ds::RuleProcessing::Last,
+            },
+            rules: designspace
+                .rules
+                .rules
+                .iter()
+                .map(|rule| {
+                    Ok(ds::Rule {
+                        name: rule.name.clone(),
+                        condition_sets: rule
+                            .condition_sets
+                            .iter()
+                            .map(|set| ds::ConditionSet {
+                                conditions: set
+                                    .conditions
+                                    .iter()
+                                    .map(|c| ds::Condition {
+                                        name: c.name.clone(),
+                                        minimum: c.minimum,
+                                        maximum: c.maximum,
+                                    })
+                                    .collect(),
+                            })
+                            .collect(),
+                        substitutions: rule
+                            .substitutions
+                            .iter()
+                            .map(|s| {
+                                Ok(ds::Substitution {
+                                    name: name_to(&s.name)?,
+                                    with: name_to(&s.with)?,
+                                })
+                            })
+                            .collect::<Result<_>>()?,
+                    })
+                })
+                .collect::<Result<_>>()?,
+        },
+        sources: designspace
+            .masters
+            .iter()
+            .map(|m| {
+                Ok(ds::Source {
+                    familyname: m.familyname.clone(),
+                    stylename: m.stylename.clone(),
+                    name: m.name.clone(),
+                    filename: m.filename.clone(),
+                    layer: layer_name(m)?,
+                    location: m.location.iter().map(dimension_to).collect(),
+                })
+            })
+            .collect::<Result<_>>()?,
+        instances: designspace
+            .instances
+            .iter()
+            .map(|i| {
+                Ok(ds::Instance {
+                    familyname: i.familyname.clone(),
+                    stylename: i.stylename.clone(),
+                    name: i.name.clone(),
+                    filename: i.filename.clone(),
+                    postscriptfontname: i.postscriptfontname.clone(),
+                    stylemapfamilyname: i.stylemapfamilyname.clone(),
+                    stylemapstylename: i.stylemapstylename.clone(),
+                    location: i.location.iter().map(dimension_to).collect(),
+                    lib: within("instance lib", lib_to_plist(&i.lib))?,
+                })
+            })
+            .collect::<Result<_>>()?,
+        lib: within("designspace lib", lib_to_plist(&designspace.lib))?,
+    })
+}
+
+fn axis_from(a: &ds::Axis) -> Axis {
+    Axis {
+        name: a.name.clone(),
+        tag: a.tag.clone(),
+        default: a.default,
+        hidden: a.hidden,
+        minimum: a.minimum,
+        maximum: a.maximum,
+        values: a.values.clone(),
+        map: a.map.as_ref().map(|map| {
+            map.iter()
+                .map(|m| AxisMapping {
+                    input: m.input,
+                    output: m.output,
+                })
+                .collect()
+        }),
+        label_names: a
+            .label_names
+            .iter()
+            .map(|l| LocalizedString {
+                language: l.language.clone(),
+                string: l.string.clone(),
+            })
+            .collect(),
+    }
+}
+
+fn axis_to(a: &Axis) -> ds::Axis {
+    ds::Axis {
+        name: a.name.clone(),
+        tag: a.tag.clone(),
+        default: a.default,
+        hidden: a.hidden,
+        minimum: a.minimum,
+        maximum: a.maximum,
+        values: a.values.clone(),
+        map: a.map.as_ref().map(|map| {
+            map.iter()
+                .map(|m| ds::AxisMapping {
+                    input: m.input,
+                    output: m.output,
+                })
+                .collect()
+        }),
+        label_names: a
+            .label_names
+            .iter()
+            .map(|l| ds::LocalizedString {
+                language: l.language.clone(),
+                string: l.string.clone(),
+            })
+            .collect(),
+    }
+}
+
+pub(crate) fn dimension_from(d: &ds::Dimension) -> Dimension {
+    Dimension {
+        name: d.name.clone(),
+        uservalue: d.uservalue,
+        xvalue: d.xvalue,
+        yvalue: d.yvalue,
+    }
+}
+
+fn dimension_to(d: &Dimension) -> ds::Dimension {
+    ds::Dimension {
+        name: d.name.clone(),
+        uservalue: d.uservalue,
+        xvalue: d.xvalue,
+        yvalue: d.yvalue,
+    }
 }
 
 #[cfg(test)]

@@ -7,6 +7,9 @@
 //! - [`save_ufo`] writes the model back through the session's shadow `norad::Font`, so glyph
 //!   files and layer folders keep their names (gate G10), into a temporary sibling folder that
 //!   then replaces the target.
+//! - [`load_designspace`] and [`save_designspace`] do the same for a designspace and every UFO
+//!   it names, as one model font; the designspace file keeps its loaded bytes unless the
+//!   designspace changed (M1 deviation 19).
 //! - [`FileJournal`] keeps a document's command journal in a file (the `JournalStore` port
 //!   of `tf-ports`, M1 Step 8).
 //! - Errors are [`IoError`]s with stable codes ([`IoError::code`]).
@@ -15,12 +18,14 @@
 //! `save_ufo` writes are byte-identical to the files `norad::Font::save` writes for the same
 //! input; a second load and save is a fixpoint; norad reads the output equal to the input.
 
+mod designspace;
 mod error;
 mod journal;
 mod limits;
 mod mapping;
 mod ufo;
 
+pub use designspace::{DesignspaceSession, MAX_SOURCES, load_designspace, save_designspace};
 pub use error::IoError;
 pub use journal::FileJournal;
 pub use limits::{
