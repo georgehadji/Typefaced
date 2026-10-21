@@ -2,9 +2,15 @@
 //! them to `tf-model` types) and the mapping of model errors to stable error codes.
 //! Conversions that only one command family needs live in that family's reducer file.
 
+use std::sync::Arc;
+
 use tf_commands::command as dto;
-use tf_commands::{CommandError, ErrorCode};
-use tf_model::{GlyphId, LayerId, ModelError, Name};
+use tf_commands::{CommandError, ErrorCode, PackedOutline};
+use tf_geometry::flags;
+use tf_model::{
+    Contour, Font, Glyph, GlyphId, LayerId, ModelError, Name, PointKind, Source, SourceId,
+    Transform,
+};
 
 pub(crate) fn glyph_id(id: dto::GlyphId) -> GlyphId {
     GlyphId(id.0)
@@ -12,6 +18,71 @@ pub(crate) fn glyph_id(id: dto::GlyphId) -> GlyphId {
 
 pub(crate) fn layer_id(id: dto::LayerId) -> LayerId {
     LayerId(id.0)
+}
+
+/// The live glyph `id`; `E_GLYPH_NOT_FOUND` when there is none.
+pub(crate) fn glyph(font: &Font, id: GlyphId) -> Result<&Arc<Glyph>, CommandError> {
+    font.glyph(id)
+        .ok_or_else(|| CommandError::new(ErrorCode::GlyphNotFound, format!("no glyph {}", id.0)))
+}
+
+/// The source a font-data command or query names; the default source for `null`.
+/// `E_SOURCE_NOT_FOUND` when there is no such source.
+pub(crate) fn source(
+    font: &Font,
+    id: Option<dto::SourceId>,
+) -> Result<(SourceId, &Arc<Source>), CommandError> {
+    let id = id.map_or(font.default_source(), |id| SourceId(id.0));
+    font.source(id)
+        .map(|source| (id, source))
+        .ok_or_else(|| CommandError::new(ErrorCode::SourceNotFound, format!("no source {}", id.0)))
+}
+
+/// Contours as a packed outline (§7.2). The packed form has no `move` type: the first point
+/// of an open contour is packed as a line point.
+// shortcut: open contours read back as closed; Step 6 decides how the packed form marks them.
+pub(crate) fn packed_outline(contours: &[Contour]) -> PackedOutline {
+    let mut packed = PackedOutline {
+        coords: Vec::new(),
+        flags: Vec::new(),
+        contour_ends: Vec::new(),
+    };
+    for contour in contours {
+        for point in &contour.points {
+            packed.coords.extend([point.x, point.y]);
+            let kind = match point.kind {
+                PointKind::OffCurve => flags::OFF_CURVE,
+                PointKind::Move | PointKind::Line => flags::LINE,
+                PointKind::Curve => flags::CURVE,
+                PointKind::QCurve => flags::QCURVE,
+            };
+            packed
+                .flags
+                .push(kind | if point.smooth { flags::SMOOTH } else { 0 });
+        }
+        // The model refuses empty contours, so every end is the index of a point.
+        let end = packed.flags.len().saturating_sub(1);
+        packed.contour_ends.push(count(end));
+    }
+    packed
+}
+
+/// A model transform as its wire form.
+pub(crate) fn transform(t: &Transform) -> dto::Transform {
+    dto::Transform {
+        xx: t.x_scale,
+        xy: t.xy_scale,
+        yx: t.yx_scale,
+        yy: t.y_scale,
+        dx: t.x_offset,
+        dy: t.y_offset,
+    }
+}
+
+/// A count or index as a wire `u32` (IPC integers are 32 bits; nothing a client counts
+/// comes near `u32::MAX`).
+pub(crate) fn count(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
 }
 
 /// A glyph name; `E_INVALID_NAME` when it breaks the UFO name rules.
@@ -100,6 +171,71 @@ mod tests {
                 ErrorCode::InvalidField
             );
         }
+    }
+
+    #[test]
+    fn contours_pack_with_their_flags_and_ends() {
+        use tf_model::Point;
+        let point = |x, kind, smooth| Point {
+            smooth,
+            ..Point::new(x, -x, kind)
+        };
+        let open = Contour::new(vec![
+            point(1.0, PointKind::Move, false),
+            point(2.0, PointKind::Line, false),
+        ]);
+        let curve = Contour::new(vec![
+            point(3.0, PointKind::OffCurve, false),
+            point(4.0, PointKind::OffCurve, false),
+            point(5.0, PointKind::Curve, true),
+            point(6.0, PointKind::QCurve, false),
+        ]);
+        let packed = packed_outline(&[open, curve]);
+        assert_eq!(
+            packed.coords,
+            [
+                1.0, -1.0, 2.0, -2.0, 3.0, -3.0, 4.0, -4.0, 5.0, -5.0, 6.0, -6.0
+            ]
+        );
+        assert_eq!(
+            packed.flags,
+            [
+                flags::LINE,
+                flags::LINE,
+                flags::OFF_CURVE,
+                flags::OFF_CURVE,
+                flags::CURVE | flags::SMOOTH,
+                flags::QCURVE
+            ]
+        );
+        assert_eq!(packed.contour_ends, [1, 5]);
+        assert_eq!(packed.validate(), Ok(()));
+        assert_eq!(packed_outline(&[]).point_count(), 0);
+    }
+
+    #[test]
+    fn transforms_and_counts_map_to_the_wire() {
+        let t = Transform {
+            x_scale: 1.0,
+            xy_scale: 2.0,
+            yx_scale: 3.0,
+            y_scale: 4.0,
+            x_offset: 5.0,
+            y_offset: 6.0,
+        };
+        assert_eq!(
+            transform(&t),
+            dto::Transform {
+                xx: 1.0,
+                xy: 2.0,
+                yx: 3.0,
+                yy: 4.0,
+                dx: 5.0,
+                dy: 6.0
+            }
+        );
+        assert_eq!(count(7), 7);
+        assert_eq!(count(usize::MAX), u32::MAX);
     }
 
     #[test]

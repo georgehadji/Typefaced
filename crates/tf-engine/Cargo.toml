@@ -12,6 +12,7 @@ layer = "application"
 
 [dependencies]
 tf-commands = { path = "../tf-commands" }
+tf-geometry = { path = "../tf-geometry" }
 tf-model = { path = "../tf-model" }
 
 [dev-dependencies]

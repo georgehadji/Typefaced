@@ -220,7 +220,7 @@ pub(crate) mod testing {
     pub fn command() -> impl Strategy<Value = CommandGen> {
         prop_oneof![
             super::structure::testing::commands(),
-            // Step 5: super::font::testing::commands(),
+            super::font::testing::commands(),
             // Step 6: super::outline::testing::commands(), super::parts::testing::commands(),
         ]
     }
@@ -238,6 +238,13 @@ pub(crate) mod fixture {
 
     pub fn name(s: &str) -> Name {
         Name::new(s).unwrap()
+    }
+
+    /// Edits source `id` of `font` in place (kerning, groups, lib, features).
+    pub fn edit_source(font: &mut Font, id: u32, edit: impl FnOnce(&mut Source)) {
+        let mut source = (**font.source(SourceId(id)).unwrap()).clone();
+        edit(&mut source);
+        font.replace_source(SourceId(id), Arc::new(source)).unwrap();
     }
 
     /// Source 0 has layers 0 (default) and 1 (background); source 1 has layer 2. Glyphs:

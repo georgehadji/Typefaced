@@ -323,7 +323,8 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── document.rs
 │   │   │   ├── history.rs
 │   │   │   ├── lib.rs
-│   │   │   └── map.rs
+│   │   │   ├── map.rs
+│   │   │   └── query.rs
 │   │   └── Cargo.toml
 │   ├── tf-geometry/
 │   │   ├── benches/hit_test.rs
