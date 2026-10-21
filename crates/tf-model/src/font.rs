@@ -189,6 +189,18 @@ impl Font {
         self.glyphs.replace(id, glyph)
     }
 
+    /// Sets several glyph slots at once ([`GlyphTable::set_all`]): glyphs may swap names, and
+    /// a tombstone may come back. Every new glyph passes the checks of `insert_glyph`.
+    pub fn set_glyphs(
+        &mut self,
+        changes: &BTreeMap<GlyphId, Option<Arc<Glyph>>>,
+    ) -> Result<(), ModelError> {
+        for glyph in changes.values().flatten() {
+            self.check_glyph(glyph)?;
+        }
+        self.glyphs.set_all(changes)
+    }
+
     /// Runs several changes as one: `edit` works on a copy (cheap: a few pointers), which
     /// replaces `self` only when `edit` returns `Ok`. On `Err`, `self` is unchanged.
     pub fn try_update<T, E>(
@@ -702,6 +714,27 @@ mod tests {
             .unwrap();
         assert_eq!(ids, (GlyphId(0), GlyphId(1)));
         assert_eq!(font.glyphs().len(), 2);
+    }
+
+    #[test]
+    fn set_glyphs_checks_every_new_glyph() {
+        let mut font = font();
+        font.insert_glyph(glyph("A", &[(0, square())])).unwrap();
+        font.insert_glyph(glyph("B", &[(0, square())])).unwrap();
+        let before = font.clone();
+        let bad_layer = BTreeMap::from([(GlyphId(0), Some(glyph("A", &[(7, square())])))]);
+        assert_eq!(
+            font.set_glyphs(&bad_layer),
+            Err(ModelError::LayerNotFound(LayerId(7)))
+        );
+        assert_eq!(font, before);
+
+        let swap = BTreeMap::from([
+            (GlyphId(0), Some(glyph("B", &[(0, square())]))),
+            (GlyphId(1), Some(glyph("A", &[(1, square())]))),
+        ]);
+        font.set_glyphs(&swap).unwrap();
+        assert_eq!(font.glyphs().id_of("A"), Some(GlyphId(1)));
     }
 
     /// Libs are shared: editing a cloned layer's lib leaves the original untouched.

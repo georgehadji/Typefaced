@@ -5,6 +5,7 @@
 //! document is open: sandboxes, undo snapshots and clients hold them. [`GlyphTable::compact`]
 //! renumbers, and runs only on load. Cloning the table copies two tree roots.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use imbl::{OrdMap, Vector};
@@ -89,6 +90,43 @@ impl GlyphTable {
         self.by_name.remove(&old.name);
         self.slots.set(id.0 as usize, None);
         Ok(old)
+    }
+
+    /// Sets several slots at once: `Some` puts a glyph in the slot (live or a tombstone
+    /// before), `None` leaves a tombstone. Names must be unique in the result only, so
+    /// glyphs may swap names. On an ID past the last slot or a taken name it fails and
+    /// changes nothing.
+    pub fn set_all(
+        &mut self,
+        changes: &BTreeMap<GlyphId, Option<Arc<Glyph>>>,
+    ) -> Result<(), ModelError> {
+        let mut next = self.clone();
+        for &id in changes.keys() {
+            let old = next
+                .slots
+                .get(id.0 as usize)
+                .ok_or(ModelError::GlyphNotFound(id))?
+                .clone();
+            if let Some(old) = old {
+                next.by_name.remove(&old.name);
+            }
+            next.slots.set(id.0 as usize, None);
+        }
+        for (&id, glyph) in changes {
+            if let Some(glyph) = glyph {
+                if next.by_name.insert(glyph.name.clone(), id).is_some() {
+                    return Err(ModelError::NameInUse(glyph.name.clone()));
+                }
+                next.slots.set(id.0 as usize, Some(Arc::clone(glyph)));
+            }
+        }
+        *self = next;
+        Ok(())
+    }
+
+    /// Every slot in ID order; a tombstone is `None`.
+    pub fn slots(&self) -> impl Iterator<Item = Option<&Arc<Glyph>>> {
+        self.slots.iter().map(Option::as_ref)
     }
 
     /// Appends tombstones until the table has `slots` slots, so the next new glyph gets an
@@ -220,6 +258,54 @@ mod tests {
         assert_eq!(
             table.replace(GlyphId(1), glyph("B")),
             Err(ModelError::GlyphNotFound(GlyphId(1)))
+        );
+    }
+
+    #[test]
+    fn set_all_swaps_names_revives_tombstones_or_changes_nothing() {
+        let mut table = GlyphTable::new();
+        for name in ["A", "B", "C"] {
+            table.insert(glyph(name)).unwrap();
+        }
+        table.remove(GlyphId(2)).unwrap();
+        let before = table.clone();
+        let set = |changes: &[(u32, Option<&str>)]| -> BTreeMap<_, _> {
+            changes
+                .iter()
+                .map(|&(id, name)| (GlyphId(id), name.map(glyph)))
+                .collect()
+        };
+
+        // A takes C's old name while B goes; the tombstone of 2 comes back as A.
+        assert_eq!(
+            table.set_all(&set(&[(0, Some("B")), (1, None), (2, Some("A"))])),
+            Ok(())
+        );
+        assert_eq!(names(&table), [(0, "B".into()), (2, "A".into())]);
+        assert_eq!(
+            (table.id_of("A"), table.id_of("B")),
+            (Some(GlyphId(2)), Some(GlyphId(0)))
+        );
+
+        // Swapping two names in one call works; one at a time it would clash.
+        let mut swap = before.clone();
+        swap.set_all(&set(&[(0, Some("B")), (1, Some("A"))]))
+            .unwrap();
+        assert_eq!(names(&swap), [(0, "B".into()), (1, "A".into())]);
+
+        let mut failed = before.clone();
+        assert_eq!(
+            failed.set_all(&set(&[(0, Some("B"))])),
+            Err(ModelError::NameInUse(Name::new("B").unwrap()))
+        );
+        assert_eq!(
+            failed.set_all(&set(&[(0, None), (3, Some("D"))])),
+            Err(ModelError::GlyphNotFound(GlyphId(3)))
+        );
+        assert_eq!(failed, before);
+        assert_eq!(
+            before.slots().map(|s| s.is_some()).collect::<Vec<_>>(),
+            [true, true, false]
         );
     }
 

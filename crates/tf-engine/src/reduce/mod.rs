@@ -42,6 +42,10 @@ pub enum Touched {
     Features(SourceId),
     /// One `lib.plist` key of a source.
     SourceLib(SourceId, String),
+    /// The layer list of a source (only a sandbox merge changes it in M1).
+    Layers(SourceId),
+    /// The designspace (only a sandbox merge changes it in M1).
+    Designspace,
 }
 
 /// Something a client should hear about a command, beyond what it touched.

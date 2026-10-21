@@ -1,6 +1,6 @@
 //! The catalog's queries, read from a [`DocState`] snapshot; they never change it.
 //! `query.fontSummary`, `query.listGlyphs`, `query.getGlyph`, `query.kerning` and
-//! `query.features` live here; `query.diff` reads a sandbox and comes with Step 7.
+//! `query.features` read a [`DocState`]; `query.diff` reads a sandbox of a [`Document`].
 
 use std::collections::BTreeSet;
 
@@ -8,15 +8,16 @@ use tf_commands::CommandError;
 use tf_commands::command::{GlyphId, KerningPair, KerningSide, LayerId, SourceId};
 use tf_commands::query::{
     self as dto, AxisSummary, Features, FontSummary, GlyphDetail, GlyphField, GlyphPage,
-    GlyphSummary, Kerning, KerningGroup, LayerSummary, QueryFeatures, QueryGetGlyph, QueryKerning,
-    QueryListGlyphs, SourceSummary,
+    GlyphSummary, Kerning, KerningGroup, LayerSummary, QueryDiff, QueryFeatures, QueryGetGlyph,
+    QueryKerning, QueryListGlyphs, SourceSummary,
 };
+use tf_commands::sandbox::ChangeSet;
 use tf_model::{
     Font, Glyph, GlyphId as ModelGlyphId, GlyphLayer as ModelGlyphLayer, LayerId as ModelLayerId,
     LibValue, Name,
 };
 
-use crate::document::DocState;
+use crate::document::{DocState, Document};
 use crate::map;
 
 /// Source lib key whose list orders the glyphs (`query.listGlyphs`).
@@ -235,6 +236,11 @@ pub fn kerning(state: &DocState, p: &QueryKerning) -> Result<Kerning, CommandErr
         })
         .collect();
     Ok(Kerning { pairs, groups })
+}
+
+/// `query.diff`: the changes of a sandbox since its fork ([`Document::diff`]).
+pub fn diff(doc: &Document, p: &QueryDiff) -> Result<ChangeSet, CommandError> {
+    doc.diff(p.sandbox)
 }
 
 /// `query.features`: the source's `features.fea` text.

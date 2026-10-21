@@ -40,6 +40,7 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | AI egress: API key storage, request policy, streaming proxy | `crates/tf-ai-host/src/` → `apps/desktop/src-tauri/src/ai.rs` |
 | AI client in the webview (SDK, custom fetch, tools) | `packages/ai/src/` |
 | Running a command on a document; undo, redo, transactions | `crates/tf-engine/src/document.rs` → `reduce/mod.rs` (dispatch) → `reduce/<family>.rs` |
+| Sandboxes: fork, diff, three-way merge, discard | `crates/tf-engine/src/document.rs` → `sandbox.rs` (merge); the entity diff in `crates/tf-model/src/diff.rs`; DTOs in `crates/tf-commands/src/sandbox.rs` |
 | Domain model of a font project; where each norad field lives | `crates/tf-model/src/lib.rs` |
 | Boolean operations (remove overlap, union, intersection, difference) | `crates/tf-geometry/src/boolean.rs` (port) → `crates/tf-boolean/src/lib.rs` (linesweeper) |
 | Geometry kernel (hit testing, point edits) | `crates/tf-geometry/src/lib.rs` → `crates/tf-wasm/src/lib.rs` → `packages/geometry-wasm` |
@@ -77,24 +78,25 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `crates/tf-cff/src/` | [CONTEXT.md](crates/tf-cff/src/CONTEXT.md) | Builder, charstring encoder, byte encodings |
 | `crates/tf-cff/tests/` | [CONTEXT.md](crates/tf-cff/tests/CONTEXT.md) | Tables built and read back with read-fonts and skrifa |
 | `crates/tf-commands/` | [CONTEXT.md](crates/tf-commands/CONTEXT.md) | Typed command catalog crate (application layer) |
-| `crates/tf-commands/src/` | [CONTEXT.md](crates/tf-commands/src/CONTEXT.md) | Commands, queries, registry, error codes, packed-outline codecs |
+| `crates/tf-commands/src/` | [CONTEXT.md](crates/tf-commands/src/CONTEXT.md) | Commands, queries, registry, error codes, packed-outline codecs, patches, sandbox DTOs |
 | `crates/tf-commands/src/snapshots/` | [CONTEXT.md](crates/tf-commands/src/snapshots/CONTEXT.md) | insta snapshots of the command and query schemas |
 | `crates/tf-compile/` | [CONTEXT.md](crates/tf-compile/CONTEXT.md) | Font compiler crate (adapter layer): UFO and designspace to TTF through fontc; TTF to OTF |
 | `crates/tf-compile/src/` | [CONTEXT.md](crates/tf-compile/src/CONTEXT.md) | Compile functions, OTF transplant, source outline reader, error type |
 | `crates/tf-compile/examples/` | [CONTEXT.md](crates/tf-compile/examples/CONTEXT.md) | Timing programs for Spikes 1 and 2 |
 | `crates/tf-compile/tests/` | [CONTEXT.md](crates/tf-compile/tests/CONTEXT.md) | Fixture, corpus, designspace 5 and OTF tests |
 | `crates/tf-compile/tests/data/` | [CONTEXT.md](crates/tf-compile/tests/data/CONTEXT.md) | Input files for the tests |
-| `crates/tf-engine/` | [CONTEXT.md](crates/tf-engine/CONTEXT.md) | Document engine crate (application layer): reducers, history, transactions |
+| `crates/tf-engine/` | [CONTEXT.md](crates/tf-engine/CONTEXT.md) | Document engine crate (application layer): reducers, history, transactions, sandboxes |
 | `crates/tf-engine/benches/` | [CONTEXT.md](crates/tf-engine/benches/CONTEXT.md) | Commit gate and memory budgets |
 | `crates/tf-engine/benches/common/` | [CONTEXT.md](crates/tf-engine/benches/common/CONTEXT.md) | Fonts and edits the engine benches share |
-| `crates/tf-engine/src/` | [CONTEXT.md](crates/tf-engine/src/CONTEXT.md) | Document, history, execution context, DTO mapping, patches |
+| `crates/tf-engine/proptest-regressions/` | [CONTEXT.md](crates/tf-engine/proptest-regressions/CONTEXT.md) | Failure seeds that proptest replays |
+| `crates/tf-engine/src/` | [CONTEXT.md](crates/tf-engine/src/CONTEXT.md) | Document, history, execution context, DTO mapping, patches, sandbox merge |
 | `crates/tf-engine/src/reduce/` | [CONTEXT.md](crates/tf-engine/src/reduce/CONTEXT.md) | Reducer dispatch, one file per command family |
 | `crates/tf-geometry/` | [CONTEXT.md](crates/tf-geometry/CONTEXT.md) | Geometry kernel crate on packed outlines (domain layer) |
 | `crates/tf-geometry/benches/` | [CONTEXT.md](crates/tf-geometry/benches/CONTEXT.md) | Headless timing of the hit test |
 | `crates/tf-geometry/src/` | [CONTEXT.md](crates/tf-geometry/src/CONTEXT.md) | Hit testing and point edits |
 | `crates/tf-model/` | [CONTEXT.md](crates/tf-model/CONTEXT.md) | Domain model crate (domain layer): font, glyph table, sources, designspace |
 | `crates/tf-model/benches/` | [CONTEXT.md](crates/tf-model/benches/CONTEXT.md) | Glyph-table and kerning budgets |
-| `crates/tf-model/src/` | [CONTEXT.md](crates/tf-model/src/CONTEXT.md) | Model types, glyph table, invariant checks, proptest generators |
+| `crates/tf-model/src/` | [CONTEXT.md](crates/tf-model/src/CONTEXT.md) | Model types, glyph table, invariant checks, entity diff, proptest generators |
 | `crates/tf-wasm/` | [CONTEXT.md](crates/tf-wasm/CONTEXT.md) | WebAssembly facade crate over `tf-geometry` (driver layer) |
 | `crates/tf-wasm/src/` | [CONTEXT.md](crates/tf-wasm/src/CONTEXT.md) | The exported WASM functions |
 | `docs/` | [CONTEXT.md](docs/CONTEXT.md) | Research, implementation plan |
@@ -297,7 +299,8 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── packed.rs
 │   │   │   ├── patch.rs
 │   │   │   ├── query.rs
-│   │   │   └── registry.rs
+│   │   │   ├── registry.rs
+│   │   │   └── sandbox.rs
 │   │   └── Cargo.toml
 │   ├── tf-compile/
 │   │   ├── examples/
@@ -319,6 +322,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── common/mod.rs
 │   │   │   ├── commit.rs
 │   │   │   └── memory.rs
+│   │   ├── proptest-regressions/sandbox.txt
 │   │   ├── src/
 │   │   │   ├── reduce/
 │   │   │   │   ├── font.rs
@@ -332,7 +336,8 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── lib.rs
 │   │   │   ├── map.rs
 │   │   │   ├── patch.rs
-│   │   │   └── query.rs
+│   │   │   ├── query.rs
+│   │   │   └── sandbox.rs
 │   │   └── Cargo.toml
 │   ├── tf-geometry/
 │   │   ├── benches/hit_test.rs
@@ -346,6 +351,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   └── kerning.rs
 │   │   ├── src/
 │   │   │   ├── designspace.rs
+│   │   │   ├── diff.rs
 │   │   │   ├── error.rs
 │   │   │   ├── font.rs
 │   │   │   ├── glyph.rs

@@ -1,20 +1,27 @@
 //! [`Document`]: one open document, synchronous. It owns the current `Arc<DocState>`, the
-//! undo/redo [`History`] and the open transaction (sandboxes come with Step 7). The actor
-//! (Step 8) wraps it in a thread.
+//! undo/redo [`History`], the open transaction and the open sandboxes. The actor (Step 8)
+//! wraps it in a thread.
+//!
+//! A sandbox (ADR-0010) is a branch: a `Document` of its own, forked from the current
+//! state, with its own history. Commands whose context names it run there; `merge` brings
+//! the selected changes back as one undo step ([`crate::sandbox`]), `discard` drops them.
 //!
 //! Every change of the state gets the next [`Revision`]: a command, an undo, a redo and a
 //! rollback. A command that changes nothing records nothing. A failed command leaves the
 //! state (pointer-equal) and the history as they were.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use tf_commands::query::SandboxId;
+use tf_commands::sandbox::{ChangeSelection, ChangeSet, MergeReport};
 use tf_commands::{Command, CommandError, ErrorCode};
 use tf_model::Font;
 
 use crate::ctx::{ExecCtx, Origin, Revision, TxnId};
 use crate::history::{CoalesceKey, DEFAULT_CAP, History, Step};
-use crate::reduce::{self, Event, Touched};
+use crate::reduce::{self, Event, Reduced, Touched};
+use crate::sandbox;
 
 /// The state of a document at one revision. Cloning copies a few pointers.
 #[derive(Clone, Debug, PartialEq)]
@@ -58,6 +65,14 @@ struct Transaction {
     touched: BTreeSet<Touched>,
 }
 
+/// An open sandbox: the state it was forked from and its branch.
+#[derive(Debug)]
+struct Sandbox {
+    label: String,
+    base: Arc<DocState>,
+    branch: Document,
+}
+
 /// One open document.
 #[derive(Debug)]
 pub struct Document {
@@ -65,6 +80,8 @@ pub struct Document {
     history: History,
     txn: Option<Transaction>,
     next_txn: u32,
+    sandboxes: BTreeMap<SandboxId, Sandbox>,
+    next_sandbox: u32,
 }
 
 // The actor (Step 8) moves the document into its thread.
@@ -81,11 +98,17 @@ impl Document {
 
     /// A document that keeps at most `cap` undo steps.
     pub fn with_history_cap(font: Font, cap: usize) -> Self {
+        Self::at(Arc::new(DocState::new(font, Revision(0))), cap)
+    }
+
+    fn at(state: Arc<DocState>, cap: usize) -> Self {
         Self {
-            state: Arc::new(DocState::new(font, Revision(0))),
+            state,
             history: History::new(cap),
             txn: None,
             next_txn: 0,
+            sandboxes: BTreeMap::new(),
+            next_sandbox: 0,
         }
     }
 
@@ -104,9 +127,19 @@ impl Document {
         self.txn.as_ref().map(|txn| txn.id)
     }
 
-    /// Runs one command. `doc.undo` and `doc.redo` go through the history; every other
-    /// command through its reducer.
+    /// Runs one command, in the sandbox `ctx` names if any. `doc.undo` and `doc.redo` go
+    /// through the history; every other command through its reducer. In a sandbox the
+    /// outcome is the sandbox's (its revision, its touched entities): not a change of the
+    /// document to broadcast.
     pub fn execute(&mut self, ctx: &ExecCtx, command: &Command) -> Result<Outcome, CommandError> {
+        if let Some(id) = ctx.sandbox {
+            let branch = &mut self.sandbox_mut(id)?.branch;
+            let ctx = ExecCtx {
+                sandbox: None,
+                ..ctx.clone()
+            };
+            return branch.execute(&ctx, command);
+        }
         self.check(ctx)?;
         match command {
             Command::DocUndo(_) => self.undo(),
@@ -160,14 +193,90 @@ impl Document {
             .ok_or_else(|| no_transaction(id))
     }
 
-    /// The checks every command passes first: sandbox, base revision, transaction.
-    fn check(&self, ctx: &ExecCtx) -> Result<(), CommandError> {
-        if let Some(sandbox) = ctx.sandbox {
+    /// Forks a sandbox from the current state, uncommitted transaction changes included (a
+    /// later rollback then shows as a change of the document when the sandbox merges).
+    /// Cheap: the branch shares the state. Its history is its own, with the default cap.
+    pub fn fork(&mut self, label: &str) -> Result<SandboxId, CommandError> {
+        let id = SandboxId(self.next_sandbox);
+        if self.sandboxes.contains_key(&id) {
             return Err(CommandError::new(
-                ErrorCode::SandboxNotFound,
-                format!("no sandbox {}", sandbox.0),
+                ErrorCode::LimitExceeded,
+                "every sandbox ID is in use",
             ));
         }
+        self.next_sandbox = self.next_sandbox.wrapping_add(1);
+        let sandbox = Sandbox {
+            label: label.to_owned(),
+            base: Arc::clone(&self.state),
+            branch: Self::at(Arc::clone(&self.state), DEFAULT_CAP),
+        };
+        self.sandboxes.insert(id, sandbox);
+        Ok(id)
+    }
+
+    /// The current state of a sandbox; read-only tools read it directly.
+    pub fn sandbox_state(&self, id: SandboxId) -> Result<&Arc<DocState>, CommandError> {
+        Ok(&self.sandbox(id)?.branch.state)
+    }
+
+    /// `query.diff`: what a sandbox changed since its fork.
+    pub fn diff(&self, id: SandboxId) -> Result<ChangeSet, CommandError> {
+        let sandbox = self.sandbox(id)?;
+        let changes = tf_model::diff::diff(&sandbox.base.font, &sandbox.branch.state.font);
+        Ok(sandbox::change_set(&changes))
+    }
+
+    /// Merges the selected changes of a sandbox into the document as one undo step with the
+    /// sandbox's label, then closes the sandbox, even when everything conflicted. Conflicts
+    /// are reported, not merged. A selection that names an entity the sandbox did not
+    /// change fails with `E_INVALID_FIELD`, an open transaction with `E_TRANSACTION_OPEN`;
+    /// on an error nothing changes and the sandbox stays open.
+    pub fn merge(
+        &mut self,
+        id: SandboxId,
+        selection: &ChangeSelection,
+    ) -> Result<(Outcome, MergeReport), CommandError> {
+        if let Some(open) = &self.txn {
+            return Err(transaction_open(open.id));
+        }
+        let open = self.sandbox(id)?;
+        let merged = sandbox::merge(
+            &open.base.font,
+            &self.state,
+            &open.branch.state.font,
+            selection,
+        )?;
+        let label = open.label.clone();
+        self.sandboxes.remove(&id);
+        if !merged.touched.is_empty() {
+            let next = Reduced::new(&self.state, merged.font, merged.touched.clone());
+            let before = std::mem::replace(&mut self.state, Arc::new(next.state));
+            self.history
+                .record(before, label, merged.touched.clone(), None);
+        }
+        Ok((self.outcome(Vec::new(), merged.touched), merged.report))
+    }
+
+    /// Drops a sandbox and its changes.
+    pub fn discard(&mut self, id: SandboxId) -> Result<(), CommandError> {
+        self.sandboxes
+            .remove(&id)
+            .map(drop)
+            .ok_or_else(|| sandbox_not_found(id))
+    }
+
+    fn sandbox(&self, id: SandboxId) -> Result<&Sandbox, CommandError> {
+        self.sandboxes.get(&id).ok_or_else(|| sandbox_not_found(id))
+    }
+
+    fn sandbox_mut(&mut self, id: SandboxId) -> Result<&mut Sandbox, CommandError> {
+        self.sandboxes
+            .get_mut(&id)
+            .ok_or_else(|| sandbox_not_found(id))
+    }
+
+    /// The checks every command outside a sandbox passes first: base revision, transaction.
+    fn check(&self, ctx: &ExecCtx) -> Result<(), CommandError> {
         if let Some(base) = ctx.base
             && base != self.state.revision
         {
@@ -261,6 +370,10 @@ fn transaction_open(id: TxnId) -> CommandError {
             id.0
         ),
     )
+}
+
+fn sandbox_not_found(id: SandboxId) -> CommandError {
+    CommandError::new(ErrorCode::SandboxNotFound, format!("no sandbox {}", id.0))
 }
 
 fn no_transaction(id: TxnId) -> CommandError {

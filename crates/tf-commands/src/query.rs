@@ -1,6 +1,6 @@
 //! The reads of the catalog (gate G4: 6 queries), their payloads and their responses.
 //! A [`Query`] serializes as `{"id": "query.getGlyph", "args": {…}}`. The response of
-//! `query.diff` (the sandbox `ChangeSet`) comes with Step 7.
+//! `query.diff` is the sandbox [`ChangeSet`](crate::sandbox::ChangeSet).
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
