@@ -1,6 +1,6 @@
 # Blueprint: Typefaced M1 — Headless engine
 
-**Status: Steps 1–13 DONE; Step 14 (exit review) in review.** The plan is marked COMPLETE once the user has reviewed [m1-exit.md](../docs/milestones/m1-exit.md).
+**Status: COMPLETE** (2026-10-21). Exit review: [m1-exit.md](../docs/milestones/m1-exit.md).
 
 **Objective.** Carry out milestone M1 of [docs/implementation-plan.md](../docs/implementation-plan.md) §14. When M1 is done, Typefaced has a headless engine:
 - `tf-model`: the domain model of a font project, on persistent collections;
@@ -50,7 +50,7 @@ After that, M2 (build pipeline) can start.
 | 11 | `tf-io`: the `.typefaced` package | 10 | default | 1.5 d | DONE (#27) |
 | 12 | `tf-io`: incremental save and external-change guard | 7, 10 | default | 1.5 d | DONE (#28) |
 | 13 | Document commands, repository port and `tf-cli` | 8, 11, 12 | default | 1.5 d | DONE (#29) |
-| 14 | M1 exit review and handoff | all | strongest | 0.5 d | IN REVIEW |
+| 14 | M1 exit review and handoff | all | strongest | 0.5 d | DONE (#30) |
 
 **Tier:**
 - `strongest`: run with the most capable model available. Used where the step is correctness-critical: the model, the engine core, history and sandbox semantics, the byte-stable UFO writer.
@@ -993,3 +993,4 @@ cargo xtask coverage
 | 2026-10-21 | Deviation 21: incremental save details (a `force` flag, stamp comparison by length and time first for the full-folder scan, the guard on added files, the designspace and package files, all UFOs checked before a designspace save writes, the stores compared outside `diff`, hashing at load) | Step 12: what the brief leaves open | — |
 | 2026-10-21 | Deviation 22: document commands on the engine and actor, not journaled (a save restarts the journal); `doc.save` without `force`; closed documents refuse calls; `tf-ports` → `tf-model`; save-as limits per format; package creation here | Step 13: what the brief leaves open | — |
 | 2026-10-21 | Step 14: `docs/milestones/m1-exit.md` written; implementation plan §5.1, §5.10, §5.12, §5.17, §9, R16 and Appendix B updated; `AGENTS.md` rows proposed (the CLI row already landed in #29, out of the scope fence) | M1 exit review | — |
+| 2026-10-21 | Plan COMPLETE; the `AGENTS.md` rows applied (the CLI row of #29 kept) | The user reviewed the exit report | User |

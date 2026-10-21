@@ -211,9 +211,9 @@ The lowest files are in `tf-io`: `repository.rs` 82%, `designspace.rs` 86%, `pac
 - parsing the designspace once from bytes (#26);
 - a rename retry for `.glif` writes (#28).
 
-## Agent instructions (proposal, not applied)
+## Agent instructions (applied 2026-10-21)
 
-The M1 plan's scope fence says only this step proposes `AGENTS.md` changes, and the user approves them. **One row already landed out of order:** Step 13 ([#29](https://github.com/georgehadji/Typefaced/pull/29)) added the CLI row. The proposal below includes it; the user can keep it or have it reverted.
+The M1 plan's scope fence says only this step proposes `AGENTS.md` changes, and the user approves them. **One row already landed out of order:** Step 13 ([#29](https://github.com/georgehadji/Typefaced/pull/29)) added the CLI row. The user approved the rows below on 2026-10-21 and kept the CLI row; they are applied in `AGENTS.md`.
 
 Commands table, rows to add (the CLI row is already on `main`):
 
