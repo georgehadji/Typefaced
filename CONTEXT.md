@@ -478,7 +478,8 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │       └── package.json
 ├── plans/
 │   ├── typefaced-m0-foundations-and-spikes.md
-│   └── typefaced-m1-headless-engine.md
+│   ├── typefaced-m1-headless-engine.md
+│   └── typefaced-m2-build-pipeline.md
 ├── spikes/
 │   ├── spike-boolean/
 │   │   ├── benches/engines.rs
