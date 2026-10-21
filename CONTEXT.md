@@ -442,7 +442,9 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   ├── 0019-clean-room-spacing-algorithm.md
 │   │   ├── README.md
 │   │   └── template.md
-│   ├── milestones/m0-exit.md
+│   ├── milestones/
+│   │   ├── m0-exit.md
+│   │   └── m1-exit.md
 │   ├── spikes/
 │   │   ├── spike-1-fontc.md
 │   │   ├── spike-2-cff.md
