@@ -61,3 +61,12 @@ Decisions taken with it:
 - **Atomic write, for folders:** norad writes `<target>.tf-tmp`, which replaces the target through `<target>.tf-old` (each rename retried 3 times, 100 ms apart, then undone). A load finishes or rolls back an interrupted swap. After the swap the old copy is renamed to `<target>.tf-done` and then deleted; a `.tf-old` is never deleted: a load restores it only when the target is missing, and a save refuses while it exists, so the user decides which copy to keep.
 - **Files a layer folder does not list** in its `contents.plist` (user decision, 2026-10-17): norad ignores them, so a save drops them. The load lists each one (`UfoSession::unlisted_files`) and (d) reports it.
 - **A UFO norad cannot parse** (broken plist or `.glif`, missing required file, unsupported format version), and not one of the refused cases above, fails with `E_UFO_MALFORMED` (user decision, 2026-10-17). A folder or `features.fea` norad cannot read stays `E_IO`.
+
+## Amendment (M1 Step 10, 2026-10-21): designspace projects
+
+`tf_io::load_designspace` loads a designspace and every UFO it names as one model font; `save_designspace` saves them.
+
+- **One source per UFO.** A UFO that several masters name (sparse masters with a `layer`) loads once. Glyphs merge by name across sources. The default source is the UFO of the master at the default location (axis defaults mapped to design space).
+- **Untrusted paths.** Every source `filename` must be a plain relative path inside the folder of the designspace, through no link, checked before anything is opened (`E_PATH_OUTSIDE_PROJECT`). Each UFO then passes the Step 9 checks.
+- **The designspace file keeps its bytes** (user decision; M1 deviation 19). norad 0.18.4 drops elements real projects use: designspace 4 copy flags, glyph and kerning mutes, instance flags, `<variable-fonts>`, comments. M1 never edits a designspace, so the loaded bytes are written back, and only a changed designspace goes through norad. Designspace editing (M7) must replace this with a lossless writer or an upstream norad fix.
+- **G1 for a project:** the designspace file is byte-identical to the input; every UFO passes (a) to (d) as above; a second load and save of the whole project is a byte fixpoint. Corpus: 34 of 39 designspaces pass; 2 name a UFO norad refuses, 3 name a UFO outside their folder.

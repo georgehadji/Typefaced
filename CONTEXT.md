@@ -44,6 +44,7 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | Sandboxes: fork, diff, three-way merge, discard | `crates/tf-engine/src/document.rs` → `sandbox.rs` (merge); the entity diff in `crates/tf-model/src/diff.rs`; DTOs in `crates/tf-commands/src/sandbox.rs` |
 | Domain model of a font project; where each norad field lives | `crates/tf-model/src/lib.rs` |
 | Loading and saving a UFO; checks on untrusted UFO folders | `crates/tf-io/src/ufo.rs`, `crates/tf-io/src/limits.rs` |
+| Loading and saving a designspace project (masters, sparse layers, kept file bytes) | `crates/tf-io/src/designspace.rs` → `ufo.rs`; conversions in `mapping.rs` |
 | Boolean operations (remove overlap, union, intersection, difference) | `crates/tf-geometry/src/boolean.rs` (port) → `crates/tf-boolean/src/lib.rs` (linesweeper) |
 | Geometry kernel (hit testing, point edits) | `crates/tf-geometry/src/lib.rs` → `crates/tf-wasm/src/lib.rs` → `packages/geometry-wasm` |
 | UI code | `apps/desktop/src/` |
@@ -98,8 +99,8 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `crates/tf-geometry/src/` | [CONTEXT.md](crates/tf-geometry/src/CONTEXT.md) | Hit testing and point edits |
 | `crates/tf-io/` | [CONTEXT.md](crates/tf-io/CONTEXT.md) | File adapter crate (adapter layer): norad ↔ `tf-model`, limits and path checks, shadow font, folder swap; the journal file |
 | `crates/tf-io/benches/` | [CONTEXT.md](crates/tf-io/benches/CONTEXT.md) | Journal append + sync timing |
-| `crates/tf-io/src/` | [CONTEXT.md](crates/tf-io/src/CONTEXT.md) | Load and save, mapping, limits, errors, the journal file |
-| `crates/tf-io/tests/` | [CONTEXT.md](crates/tf-io/tests/CONTEXT.md) | Fixture G1 tests, refused input, recovery; ignored corpus tests |
+| `crates/tf-io/src/` | [CONTEXT.md](crates/tf-io/src/CONTEXT.md) | UFO and designspace load and save, mapping, limits, errors, the journal file |
+| `crates/tf-io/tests/` | [CONTEXT.md](crates/tf-io/tests/CONTEXT.md) | Fixture G1 tests, designspace projects, refused input, recovery; ignored corpus tests |
 | `crates/tf-io/tests/common/` | [CONTEXT.md](crates/tf-io/tests/common/CONTEXT.md) | Temp dirs and the G1 checks |
 | `crates/tf-model/` | [CONTEXT.md](crates/tf-model/CONTEXT.md) | Domain model crate (domain layer): font, glyph table, sources, designspace |
 | `crates/tf-model/benches/` | [CONTEXT.md](crates/tf-model/benches/CONTEXT.md) | Glyph-table and kerning budgets |
@@ -359,6 +360,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   ├── tf-io/
 │   │   ├── benches/journal.rs
 │   │   ├── src/
+│   │   │   ├── designspace.rs
 │   │   │   ├── error.rs
 │   │   │   ├── journal.rs
 │   │   │   ├── lib.rs
@@ -370,6 +372,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   │   ├── mod.rs
 │   │   │   │   └── rich.rs
 │   │   │   ├── corpus.rs
+│   │   │   ├── designspace.rs
 │   │   │   ├── edits.rs
 │   │   │   └── ufo.rs
 │   │   └── Cargo.toml

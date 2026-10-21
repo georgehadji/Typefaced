@@ -70,6 +70,16 @@ pub fn load_ufo(path: &Path) -> Result<(Font, UfoSession), IoError> {
 }
 
 pub(crate) fn load_with(path: &Path, limits: Limits) -> Result<(Font, UfoSession), IoError> {
+    let mut session = read_ufo(path, limits)?;
+    let (font, layer_names) =
+        mapping::font_from_norad(&session.shadow).map_err(|e| invalid(path, e))?;
+    session.layer_names = layer_names;
+    Ok((font, session))
+}
+
+/// Reads a UFO folder into a session whose `layer_names` the caller fills from the mapping:
+/// finishes an interrupted save, checks limits and paths, lets norad parse it.
+pub(crate) fn read_ufo(path: &Path, limits: Limits) -> Result<UfoSession, IoError> {
     recover(path)?;
     let unlisted_files = limits::check_ufo(path, limits)?;
     let mut shadow = norad::Font::load(path).map_err(|e| load_error(path, &e))?;
@@ -77,17 +87,50 @@ pub(crate) fn load_with(path: &Path, limits: Limits) -> Result<(Font, UfoSession
     // `fontinfo.plist`. Without one (or in a UFO 1/2) the key stays in the lib, owned by no
     // object, and norad cannot save the font. Drop it: G1(d) reports it as a loss.
     shadow.lib.remove(tf_model::OBJECT_LIBS_KEY);
-    let (font, layer_names) = mapping::font_from_norad(&shadow).map_err(|e| invalid(path, e))?;
     let extra_files = read_extra_files(path, &shadow)?;
-    Ok((
-        font,
-        UfoSession {
-            shadow,
-            layer_names,
-            extra_files,
-            unlisted_files,
-        },
-    ))
+    Ok(UfoSession {
+        shadow,
+        layer_names: BTreeMap::new(),
+        extra_files,
+        unlisted_files,
+    })
+}
+
+/// The model of the norad font a session holds, as a source whose layers start at
+/// `first_layer`; the session learns each layer's norad name.
+pub(crate) fn source_of(
+    path: &Path,
+    session: &mut UfoSession,
+    first_layer: u32,
+) -> Result<tf_model::Source, IoError> {
+    let (source, names) =
+        mapping::source_from_norad(&session.shadow, first_layer).map_err(|e| invalid(path, e))?;
+    session.layer_names = names;
+    Ok(source)
+}
+
+/// Adds the session's glyphs to `glyphs` (one model glyph per name across sources).
+pub(crate) fn glyphs_of(
+    path: &Path,
+    session: &UfoSession,
+    glyphs: &mut BTreeMap<String, tf_model::Glyph>,
+) -> Result<(), IoError> {
+    mapping::glyphs_from_norad(&session.shadow, &session.layer_names, glyphs)
+        .map_err(|e| invalid(path, e))
+}
+
+/// The layer of the session's UFO named `name`.
+pub(crate) fn layer_named(session: &UfoSession, name: &str) -> Option<LayerId> {
+    session
+        .layer_names
+        .iter()
+        .find(|(_, n)| n.as_str() == name)
+        .map(|(&id, _)| id)
+}
+
+/// The norad name of a layer of the session's UFO.
+pub(crate) fn layer_name(session: &UfoSession, id: LayerId) -> Option<&Name> {
+    session.layer_names.get(&id)
 }
 
 /// Saves the font's default source as a UFO 3 folder at `path`, replacing what is there.
@@ -98,7 +141,17 @@ pub(crate) fn load_with(path: &Path, limits: Limits) -> Result<(Font, UfoSession
 /// It blocks (file I/O, and up to 100 ms pauses between rename attempts): async callers run it
 /// on a blocking thread.
 pub fn save_ufo(font: &Font, session: &mut UfoSession, path: &Path) -> Result<(), IoError> {
-    save_with(font, session, path, &mut |from, to| {
+    save_source(font, font.default_source(), session, path)
+}
+
+/// Saves source `source` of the font as a UFO folder at `path` (a designspace master).
+pub(crate) fn save_source(
+    font: &Font,
+    source: tf_model::SourceId,
+    session: &mut UfoSession,
+    path: &Path,
+) -> Result<(), IoError> {
+    save_with(font, source, session, path, &mut |from, to| {
         std::fs::rename(from, to)
     })
 }
@@ -107,6 +160,7 @@ type Rename<'a> = dyn FnMut(&Path, &Path) -> std::io::Result<()> + 'a;
 
 pub(crate) fn save_with(
     font: &Font,
+    source: tf_model::SourceId,
     session: &mut UfoSession,
     path: &Path,
     rename: &mut Rename<'_>,
@@ -145,7 +199,7 @@ pub(crate) fn save_with(
     // ponytail: a save deep-copies the shadow font (norad glyphs are not shared) and rebuilds
     // every glyph; Step 12's incremental save writes only what changed.
     let mut shadow = session.shadow.clone();
-    let layer_names = mapping::apply_to_norad(font, &session.layer_names, &mut shadow)
+    let layer_names = mapping::apply_to_norad(font, source, &session.layer_names, &mut shadow)
         .map_err(|e| invalid(path, e))?;
     // Norad's own default options, so G1(a) can compare with a plain `norad::Font::save`.
     shadow
@@ -542,7 +596,14 @@ mod tests {
         Arc::make_mut(glyph.layers.get_mut(&font.default_layer()).unwrap()).width = 1.0;
         font.replace_glyph(id, Arc::new(glyph)).unwrap();
         let mut rename = |_: &Path, _: &Path| Err(std::io::Error::other("locked"));
-        let error = save_with(&font, &mut session, &target, &mut rename).unwrap_err();
+        let error = save_with(
+            &font,
+            font.default_source(),
+            &mut session,
+            &target,
+            &mut rename,
+        )
+        .unwrap_err();
         assert_eq!(error.code(), "E_SAVE_FAILED");
         assert!(session.shadow == before_shadow);
         assert_eq!(snapshot(&target), before_files);

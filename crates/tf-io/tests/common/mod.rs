@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use tf_io::{load_ufo, save_ufo};
+use tf_io::{load_designspace, load_ufo, save_designspace, save_ufo};
 
 /// A folder under the system temp dir, removed on drop.
 pub struct TempDir(PathBuf);
@@ -100,21 +100,33 @@ pub struct G1Report {
 /// Runs G1 (a), (b), (c) and (d) on `input`; panics with a message when (a), (b) or (c)
 /// fails. `scratch` is an empty folder.
 pub fn check_g1(input: &Path, scratch: &Path) -> G1Report {
-    let mut report = G1Report::default();
-    let original = norad::Font::load(input).unwrap();
-
     // tf-io save of a tf-io load.
     let first = scratch.join("tf-first.ufo");
     let (font, mut session) = load_ufo(input).unwrap();
     let unlisted = session.unlisted_files().to_vec();
     save_ufo(&font, &mut session, &first).unwrap();
-    let first_files = files(&first);
+    let report = check_output(input, &first, &unlisted, &scratch.join("norad.ufo"));
+
+    // (b) fixpoint: load + save of the output gives the same bytes.
+    let second = scratch.join("tf-second.ufo");
+    let (font, mut session) = load_ufo(&first).unwrap();
+    save_ufo(&font, &mut session, &second).unwrap();
+    let diff = differing(&files(&first), &files(&second));
+    assert!(diff.is_empty(), "G1(b) {}: {diff:?}", input.display());
+    report
+}
+
+/// G1 (a), (c) and (d) of one UFO that tf-io saved from `input` to `first`; `unlisted` are
+/// the layer-folder files the load reported, `baseline` an unused path for norad's own save.
+pub fn check_output(input: &Path, first: &Path, unlisted: &[String], baseline: &Path) -> G1Report {
+    let mut report = G1Report::default();
+    let original = norad::Font::load(input).unwrap();
+    let first_files = files(first);
 
     // (a) lossless: byte-identical to norad's own save of the same input.
-    let baseline = scratch.join("norad.ufo");
-    match original.save(&baseline) {
+    match original.save(baseline) {
         Ok(()) => {
-            let baseline_files = files(&baseline);
+            let baseline_files = files(baseline);
             let ours: BTreeMap<String, Vec<u8>> = first_files
                 .iter()
                 .filter(|(k, _)| baseline_files.contains_key(*k))
@@ -127,7 +139,7 @@ pub fn check_g1(input: &Path, scratch: &Path) -> G1Report {
     }
     let input_files = files(input);
     let baseline_set: BTreeSet<String> = if report.baseline_save_failed.is_none() {
-        files(&baseline).into_keys().collect()
+        files(baseline).into_keys().collect()
     } else {
         BTreeSet::new()
     };
@@ -144,19 +156,12 @@ pub fn check_g1(input: &Path, scratch: &Path) -> G1Report {
         }
     }
 
-    // (b) fixpoint: load + save of the output gives the same bytes.
-    let second = scratch.join("tf-second.ufo");
-    let (font, mut session) = load_ufo(&first).unwrap();
-    save_ufo(&font, &mut session, &second).unwrap();
-    let diff = differing(&first_files, &files(&second));
-    assert!(diff.is_empty(), "G1(b) {}: {diff:?}", input.display());
-
     // (c) semantic: norad reads the output equal to the input, minus what every norad save
     // changes (the `metainfo.plist` creator) and what tf-io drops on purpose
     // (`public.objectLibs` left in `lib.plist`, which no object owns).
     let mut expected = original;
     expected.lib.remove("public.objectLibs");
-    let reloaded = norad::Font::load(&first).unwrap();
+    let reloaded = norad::Font::load(first).unwrap();
     let creator = (expected.meta.creator.clone(), reloaded.meta.creator.clone());
     expected.meta = reloaded.meta.clone();
     assert!(reloaded == expected, "G1(c) {}", input.display());
@@ -167,7 +172,7 @@ pub fn check_g1(input: &Path, scratch: &Path) -> G1Report {
         assert!(
             !first_files
                 .keys()
-                .any(|k| k == &path || k.starts_with(&format!("{path}/"))),
+                .any(|k| k == path || k.starts_with(&format!("{path}/"))),
             "unlisted {path} was written"
         );
         report.losses.push(format!(
@@ -181,6 +186,52 @@ pub fn check_g1(input: &Path, scratch: &Path) -> G1Report {
         ));
     }
     report
+}
+
+/// G1 on a designspace project: tf-io loads `input` and saves it into `scratch/first`.
+/// The designspace file must keep its bytes (M1 deviation 19); every UFO passes (a), (c) and
+/// (d) as in [`check_output`]; a second load and save is a byte fixpoint (b). Returns the (d)
+/// differences, each prefixed with its UFO's `filename`.
+pub fn check_g1_designspace(input: &Path, scratch: &Path) -> Vec<String> {
+    let name = input.file_name().unwrap();
+    let first = scratch.join("first").join(name);
+    std::fs::create_dir_all(first.parent().unwrap()).unwrap();
+    let (font, mut session) = load_designspace(input).unwrap();
+    save_designspace(&font, &mut session, &first).unwrap();
+    assert!(
+        std::fs::read(&first).unwrap() == std::fs::read(input).unwrap(),
+        "G1(a) {}: the designspace file changed",
+        input.display()
+    );
+
+    let mut losses = Vec::new();
+    for (id, _) in font.sources() {
+        let (filename, ufo) = session.ufo(id).unwrap();
+        let baseline = scratch.join("norad").join(filename);
+        std::fs::create_dir_all(baseline.parent().unwrap()).unwrap();
+        let report = check_output(
+            &input.parent().unwrap().join(filename),
+            &first.parent().unwrap().join(filename),
+            &[],
+            &baseline,
+        );
+        assert!(ufo.unlisted_files().is_empty());
+        if let Some(reason) = report.baseline_save_failed {
+            losses.push(format!("{filename}: norad cannot save it: {reason}"));
+        }
+        losses.extend(report.losses.iter().map(|l| format!("{filename}: {l}")));
+    }
+
+    let second = scratch.join("second").join(name);
+    std::fs::create_dir_all(second.parent().unwrap()).unwrap();
+    let (font, mut session) = load_designspace(&first).unwrap();
+    save_designspace(&font, &mut session, &second).unwrap();
+    let diff = differing(
+        &files(first.parent().unwrap()),
+        &files(second.parent().unwrap()),
+    );
+    assert!(diff.is_empty(), "G1(b) {}: {diff:?}", input.display());
+    losses
 }
 
 /// The source chain of an error, joined with `: `.
