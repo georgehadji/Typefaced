@@ -62,11 +62,11 @@ fn layer_folders(ufo: &Path) -> Vec<(String, String)> {
 /// identifiers, no reordering).
 fn save_twice(font: &Font, session: &mut UfoSession, scratch: &TempDir) -> PathBuf {
     let first = scratch.join("first.ufo");
-    save_ufo(font, session, &first).unwrap();
+    save_ufo(font, session, &first, false).unwrap();
     let (again, mut session2) = load_ufo(&first).unwrap();
     assert_eq!(&again, font, "the saved UFO loads back as the edited model");
     let second = scratch.join("second.ufo");
-    save_ufo(&again, &mut session2, &second).unwrap();
+    save_ufo(&again, &mut session2, &second, false).unwrap();
     let diff = differing(&files(&first), &files(&second));
     assert!(diff.is_empty(), "not a fixpoint after edits: {diff:?}");
     first
@@ -143,7 +143,7 @@ fn layers_can_be_added_renamed_swapped_and_removed() {
         source.layers.push(SourceLayer::new(LayerId(8), name("y")));
     });
     let first = scratch.join("one.ufo");
-    save_ufo(&font, &mut session, &first).unwrap();
+    save_ufo(&font, &mut session, &first, false).unwrap();
     assert_eq!(
         layer_folders(&first),
         [
@@ -161,7 +161,7 @@ fn layers_can_be_added_renamed_swapped_and_removed() {
         source.layers[3].name = name("x");
     });
     let second = scratch.join("two.ufo");
-    save_ufo(&font, &mut session, &second).unwrap();
+    save_ufo(&font, &mut session, &second, false).unwrap();
     let names: Vec<String> = layer_folders(&second).into_iter().map(|(n, _)| n).collect();
     assert_eq!(names, ["public.default", "sketch", "y", "x"]);
     let (reloaded, _) = load_ufo(&second).unwrap();
@@ -181,7 +181,7 @@ fn layers_can_be_added_renamed_swapped_and_removed() {
         source.layers.remove(1);
     });
     let third = scratch.join("three.ufo");
-    save_ufo(&font, &mut session, &third).unwrap();
+    save_ufo(&font, &mut session, &third, false).unwrap();
     let names: Vec<String> = layer_folders(&third).into_iter().map(|(n, _)| n).collect();
     assert_eq!(names, ["public.default", "y", "x"]);
     assert!(!third.join("glyphs.sketch").exists());
@@ -223,7 +223,7 @@ fn a_kept_folder_never_overwrites_a_layer_folder_norad_writes() {
     });
     let target = scratch.join("out.ufo");
     assert_code(
-        save_ufo(&font, &mut session, &target),
+        save_ufo(&font, &mut session, &target, false),
         "E_SAVE_FAILED",
         "cannot keep the unknown file",
     );
@@ -283,7 +283,7 @@ fn a_ufo_folder_that_is_a_link_is_refused() {
     assert_code(load_ufo(&link), "E_PATH_OUTSIDE_PROJECT", "is a link");
     let (font, mut session) = load_ufo(&real).unwrap();
     assert_code(
-        save_ufo(&font, &mut session, &link),
+        save_ufo(&font, &mut session, &link, false),
         "E_SAVE_FAILED",
         "is a link",
     );
@@ -305,9 +305,10 @@ fn swap_siblings_that_are_links_are_never_followed() {
     // The load neither deletes through the link nor fails.
     let (font, mut session) = load_ufo(&target).unwrap();
     assert_eq!(std::fs::read(outside.join("keep.txt")).unwrap(), b"keep");
-    // The save refuses rather than let norad clear the link's target.
+    // A full save refuses rather than let norad clear the link's target.
+    let font = common::needs_full_save(&font);
     assert_code(
-        save_ufo(&font, &mut session, &target),
+        save_ufo(&font, &mut session, &target, false),
         "E_SAVE_FAILED",
         "is a link",
     );

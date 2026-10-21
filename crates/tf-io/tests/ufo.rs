@@ -100,7 +100,7 @@ fn existing_glyphs_keep_their_file_names_and_new_ones_get_norads() {
     );
     font.insert_glyph(Arc::new(b)).unwrap();
     let output = scratch.join("out.ufo");
-    save_ufo(&font, &mut session, &output).unwrap();
+    save_ufo(&font, &mut session, &output, false).unwrap();
 
     let saved = std::fs::read_to_string(output.join("glyphs/contents.plist")).unwrap();
     assert!(saved.contains("<string>custom-a.glif</string>"), "{saved}");
@@ -112,7 +112,7 @@ fn existing_glyphs_keep_their_file_names_and_new_ones_get_norads() {
     assert!(output.join("glyphs/custom-a.glif").exists());
     assert!(!output.join("glyphs/acute.glif").exists());
     // The session follows the save: a second save keeps the same names.
-    save_ufo(&font, &mut session, &output).unwrap();
+    save_ufo(&font, &mut session, &output, false).unwrap();
     assert!(output.join("glyphs/custom-a.glif").exists());
 }
 
@@ -126,7 +126,7 @@ fn a_model_edit_reaches_the_saved_glif() {
     layer.width = 777.0;
     font.replace_glyph(id, Arc::new(glyph)).unwrap();
     let output = scratch.join("out.ufo");
-    save_ufo(&font, &mut session, &output).unwrap();
+    save_ufo(&font, &mut session, &output, false).unwrap();
     let glif = std::fs::read_to_string(output.join("glyphs/A_.glif")).unwrap();
     assert!(glif.contains("<advance width=\"777\"/>"), "{glif}");
 }
@@ -138,7 +138,7 @@ fn saving_without_a_session_gives_the_same_model_back() {
     write_rich_ufo(&input);
     let (font, _) = load_ufo(&input).unwrap();
     let output = scratch.join("new.ufo");
-    save_ufo(&font, &mut UfoSession::default(), &output).unwrap();
+    save_ufo(&font, &mut UfoSession::default(), &output, false).unwrap();
     let (again, _) = load_ufo(&output).unwrap();
     assert_eq!(again, font);
 }
@@ -194,7 +194,7 @@ fn files_a_layer_folder_does_not_list_are_dropped_and_reported() {
         ["glyphs/stray.glif", "glyphs/sub"]
     );
     // After a save the session describes the written folder, which has none.
-    save_ufo(&font, &mut session, &scratch.join("out.ufo")).unwrap();
+    save_ufo(&font, &mut session, &scratch.join("out.ufo"), false).unwrap();
     assert!(session.unlisted_files().is_empty());
     let work = scratch.join("work");
     std::fs::create_dir(&work).unwrap();
@@ -402,8 +402,9 @@ fn an_old_folder_next_to_a_complete_target_is_kept_and_blocks_the_next_save() {
     copy_dir(&min_ufo(), &scratch.join("font.ufo.tf-old"));
     let (font, mut session) = load_ufo(&target).unwrap();
     assert!(scratch.join("font.ufo.tf-old/metainfo.plist").exists());
+    let font = common::needs_full_save(&font);
     assert_code(
-        save_ufo(&font, &mut session, &target),
+        save_ufo(&font, &mut session, &target, false),
         "E_SAVE_FAILED",
         "move it away",
     );
@@ -416,7 +417,8 @@ fn saving_over_an_existing_ufo_replaces_it() {
     copy_dir(&min_ufo(), &target);
     std::fs::write(target.join("glyphs/stray.glif"), b"not listed").unwrap();
     let (font, mut session) = load_ufo(&target).unwrap();
-    save_ufo(&font, &mut session, &target).unwrap();
+    let font = common::needs_full_save(&font);
+    save_ufo(&font, &mut session, &target, false).unwrap();
     assert!(!target.join("glyphs/stray.glif").exists());
     assert!(!scratch.join("font.ufo.tf-old").exists());
     assert!(!scratch.join("font.ufo.tf-tmp").exists());
@@ -441,7 +443,7 @@ fn saving_over_a_folder_that_is_not_a_ufo_is_refused() {
     std::fs::write(target.join("letter.txt"), b"keep me").unwrap();
     let (font, mut session) = load_ufo(&min_ufo()).unwrap();
     assert_code(
-        save_ufo(&font, &mut session, &target),
+        save_ufo(&font, &mut session, &target, false),
         "E_SAVE_FAILED",
         "not a UFO",
     );
@@ -479,7 +481,7 @@ fn a_store_path_that_leaves_its_folder_is_refused_on_save() {
         let font = with_store_entry(data, key);
         let target = scratch.join("out.ufo");
         assert_code(
-            save_ufo(&font, &mut UfoSession::default(), &target),
+            save_ufo(&font, &mut UfoSession::default(), &target, false),
             "E_INVALID_FIELD",
             key,
         );

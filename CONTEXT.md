@@ -362,6 +362,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   ├── src/
 │   │   │   ├── designspace.rs
 │   │   │   ├── error.rs
+│   │   │   ├── incremental.rs
 │   │   │   ├── journal.rs
 │   │   │   ├── lib.rs
 │   │   │   ├── limits.rs
@@ -375,6 +376,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── corpus.rs
 │   │   │   ├── designspace.rs
 │   │   │   ├── edits.rs
+│   │   │   ├── incremental.rs
 │   │   │   ├── package.rs
 │   │   │   └── ufo.rs
 │   │   └── Cargo.toml

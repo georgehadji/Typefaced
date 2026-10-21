@@ -22,6 +22,7 @@ use tf_model::{Font, LayerId, Name};
 
 use crate::IoError;
 use crate::error::chain;
+use crate::incremental::{self, Plan, Stamps};
 use crate::limits::{self, LIMITS, Limits, NORAD_ENTRIES};
 use crate::mapping::{self, MappingError};
 
@@ -39,6 +40,12 @@ pub struct UfoSession {
     /// lose them.
     extra_files: BTreeMap<PathBuf, Arc<[u8]>>,
     unlisted_files: Vec<String>,
+    /// The model font the folder was last loaded or saved from (the whole font, for a
+    /// designspace master): an incremental save diffs against it (M1 Step 12).
+    saved: Option<Font>,
+    /// The folder the stamps describe, and the stamp of each of its files.
+    root: Option<PathBuf>,
+    stamps: Stamps,
 }
 
 impl UfoSession {
@@ -59,6 +66,8 @@ impl std::fmt::Debug for UfoSession {
             .field("glyphs", &self.shadow.glyph_count())
             .field("extra_files", &self.extra_files.keys().collect::<Vec<_>>())
             .field("unlisted_files", &self.unlisted_files.len())
+            .field("root", &self.root)
+            .field("stamps", &self.stamps.len())
             .finish()
     }
 }
@@ -74,6 +83,7 @@ pub(crate) fn load_with(path: &Path, limits: Limits) -> Result<(Font, UfoSession
     let (font, layer_names) =
         mapping::font_from_norad(&session.shadow).map_err(|e| invalid(path, e))?;
     session.layer_names = layer_names;
+    session.saved = Some(font.clone());
     Ok((font, session))
 }
 
@@ -88,12 +98,22 @@ pub(crate) fn read_ufo(path: &Path, limits: Limits) -> Result<UfoSession, IoErro
     // object, and norad cannot save the font. Drop it: G1(d) reports it as a loss.
     shadow.lib.remove(tf_model::OBJECT_LIBS_KEY);
     let extra_files = read_extra_files(path, &shadow)?;
+    let stamps = incremental::stamp_tree(path)?;
     Ok(UfoSession {
         shadow,
         layer_names: BTreeMap::new(),
         extra_files,
         unlisted_files,
+        saved: None,
+        root: Some(path.to_path_buf()),
+        stamps,
     })
+}
+
+/// Records the model font a session's folder holds (a designspace load builds the font
+/// after reading every UFO).
+pub(crate) fn set_saved(session: &mut UfoSession, font: &Font) {
+    session.saved = Some(font.clone());
 }
 
 /// The model of the norad font a session holds, as a source whose layers start at
@@ -138,22 +158,215 @@ pub(crate) fn layer_name(session: &UfoSession, id: LayerId) -> Option<&Name> {
 /// use `UfoSession::default()` for a font that was not loaded from a UFO. On success the
 /// session describes the saved folder; on error the session and the target are unchanged.
 ///
+/// Saving back to the folder the session was loaded from or last saved to is incremental
+/// (M1 Step 12): nothing is written when the source did not change, only the `.glif` files
+/// of changed glyph layers when nothing else changed, the whole folder otherwise. Before it
+/// overwrites a file, it checks that the file is as the session last read or wrote it; a
+/// file changed, added or removed by another program fails with `E_EXTERNAL_CHANGE`, unless
+/// `force` is set.
+///
 /// It blocks (file I/O, and up to 100 ms pauses between rename attempts): async callers run it
 /// on a blocking thread.
-pub fn save_ufo(font: &Font, session: &mut UfoSession, path: &Path) -> Result<(), IoError> {
-    save_source(font, font.default_source(), session, path)
+pub fn save_ufo(
+    font: &Font,
+    session: &mut UfoSession,
+    path: &Path,
+    force: bool,
+) -> Result<(), IoError> {
+    save_source(font, font.default_source(), session, path, force)
 }
 
-/// Saves source `source` of the font as a UFO folder at `path` (a designspace master).
+/// Saves source `source` of the font as a UFO folder at `path` (a designspace master), as
+/// [`save_ufo`] does.
 pub(crate) fn save_source(
     font: &Font,
     source: tf_model::SourceId,
     session: &mut UfoSession,
     path: &Path,
+    force: bool,
 ) -> Result<(), IoError> {
-    save_with(font, source, session, path, &mut |from, to| {
-        std::fs::rename(from, to)
+    let step = prepare(font, source, session, path)?;
+    if !force {
+        guard(&step, session, path)?;
+    }
+    match step {
+        Step::Nothing => {}
+        Step::Glyphs(writes) => write_glyphs(session, path, writes)?,
+        Step::Full { .. } => {
+            return save_with(font, source, session, path, &mut |from, to| {
+                std::fs::rename(from, to)
+            });
+        }
+    }
+    // A forced save takes the folder as it now is, external changes included.
+    if force {
+        session.stamps = incremental::stamp_tree(path)?;
+    }
+    session.saved = Some(font.clone());
+    Ok(())
+}
+
+/// Fails with `E_EXTERNAL_CHANGE` when a file the save of `source` would overwrite changed
+/// on disk; writes nothing. A designspace save runs it for every UFO before saving any.
+pub(crate) fn check_source(
+    font: &Font,
+    source: tf_model::SourceId,
+    session: &UfoSession,
+    path: &Path,
+) -> Result<(), IoError> {
+    guard(&prepare(font, source, session, path)?, session, path)
+}
+
+/// One `.glif` an incremental save rewrites: layer name, path in the UFO, bytes, glyph.
+struct GlyphWrite(Name, PathBuf, Vec<u8>, norad::Glyph);
+
+/// What a save of one source will do.
+enum Step {
+    Nothing,
+    Glyphs(Vec<GlyphWrite>),
+    /// `in_place`: the folder is the session's own, so its stamps apply.
+    Full {
+        in_place: bool,
+    },
+}
+
+fn prepare(
+    font: &Font,
+    source: tf_model::SourceId,
+    session: &UfoSession,
+    path: &Path,
+) -> Result<Step, IoError> {
+    if !same_folder(session.root.as_deref(), path) {
+        return Ok(Step::Full { in_place: false });
+    }
+    let full = Step::Full { in_place: true };
+    // A folder removed or replaced since needs a full save (and the guard reports it).
+    let Some(saved) = session.saved.as_ref() else {
+        return Ok(full);
+    };
+    if !path.join("metainfo.plist").is_file() {
+        return Ok(full);
+    }
+    Ok(match incremental::plan(saved, font, source) {
+        Plan::Nothing => Step::Nothing,
+        Plan::Glyphs(glyphs) => {
+            glyph_writes(font, session, path, &glyphs)?.map_or(full, Step::Glyphs)
+        }
+        Plan::Full => full,
     })
+}
+
+/// Whether `a` and `b` name the same folder (resolved, so `./x` and `x` match). A `b` that is
+/// itself a link never matches: the full save then refuses it.
+fn same_folder(a: Option<&Path>, b: &Path) -> bool {
+    let Some(a) = a else {
+        return false;
+    };
+    if std::fs::symlink_metadata(b).is_ok_and(|m| m.file_type().is_symlink()) {
+        return false;
+    }
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+fn guard(step: &Step, session: &UfoSession, path: &Path) -> Result<(), IoError> {
+    let changed = match step {
+        Step::Nothing | Step::Full { in_place: false } => return Ok(()),
+        Step::Full { in_place: true } => incremental::changed_files(path, &session.stamps)?,
+        Step::Glyphs(writes) => {
+            let mut changed = Vec::new();
+            for GlyphWrite(_, rel, ..) in writes {
+                // Always hashed: these are the files about to be overwritten.
+                let same = match session.stamps.get(rel) {
+                    Some(stamp) => incremental::same_bytes(&path.join(rel), stamp)?,
+                    None => false,
+                };
+                if !same {
+                    changed.push(incremental::slashed(rel));
+                }
+            }
+            changed
+        }
+    };
+    if changed.is_empty() {
+        Ok(())
+    } else {
+        Err(incremental::external(path, changed))
+    }
+}
+
+/// The `.glif` writes for `glyphs` (existing glyph layers), with the bytes a full save
+/// writes for them; `None` when a glyph has no file in the shadow font (save in full).
+fn glyph_writes(
+    font: &Font,
+    session: &UfoSession,
+    path: &Path,
+    glyphs: &[(LayerId, Name)],
+) -> Result<Option<Vec<GlyphWrite>>, IoError> {
+    let mut writes = Vec::with_capacity(glyphs.len());
+    for (layer, name) in glyphs {
+        let Some(layer_name) = session.layer_names.get(layer) else {
+            return Ok(None);
+        };
+        let Some(shadow_layer) = session.shadow.layers.get(layer_name.as_str()) else {
+            return Ok(None);
+        };
+        let Some(file) = shadow_layer.get_path(name.as_str()) else {
+            return Ok(None);
+        };
+        let rel = shadow_layer.path().join(file);
+        let data = font
+            .glyphs()
+            .id_of(name.as_str())
+            .and_then(|id| font.glyph(id))
+            .and_then(|glyph| glyph.layers.get(layer).cloned());
+        let Some(data) = data else {
+            return Ok(None);
+        };
+        let glyph = mapping::glyph_layer_to(name, &data).map_err(|e| invalid(path, e))?;
+        // The options of `save_with`, so the bytes equal a full save's.
+        let bytes = glyph
+            .encode_xml_with_options(&norad::WriteOptions::default())
+            .map_err(|e| IoError::SaveFailed {
+                path: path.to_path_buf(),
+                message: format!("{}: {}", incremental::slashed(&rel), chain(&e)),
+            })?;
+        writes.push(GlyphWrite(layer_name.clone(), rel, bytes, glyph));
+    }
+    Ok(Some(writes))
+}
+
+/// Writes each `.glif` through a temporary file. After a failure part of them may be on
+/// disk, so the session forgets its saved font: the next save is a full one.
+fn write_glyphs(
+    session: &mut UfoSession,
+    path: &Path,
+    writes: Vec<GlyphWrite>,
+) -> Result<(), IoError> {
+    for GlyphWrite(layer_name, rel, bytes, glyph) in writes {
+        let file = path.join(&rel);
+        let written = incremental::write_file(&file, &bytes)
+            .map_err(|message| IoError::SaveFailed {
+                path: path.to_path_buf(),
+                message,
+            })
+            .and_then(|()| incremental::stamp_file(&file));
+        match written {
+            Ok(stamp) => {
+                session.stamps.insert(rel, stamp);
+            }
+            Err(error) => {
+                session.saved = None;
+                return Err(error);
+            }
+        }
+        if let Some(layer) = session.shadow.layers.get_mut(layer_name.as_str()) {
+            layer.insert_glyph(glyph);
+        }
+    }
+    Ok(())
 }
 
 type Rename<'a> = dyn FnMut(&Path, &Path) -> std::io::Result<()> + 'a;
@@ -216,6 +429,9 @@ pub(crate) fn save_with(
     session.shadow = shadow;
     session.layer_names = layer_names;
     session.unlisted_files.clear();
+    session.stamps = incremental::stamp_tree(path)?;
+    session.root = Some(path.to_path_buf());
+    session.saved = Some(font.clone());
     Ok(())
 }
 
@@ -555,9 +771,11 @@ mod tests {
         let dir = scratch("save-old");
         let (font, mut session) = load_ufo(&fixture()).unwrap();
         let target = dir.join("out.ufo");
-        save_ufo(&font, &mut session, &target).unwrap();
+        save_ufo(&font, &mut session, &target, false).unwrap();
         folder(&dir.join("out.ufo.tf-old"), "original");
-        let error = save_ufo(&font, &mut session, &target).unwrap_err();
+        // Without a root the save is a full one (an unchanged in-place save writes nothing).
+        session.root = None;
+        let error = save_ufo(&font, &mut session, &target, false).unwrap_err();
         assert_eq!(error.code(), "E_SAVE_FAILED");
         assert!(error.to_string().contains("move it away"), "{error}");
         assert_eq!(marker(&dir.join("out.ufo.tf-old")), "original");
@@ -588,7 +806,7 @@ mod tests {
         let dir = scratch("save-fails");
         let (mut font, mut session) = load_ufo(&fixture()).unwrap();
         let target = dir.join("out.ufo");
-        save_ufo(&font, &mut session, &target).unwrap();
+        save_ufo(&font, &mut session, &target, false).unwrap();
         let (before_files, before_shadow) = (snapshot(&target), session.shadow.clone());
         // An edit that the failed save must not leave anywhere.
         let id = font.glyphs().id_of("A").unwrap();

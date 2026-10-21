@@ -28,6 +28,7 @@ use tf_model::{Designspace, Font, Glyph, Master, SourceId};
 
 use crate::IoError;
 use crate::error::chain;
+use crate::incremental::{self, Stamp};
 use crate::limits::{LIMITS, MAX_FILE_BYTES, check_relative_path};
 
 /// The most `<source>` elements a designspace may have. Each UFO has its own limits, so this
@@ -43,6 +44,8 @@ pub struct DesignspaceSession {
     bytes: Vec<u8>,
     designspace: Designspace,
     sources: BTreeMap<SourceId, (String, UfoSession)>,
+    /// The designspace file last read or written, and its stamp (M1 Step 12).
+    stamp: (PathBuf, Stamp),
 }
 
 impl DesignspaceSession {
@@ -174,12 +177,17 @@ pub fn load_designspace(path: &Path) -> Result<(Font, DesignspaceSession), IoErr
         mapping::designspace_from_norad(&doc, masters).map_err(|e| mapping_error(path, e))?;
     font.set_designspace(Some(designspace.clone()))
         .map_err(invalid)?;
+    for (_, session) in sources.values_mut() {
+        ufo::set_saved(session, &font);
+    }
+    let stamp = (path.to_path_buf(), incremental::stamp_file(path)?);
     Ok((
         font,
         DesignspaceSession {
             bytes,
             designspace,
             sources,
+            stamp,
         },
     ))
 }
@@ -193,6 +201,7 @@ pub fn save_designspace(
     font: &Font,
     session: &mut DesignspaceSession,
     path: &Path,
+    force: bool,
 ) -> Result<(), IoError> {
     let failed = |message: String| IoError::SaveFailed {
         path: path.to_path_buf(),
@@ -228,7 +237,25 @@ pub fn save_designspace(
         changed_bytes(designspace, session, path)?
     };
 
+    // Checked before any UFO is saved, so an external change refuses the save before it
+    // writes anything.
+    let write = std::fs::read(path).ok().as_deref() != Some(bytes.as_slice());
+    if write
+        && !force
+        && session.stamp.0 == path
+        && !incremental::same_bytes(path, &session.stamp.1)?
+    {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+        return Err(incremental::external(path, name.into_iter().collect()));
+    }
     let root = path.parent().unwrap_or(Path::new(""));
+    if !force {
+        for (&id, (filename, ufo_session)) in &session.sources {
+            let relative = check_relative_path(filename)
+                .map_err(|reason| failed(format!("source filename {filename:?}: {reason}")))?;
+            ufo::check_source(font, id, ufo_session, &root.join(relative))?;
+        }
+    }
     for (&id, (filename, ufo_session)) in &mut session.sources {
         let relative = check_relative_path(filename)
             .map_err(|reason| failed(format!("source filename {filename:?}: {reason}")))?;
@@ -238,11 +265,12 @@ pub fn save_designspace(
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(|e| failed(chain(&e)))?;
         }
-        ufo::save_source(font, id, ufo_session, &target)?;
+        ufo::save_source(font, id, ufo_session, &target, force)?;
     }
-    if std::fs::read(path).ok().as_deref() != Some(bytes.as_slice()) {
+    if write {
         write_replacing(path, &bytes).map_err(failed)?;
     }
+    session.stamp = (path.to_path_buf(), incremental::stamp_file(path)?);
     session.bytes = bytes;
     session.designspace = (**designspace).clone();
     Ok(())

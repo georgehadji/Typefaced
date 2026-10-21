@@ -162,14 +162,14 @@ fn an_edit_reaches_only_its_ufo_and_the_designspace_file_is_left_alone() {
     let path = project(dir.path(), DESIGNSPACE);
     let (mut font, mut session) = load_designspace(&path).unwrap();
     // Save in place first, so later saves start from tf-io's own bytes.
-    save_designspace(&font, &mut session, &path).unwrap();
+    save_designspace(&font, &mut session, &path, false).unwrap();
     let before = files(dir.path());
 
     let id = font.glyphs().id_of("A").unwrap();
     let mut glyph = (**font.glyph(id).unwrap()).clone();
     Arc::make_mut(glyph.layers.get_mut(&LayerId(0)).unwrap()).width = 950.0;
     font.replace_glyph(id, Arc::new(glyph)).unwrap();
-    save_designspace(&font, &mut session, &path).unwrap();
+    save_designspace(&font, &mut session, &path, false).unwrap();
 
     let after = files(dir.path());
     let changed: Vec<&String> = before
@@ -188,7 +188,7 @@ fn a_changed_designspace_is_written_by_norad_and_a_changed_source_set_is_refused
     let mut designspace = (**font.designspace().unwrap()).clone();
     designspace.instances[0].stylename = Some("Semibold".into());
     font.set_designspace(Some(designspace)).unwrap();
-    save_designspace(&font, &mut session, &path).unwrap();
+    save_designspace(&font, &mut session, &path, false).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains(r#"stylename="Semibold""#), "{text}");
     // norad's writer: the comment and the mute are gone, the sparse layer name is kept.
@@ -200,7 +200,7 @@ fn a_changed_designspace_is_written_by_norad_and_a_changed_source_set_is_refused
     let mut no_designspace = font.clone();
     no_designspace.set_designspace(None).unwrap();
     assert_code(
-        save_designspace(&no_designspace, &mut session, &path),
+        save_designspace(&no_designspace, &mut session, &path, false),
         "E_SAVE_FAILED",
         "no designspace",
     );
@@ -209,7 +209,7 @@ fn a_changed_designspace_is_written_by_norad_and_a_changed_source_set_is_refused
         .set_designspace(Some(tf_model::Designspace::default()))
         .unwrap();
     assert_code(
-        save_designspace(&single, &mut session, &path),
+        save_designspace(&single, &mut session, &path, false),
         "E_SAVE_FAILED",
         "sources changed",
     );
@@ -222,7 +222,7 @@ fn save_as_writes_the_whole_project_to_a_new_folder() {
     let (font, mut session) = load_designspace(&path).unwrap();
     let target = dir.join("elsewhere").join("Copy.designspace");
     std::fs::create_dir_all(target.parent().unwrap()).unwrap();
-    save_designspace(&font, &mut session, &target).unwrap();
+    save_designspace(&font, &mut session, &target, false).unwrap();
     let (copy, _) = load_designspace(&target).unwrap();
     assert_eq!(copy, font);
 }
@@ -342,7 +342,7 @@ fn review_cases_are_refused_on_save_and_load() {
     let mut moved_font = font.clone();
     moved_font.set_designspace(Some(moved)).unwrap();
     assert_code(
-        save_designspace(&moved_font, &mut session, &path),
+        save_designspace(&moved_font, &mut session, &path, false),
         "E_SAVE_FAILED",
         "cannot move a UFO",
     );
@@ -353,7 +353,7 @@ fn review_cases_are_refused_on_save_and_load() {
     std::fs::create_dir_all(target.parent().unwrap()).unwrap();
     if link_dir(outside.path(), &dir.join("out").join("masters")) {
         assert_code(
-            save_designspace(&font, &mut session, &target),
+            save_designspace(&font, &mut session, &target, false),
             "E_PATH_OUTSIDE_PROJECT",
             "link",
         );

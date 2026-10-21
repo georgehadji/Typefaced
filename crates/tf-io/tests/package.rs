@@ -109,9 +109,9 @@ fn round_trip(dir: &TempDir, input: &Path) -> Vec<u8> {
     let (font, mut session) = load_package(input, &dir.join("work1")).unwrap();
     assert!(!session.read_only());
     let first = dir.join("first.typefaced");
-    save_package(&font, &mut session, &first).unwrap();
+    save_package(&font, &mut session, &first, false).unwrap();
     let bytes = std::fs::read(&first).unwrap();
-    save_package(&font, &mut session, &first).unwrap();
+    save_package(&font, &mut session, &first, false).unwrap();
     assert_eq!(
         std::fs::read(&first).unwrap(),
         bytes,
@@ -122,7 +122,7 @@ fn round_trip(dir: &TempDir, input: &Path) -> Vec<u8> {
     let (again, mut session) = load_package(&first, &dir.join("work2")).unwrap();
     assert_eq!(again, font);
     let second = dir.join("second.typefaced");
-    save_package(&again, &mut session, &second).unwrap();
+    save_package(&again, &mut session, &second, false).unwrap();
     assert_eq!(
         std::fs::read(&second).unwrap(),
         bytes,
@@ -180,7 +180,7 @@ fn a_designspace_project_round_trips_and_an_edit_reaches_the_package() {
     Arc::make_mut(glyph.layers.get_mut(&LayerId(0)).unwrap()).width = 950.0;
     font.replace_glyph(id, Arc::new(glyph)).unwrap();
     let edited = dir.join("edited.typefaced");
-    save_package(&font, &mut session, &edited).unwrap();
+    save_package(&font, &mut session, &edited, false).unwrap();
     let (reloaded, _) = load_package(&edited, &dir.join("work-reload")).unwrap();
     assert_eq!(reloaded, font);
 }
@@ -195,7 +195,7 @@ fn a_newer_format_opens_read_only_and_is_not_saved() {
     assert_eq!(session.format_version(), FORMAT_VERSION + 1);
     let out = dir.join("out.typefaced");
     assert_code(
-        save_package(&font, &mut session, &out),
+        save_package(&font, &mut session, &out, false),
         "E_READ_ONLY",
         "format version 2",
     );
@@ -215,7 +215,7 @@ fn kept_files_outside_assets_and_ai_are_refused_on_save() {
         font.set_project(project);
         let out = dir.join("out.typefaced");
         assert_code(
-            save_package(&font, &mut session, &out),
+            save_package(&font, &mut session, &out, false),
             "E_SAVE_FAILED",
             "not a plain path",
         );
@@ -238,7 +238,7 @@ fn a_save_never_writes_a_package_its_own_load_refuses() {
         .insert("assets/raw.bin".into(), Arc::from(vec![0_u8; 1 << 20]));
     big.set_project(project);
     let out = dir.join("big.typefaced");
-    save_package(&big, &mut session, &out).unwrap();
+    save_package(&big, &mut session, &out, false).unwrap();
     let mut archive = ZipArchive::new(std::fs::File::open(&out).unwrap()).unwrap();
     assert_eq!(
         archive.by_name("assets/raw.bin").unwrap().compression(),
@@ -255,8 +255,28 @@ fn a_save_never_writes_a_package_its_own_load_refuses() {
     }
     clash.set_project(project);
     assert_code(
-        save_package(&clash, &mut session, &dir.join("clash.typefaced")),
+        save_package(&clash, &mut session, &dir.join("clash.typefaced"), false),
         "E_SAVE_FAILED",
         "collides",
     );
+}
+
+#[test]
+fn a_package_another_program_changed_is_not_overwritten_unless_forced() {
+    let dir = TempDir::new("pkg-external");
+    copy_dir(&min_ufo(), &dir.join("src/masters/min.ufo"));
+    let input = input(&dir, 1, "masters/min.ufo");
+    let (font, mut session) = load_package(&input, &dir.join("work")).unwrap();
+    save_package(&font, &mut session, &input, false).unwrap();
+    let mut changed = std::fs::read(&input).unwrap();
+    changed.extend_from_slice(b"trailing bytes from another program");
+    std::fs::write(&input, &changed).unwrap();
+    assert_code(
+        save_package(&font, &mut session, &input, false),
+        "E_EXTERNAL_CHANGE",
+        "in.typefaced",
+    );
+    assert_eq!(std::fs::read(&input).unwrap(), changed);
+    save_package(&font, &mut session, &input, true).unwrap();
+    load_package(&input, &dir.join("work-again")).unwrap();
 }

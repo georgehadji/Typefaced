@@ -29,6 +29,7 @@ use zip::{CompressionMethod, DateTime, System, ZipArchive, ZipWriter};
 use crate::IoError;
 use crate::designspace::{DesignspaceSession, load_designspace, save_designspace};
 use crate::error::chain;
+use crate::incremental::{self, Stamp};
 use crate::limits::check_relative_path;
 use crate::ufo::{UfoSession, load_ufo, save_ufo};
 
@@ -95,6 +96,8 @@ pub struct PackageSession {
     work: PathBuf,
     manifest: Manifest,
     project: Project,
+    /// The package file last read or written, and its stamp (M1 Step 12).
+    stamp: (PathBuf, Stamp),
 }
 
 impl PackageSession {
@@ -176,15 +179,23 @@ pub(crate) fn load_with(
         work: work.to_path_buf(),
         manifest,
         project,
+        stamp: (path.to_path_buf(), incremental::stamp_file(path)?),
     };
     Ok((font, session))
 }
 
 /// Saves the font as a `.typefaced` package at `path`: its project into the session's work
-/// folder first, then the archive. On error the target is unchanged.
+/// folder first, then the archive. On error the target is unchanged. Saving over the
+/// package the session last read or wrote fails with `E_EXTERNAL_CHANGE` when another
+/// program changed it since, unless `force` is set.
 ///
 /// It blocks (file I/O): async callers run it on a blocking thread.
-pub fn save_package(font: &Font, session: &mut PackageSession, path: &Path) -> Result<(), IoError> {
+pub fn save_package(
+    font: &Font,
+    session: &mut PackageSession,
+    path: &Path,
+    force: bool,
+) -> Result<(), IoError> {
     if session.read_only() {
         return Err(IoError::ReadOnly {
             path: path.to_path_buf(),
@@ -206,10 +217,14 @@ pub fn save_package(font: &Font, session: &mut PackageSession, path: &Path) -> R
             )));
         }
     }
+    if !force && session.stamp.0 == path && !incremental::same_bytes(path, &session.stamp.1)? {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+        return Err(incremental::external(path, name.into_iter().collect()));
+    }
     let entry = session.work.join(&session.manifest.entry);
     match &mut session.project {
-        Project::Ufo(ufo) => save_ufo(font, ufo, &entry)?,
-        Project::Designspace(designspace) => save_designspace(font, designspace, &entry)?,
+        Project::Ufo(ufo) => save_ufo(font, ufo, &entry, force)?,
+        Project::Designspace(designspace) => save_designspace(font, designspace, &entry, force)?,
     }
     let mut entries: BTreeMap<String, Content> = BTreeMap::new();
     walk_work(&session.work, &session.work, &mut entries)?;
@@ -221,7 +236,9 @@ pub fn save_package(font: &Font, session: &mut PackageSession, path: &Path) -> R
     manifest.push(b'\n');
     entries.insert(MANIFEST.to_owned(), Content::Bytes(manifest.into()));
     check_entries(&entries).map_err(failed)?;
-    write_atomic(path, &entries).map_err(failed)
+    write_atomic(path, &entries).map_err(failed)?;
+    session.stamp = (path.to_path_buf(), incremental::stamp_file(path)?);
+    Ok(())
 }
 
 /// Applies the load rules to what a save is about to write, so a save never produces a
