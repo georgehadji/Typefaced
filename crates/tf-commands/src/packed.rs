@@ -16,18 +16,22 @@ use tf_geometry::flags;
 use crate::command::{GlyphId, GlyphMovePoints, LayerId, Point};
 use crate::error::{CommandError, ErrorCode};
 
-/// The flag bits a point may set: the point type and the smooth bit.
-const VALID_FLAG_BITS: u8 = flags::TYPE_MASK | flags::SMOOTH;
+/// The flag bits a point may set: the point type, the smooth bit and the open bit.
+const VALID_FLAG_BITS: u8 = flags::TYPE_MASK | flags::SMOOTH | flags::OPEN;
 
-/// Whether a flag byte sets only known bits, and sets the smooth bit only on an
-/// on-curve point (UFO: `smooth` applies to on-curve points only).
+/// Whether a flag byte sets only known bits, sets the smooth bit only on an on-curve
+/// point (UFO: `smooth` applies to on-curve points only) and the open bit only on a
+/// line point (a UFO `move` point).
 fn valid_flag(flag: u8) -> bool {
+    let kind = flag & flags::TYPE_MASK;
     flag & !VALID_FLAG_BITS == 0
-        && !(flag & flags::TYPE_MASK == flags::OFF_CURVE && flag & flags::SMOOTH != 0)
+        && !(kind == flags::OFF_CURVE && flag & flags::SMOOTH != 0)
+        && !(kind != flags::LINE && flag & flags::OPEN != 0)
 }
 
 /// An outline as three parallel arrays, the layout the UI holds in typed arrays.
-/// Contours are closed; `contour_ends` holds the index of each contour's last point.
+/// A contour is closed unless its first point has the open bit; `contour_ends` holds the
+/// index of each contour's last point.
 //
 // Serde does not validate the JSON form: whoever receives one (the reducers) calls
 // `validate` first. `decode` validates on its own.
@@ -37,7 +41,8 @@ pub struct PackedOutline {
     /// Interleaved `[x0, y0, x1, y1, …]` in font units; finite.
     pub coords: Vec<f64>,
     /// One byte per point: the point type (`0` off-curve, `1` line, `2` curve,
-    /// `3` qcurve) plus `4` for a smooth on-curve point.
+    /// `3` qcurve), plus `4` for a smooth on-curve point, plus `8` on the first point of
+    /// an open contour (a line point; UFO `move`).
     pub flags: Vec<u8>,
     /// The index of the last point of each contour, strictly increasing; the last one is
     /// the last point, so the contours cover every point.
@@ -73,7 +78,8 @@ pub enum PackedError {
     /// A coordinate is NaN or infinite.
     #[error("coordinate {0} is not finite")]
     NonFinite(usize),
-    /// A flag sets unknown bits, or the smooth bit on an off-curve point.
+    /// A flag sets unknown bits, the smooth bit on an off-curve point, or the open bit on
+    /// a point that is not a line point or not the first point of its contour.
     #[error("point {index} has invalid flags {flag:#04x}")]
     BadFlag {
         /// Point index.
@@ -96,6 +102,9 @@ pub enum PackedError {
         /// Position in the index list.
         index: usize,
     },
+    /// The JSON part of a [`Patch`](crate::patch::Patch) is not valid.
+    #[error("invalid patch JSON: {0}")]
+    Json(String),
 }
 
 impl From<PackedError> for CommandError {
@@ -125,7 +134,16 @@ impl PackedOutline {
                 flag: self.flags[index],
             });
         }
-        check_contour_ends(&self.contour_ends, n)
+        check_contour_ends(&self.contour_ends, n)?;
+        let starts = std::iter::once(0).chain(self.contour_ends.iter().map(|&e| e as usize + 1));
+        let mut starts = starts.peekable();
+        for (index, &flag) in self.flags.iter().enumerate() {
+            let first = starts.next_if_eq(&index).is_some();
+            if flag & flags::OPEN != 0 && !first {
+                return Err(PackedError::BadFlag { index, flag });
+            }
+        }
+        Ok(())
     }
 
     /// The binary form, after [`validate`](Self::validate).
@@ -260,12 +278,12 @@ fn check_contour_ends(ends: &[u32], points: usize) -> Result<(), PackedError> {
     }
 }
 
-/// Zero bytes after `n` flags, so the contour ends start at a multiple of 4.
-fn padding(n: usize) -> usize {
+/// Zero bytes after `n` single bytes, so what follows starts at a multiple of 4.
+pub(crate) fn padding(n: usize) -> usize {
     (4 - n % 4) % 4
 }
 
-fn outline_size(n: usize, c: usize) -> Option<usize> {
+pub(crate) fn outline_size(n: usize, c: usize) -> Option<usize> {
     let coords = n.checked_mul(16)?;
     let ends = c.checked_mul(4)?;
     8usize
@@ -275,7 +293,7 @@ fn outline_size(n: usize, c: usize) -> Option<usize> {
         .checked_add(ends)
 }
 
-fn move_points_size(k: usize) -> Option<usize> {
+pub(crate) fn move_points_size(k: usize) -> Option<usize> {
     12usize.checked_add(k.checked_mul(4 + 16)?)
 }
 
@@ -286,14 +304,35 @@ fn push_u32(out: &mut Vec<u8>, value: usize) {
 }
 
 /// A cursor over the input bytes; every read checks the remaining length.
-struct Reader<'a> {
+pub(crate) struct Reader<'a> {
     bytes: &'a [u8],
     pos: usize,
 }
 
 impl<'a> Reader<'a> {
-    fn new(bytes: &'a [u8]) -> Self {
+    pub(crate) fn new(bytes: &'a [u8]) -> Self {
         Self { bytes, pos: 0 }
+    }
+
+    /// The `u32` at `offset` bytes past the cursor, without moving it.
+    pub(crate) fn peek_u32(&self, offset: usize) -> Result<u32, PackedError> {
+        Reader {
+            bytes: self.bytes,
+            pos: self.pos.saturating_add(offset),
+        }
+        .u32()
+    }
+
+    /// Fails unless every byte has been read.
+    pub(crate) fn expect_end(&self) -> Result<(), PackedError> {
+        if self.pos == self.bytes.len() {
+            Ok(())
+        } else {
+            Err(PackedError::Length {
+                expected: self.pos,
+                actual: self.bytes.len(),
+            })
+        }
     }
 
     /// Fails unless the whole input is exactly `total` bytes, before anything is
@@ -309,7 +348,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn take(&mut self, len: usize) -> Result<&'a [u8], PackedError> {
+    pub(crate) fn take(&mut self, len: usize) -> Result<&'a [u8], PackedError> {
         let slice = self
             .pos
             .checked_add(len)
@@ -319,7 +358,7 @@ impl<'a> Reader<'a> {
         Ok(slice)
     }
 
-    fn u32(&mut self) -> Result<u32, PackedError> {
+    pub(crate) fn u32(&mut self) -> Result<u32, PackedError> {
         // `u32s(1)` returns exactly one word or an error.
         Ok(self.u32s(1)?[0])
     }
@@ -440,6 +479,47 @@ mod tests {
                 flag: flags::SMOOTH
             })
         );
+    }
+
+    #[test]
+    fn the_open_bit_is_allowed_only_on_a_line_point_that_starts_a_contour() {
+        let open = |flags: Vec<u8>, contour_ends: Vec<u32>| PackedOutline {
+            flags,
+            contour_ends,
+            ..triangle()
+        };
+        let line = flags::LINE | flags::OPEN;
+
+        let first = open(vec![line, flags::LINE, flags::LINE], vec![2]);
+        let second_contour = open(vec![flags::LINE, line, flags::LINE], vec![0, 2]);
+        let smooth = open(
+            vec![line | flags::SMOOTH, flags::LINE, flags::LINE],
+            vec![2],
+        );
+        let late = open(vec![flags::LINE, line, flags::LINE], vec![2]);
+        let curve = open(
+            vec![flags::CURVE | flags::OPEN, flags::LINE, flags::LINE],
+            vec![2],
+        );
+
+        assert_eq!(first.validate(), Ok(()));
+        assert_eq!(second_contour.validate(), Ok(()));
+        assert_eq!(smooth.validate(), Ok(()));
+        assert_eq!(
+            late.validate(),
+            Err(PackedError::BadFlag {
+                index: 1,
+                flag: line
+            })
+        );
+        assert_eq!(
+            curve.validate(),
+            Err(PackedError::BadFlag {
+                index: 0,
+                flag: flags::CURVE | flags::OPEN
+            })
+        );
+        assert_eq!(PackedOutline::decode(&first.encode().unwrap()), Ok(first));
     }
 
     #[test]
@@ -604,13 +684,14 @@ mod tests {
         assert_eq!(error.message, "non-zero padding");
     }
 
-    /// Valid outlines: finite coordinates, valid flags, contour ends that cover all points.
+    /// Valid outlines: finite coordinates, valid flags (the open bit only where a contour
+    /// starts), contour ends that cover all points.
     fn outline() -> impl Strategy<Value = PackedOutline> {
         prop::collection::vec(
             (
                 -1e6..1e6f64,
                 -1e6..1e6f64,
-                (0u8..=VALID_FLAG_BITS).prop_filter("smooth off-curve", |&f| valid_flag(f)),
+                (0u8..=VALID_FLAG_BITS).prop_filter("invalid flag", |&f| valid_flag(f)),
                 any::<bool>(),
             ),
             0..64,
@@ -628,7 +709,15 @@ mod tests {
             }
             PackedOutline {
                 coords: points.iter().flat_map(|p| [p.0, p.1]).collect(),
-                flags: points.iter().map(|p| p.2).collect(),
+                flags: points
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| match i {
+                        0 => p.2,
+                        _ if points[i - 1].3 => p.2,
+                        _ => p.2 & !flags::OPEN,
+                    })
+                    .collect(),
                 contour_ends: ends,
             }
         })

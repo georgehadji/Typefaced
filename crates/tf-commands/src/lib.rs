@@ -7,7 +7,9 @@
 //! - [`query`]: the reads ([`Query`]), their payloads and responses;
 //! - [`registry`]: one [`Descriptor`] per command and query, and their JSON Schemas;
 //! - [`error`]: [`CommandError`] and every stable error code;
-//! - [`packed`]: the binary codecs of packed outlines and of `glyph.movePoints`.
+//! - [`packed`]: the binary codecs of packed outlines and of `glyph.movePoints`;
+//! - [`patch`]: the [`Patch`] the engine sends the UI replica after a change, and its
+//!   binary codec.
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -71,12 +73,14 @@ macro_rules! id_type {
 pub mod command;
 pub mod error;
 pub mod packed;
+pub mod patch;
 pub mod query;
 pub mod registry;
 
 pub use command::{Command, CommandId};
 pub use error::{CommandError, ErrorCode};
 pub use packed::{PackedError, PackedOutline};
+pub use patch::Patch;
 pub use query::{Query, QueryId};
 pub use registry::{Descriptor, Kind, Workspace};
 

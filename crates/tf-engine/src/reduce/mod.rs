@@ -2,47 +2,36 @@
 //! `(&DocState, &payload) -> Result<Reduced, CommandError>`: it never changes its input,
 //! and an error leaves nothing behind.
 //!
-//! One file per command family, so Steps 5 and 6 work apart: `structure` and `font`
-//! (Step 5), `outline` and `parts` (Step 6). An arm whose reducer is not written yet calls
-//! a stub in its family file that fails with `E_NOT_IMPLEMENTED`. The document commands of
-//! kind E and D (`doc.new`, `doc.open`, `doc.save`, `doc.saveAs`, `doc.close`) are engine
-//! operations of Step 13; `doc.undo` and `doc.redo` run through
+//! One file per command family: `structure` and `font` (Step 5), `outline` and `parts`
+//! (Step 6). The document commands of kind E and D (`doc.new`, `doc.open`, `doc.save`,
+//! `doc.saveAs`, `doc.close`) are engine operations of Step 13 and fail with
+//! `E_NOT_IMPLEMENTED`; `doc.undo` and `doc.redo` run through
 //! [`Document`](crate::Document)'s history, not through a reducer.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use tf_commands::{Command, CommandError, CommandId, ErrorCode};
-use tf_model::{Font, GlyphId, LayerId, Name, SourceId};
+use tf_model::{Font, Glyph, GlyphId, GlyphLayer, LayerId, Name, SourceId};
 
 use crate::document::DocState;
-
-/// Declares reducers that a later step writes: each fails with `E_NOT_IMPLEMENTED`.
-macro_rules! not_implemented {
-    ($($reducer:ident($payload:ty) = $id:literal;)*) => {$(
-        pub(super) fn $reducer(
-            _: &$crate::document::DocState,
-            _: &$payload,
-        ) -> Result<super::Reduced, tf_commands::CommandError> {
-            Err(tf_commands::CommandError::new(
-                tf_commands::ErrorCode::NotImplemented,
-                concat!($id, " is not implemented yet"),
-            ))
-        }
-    )*};
-}
 
 mod font;
 mod outline;
 mod parts;
 mod structure;
 
-/// An entity a command changed. Patches (Step 6) and diffs (Step 7) are built from these.
+/// An entity a command changed. Patches ([`crate::patch`]) and diffs (Step 7) are built
+/// from these.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Touched {
     /// A whole glyph: created, deleted, renamed, or a field of every layer.
     Glyph(GlyphId),
     /// One glyph layer (one `.glif`): width, outline, components, anchors.
     GlyphLayer(GlyphId, LayerId),
+    /// The positions of these points (indices into the layer's packed outline, increasing)
+    /// of one glyph layer; nothing else of the layer changed.
+    Points(GlyphId, LayerId, Vec<u32>),
     /// One `fontinfo.plist` key of a source.
     FontInfo(SourceId, String),
     /// One kerning pair of a source.
@@ -95,6 +84,23 @@ impl Reduced {
             touched: BTreeSet::new(),
         }
     }
+}
+
+/// The next state with `data` as layer `layer` of `glyph` (glyph `id`), touching `touched`.
+/// The model checks the layer (`E_INVALID_OUTLINE` for a contour that breaks the UFO rules).
+fn write_layer(
+    state: &DocState,
+    (id, glyph): (GlyphId, &Glyph),
+    layer: LayerId,
+    data: GlyphLayer,
+    touched: Touched,
+) -> Result<Reduced, CommandError> {
+    let mut edited = glyph.clone();
+    edited.layers.insert(layer, Arc::new(data));
+    let mut next = state.font.clone();
+    next.replace_glyph(id, Arc::new(edited))
+        .map_err(crate::map::model_error)?;
+    Ok(Reduced::new(state, next, BTreeSet::from([touched])))
 }
 
 /// Runs the reducer of `command` on `state`.
@@ -221,7 +227,8 @@ pub(crate) mod testing {
         prop_oneof![
             super::structure::testing::commands(),
             super::font::testing::commands(),
-            // Step 6: super::outline::testing::commands(), super::parts::testing::commands(),
+            super::outline::testing::commands(),
+            super::parts::testing::commands(),
         ]
     }
 }
@@ -314,7 +321,7 @@ mod tests {
     use crate::{Document, ExecCtx, Origin};
 
     /// Every command of the catalog has an arm: the registry example of each one runs, and
-    /// exactly the commands of this step and the history commands are implemented.
+    /// exactly the document commands of Step 13 are not implemented.
     #[test]
     fn every_catalog_command_is_dispatched() {
         // Each family file lists its own implemented commands.

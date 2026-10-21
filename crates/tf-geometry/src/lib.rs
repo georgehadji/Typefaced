@@ -4,7 +4,8 @@
 //! - `coords`: interleaved `[x0, y0, x1, y1, …]` in font units;
 //! - `flags`: one byte per point, see [`flags`];
 //! - `contour_ends`: the index of the last point of each contour (inclusive, like
-//!   TrueType's `endPtsOfContours`). Contours are closed.
+//!   TrueType's `endPtsOfContours`). A contour is closed unless its first point has the
+//!   [`flags::OPEN`] bit (a UFO `move` point).
 //!
 //! Every function here is pure, never panics on malformed input, and compiles to
 //! `wasm32-unknown-unknown` (the `tf-wasm` facade).
@@ -15,7 +16,8 @@ pub mod boolean;
 
 pub use boolean::{BooleanEngine, BooleanError};
 
-/// Point flags: the low two bits are the point type, bit 2 marks a smooth point.
+/// Point flags: the low two bits are the point type, bit 2 marks a smooth point, bit 3 an
+/// open contour.
 pub mod flags {
     /// An off-curve control point.
     pub const OFF_CURVE: u8 = 0;
@@ -29,6 +31,9 @@ pub mod flags {
     pub const TYPE_MASK: u8 = 0b11;
     /// The point is smooth (its handles stay collinear).
     pub const SMOOTH: u8 = 0b100;
+    /// The first point of an open contour (a UFO `move` point); set only on a `LINE`
+    /// point. An open contour has no segment from its last point back to its first.
+    pub const OPEN: u8 = 0b1000;
 }
 
 /// Accuracy passed to kurbo's nearest-point search, in font units.
@@ -247,7 +252,8 @@ fn for_each_segment(
     }
 }
 
-/// Segments of the closed contour made of points `first..=last`.
+/// Segments of the contour made of points `first..=last`; closed unless its first point
+/// has [`flags::OPEN`].
 fn contour_segments(
     coords: &[f64],
     flags: &[u8],
@@ -262,6 +268,9 @@ fn contour_segments(
     let Some(anchor) = (first..=last).find(|&i| is_on(i)) else {
         return;
     };
+    // An open contour starts on its `OPEN` point, so `anchor` is `first` and the last
+    // step, back to `first`, would be the closing segment it does not have.
+    let open = flags[first] & flags::OPEN != 0;
     let mut prev_on = anchor;
     // The first two off-curve points since the last on-curve point, and how many there were.
     let mut offs = [0usize; 2];
@@ -274,6 +283,9 @@ fn contour_segments(
             }
             off_count += 1;
             continue;
+        }
+        if open && i == first {
+            break;
         }
         let p0 = point_at(coords, prev_on);
         let p3 = point_at(coords, i);
@@ -373,6 +385,18 @@ mod tests {
             panic!("expected a segment hit");
         };
         assert_eq!((start, end), (3, 0));
+    }
+
+    #[test]
+    fn an_open_contour_has_no_closing_segment() {
+        let (c, mut f, e) = square();
+        f[0] |= flags::OPEN;
+        assert_eq!(hit_test(&c, &f, &e, -2.0, 50.0, 5.0), None);
+        let ends: Vec<_> = segments(&c, &f, &e)
+            .iter()
+            .map(|s| (s.start, s.end))
+            .collect();
+        assert_eq!(ends, [(0, 1), (1, 2), (2, 3)]);
     }
 
     #[test]

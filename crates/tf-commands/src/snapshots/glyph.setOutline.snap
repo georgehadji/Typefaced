@@ -33,7 +33,7 @@ source: crates/tf-commands/src/registry.rs
           "type": "array"
         },
         "flags": {
-          "description": "One byte per point: the point type (`0` off-curve, `1` line, `2` curve,\n`3` qcurve) plus `4` for a smooth on-curve point.",
+          "description": "One byte per point: the point type (`0` off-curve, `1` line, `2` curve,\n`3` qcurve), plus `4` for a smooth on-curve point, plus `8` on the first point of\nan open contour (a line point; UFO `move`).",
           "items": {
             "type": "integer"
           },

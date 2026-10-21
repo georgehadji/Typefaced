@@ -11,7 +11,10 @@ use tf_commands::query::{
     GlyphSummary, Kerning, KerningGroup, LayerSummary, QueryFeatures, QueryGetGlyph, QueryKerning,
     QueryListGlyphs, SourceSummary,
 };
-use tf_model::{Font, GlyphId as ModelGlyphId, LibValue, Name};
+use tf_model::{
+    Font, Glyph, GlyphId as ModelGlyphId, GlyphLayer as ModelGlyphLayer, LayerId as ModelLayerId,
+    LibValue, Name,
+};
 
 use crate::document::DocState;
 use crate::map;
@@ -119,12 +122,17 @@ pub fn list_glyphs(state: &DocState, p: &QueryListGlyphs) -> GlyphPage {
             .into_iter()
             .skip(p.offset as usize)
             .take(p.limit as usize)
-            .map(|(id, glyph)| GlyphSummary {
-                id: GlyphId(id.0),
-                name: glyph.name.to_string(),
-                codepoints: codepoints(font.codepoints(id)),
-            })
+            .map(|(id, glyph)| summary(font, id, glyph))
             .collect(),
+    }
+}
+
+/// The summary of glyph `id`.
+pub(crate) fn summary(font: &Font, id: ModelGlyphId, glyph: &Glyph) -> GlyphSummary {
+    GlyphSummary {
+        id: GlyphId(id.0),
+        name: glyph.name.to_string(),
+        codepoints: codepoints(font.codepoints(id)),
     }
 }
 
@@ -142,31 +150,7 @@ pub fn get_glyph(state: &DocState, p: &QueryGetGlyph) -> Result<GlyphDetail, Com
     let layers = glyph
         .layers
         .iter()
-        .map(|(layer, data)| dto::GlyphLayer {
-            layer: LayerId(layer.0),
-            width: data.width,
-            height: data.height,
-            outline: wants(GlyphField::Outline).then(|| map::packed_outline(&data.contours)),
-            components: wants(GlyphField::Components).then(|| {
-                data.components
-                    .iter()
-                    .map(|c| dto::Component {
-                        base: c.base.to_string(),
-                        transform: map::transform(&c.transform),
-                    })
-                    .collect()
-            }),
-            anchors: wants(GlyphField::Anchors).then(|| {
-                data.anchors
-                    .iter()
-                    .map(|a| dto::Anchor {
-                        name: a.name.as_ref().map(ToString::to_string),
-                        x: a.x,
-                        y: a.y,
-                    })
-                    .collect()
-            }),
-        })
+        .map(|(&layer, data)| glyph_layer(layer, data, wants))
         .collect();
     Ok(GlyphDetail {
         id: p.id,
@@ -174,6 +158,39 @@ pub fn get_glyph(state: &DocState, p: &QueryGetGlyph) -> Result<GlyphDetail, Com
         codepoints: codepoints(font.codepoints(id)),
         layers,
     })
+}
+
+/// One glyph layer with the fields `wants` asks for.
+pub(crate) fn glyph_layer(
+    layer: ModelLayerId,
+    data: &ModelGlyphLayer,
+    wants: impl Fn(GlyphField) -> bool,
+) -> dto::GlyphLayer {
+    dto::GlyphLayer {
+        layer: LayerId(layer.0),
+        width: data.width,
+        height: data.height,
+        outline: wants(GlyphField::Outline).then(|| map::packed_outline(&data.contours)),
+        components: wants(GlyphField::Components).then(|| {
+            data.components
+                .iter()
+                .map(|c| dto::Component {
+                    base: c.base.to_string(),
+                    transform: map::transform(&c.transform),
+                })
+                .collect()
+        }),
+        anchors: wants(GlyphField::Anchors).then(|| {
+            data.anchors
+                .iter()
+                .map(|a| dto::Anchor {
+                    name: a.name.as_ref().map(ToString::to_string),
+                    x: a.x,
+                    y: a.y,
+                })
+                .collect()
+        }),
+    }
 }
 
 /// Group name prefixes of the two kerning sides.

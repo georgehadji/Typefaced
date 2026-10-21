@@ -56,7 +56,7 @@ pub struct Point {
     /// Y in font units.
     pub y: f64,
     /// Point flags: 0 off-curve, 1 line, 2 curve, 3 qcurve, plus 4 for a smooth on-curve
-    /// point.
+    /// point, plus 8 for a line point that starts an open contour (UFO `move`).
     // Serde does not check the flag: the reducer calls `validate` (in `packed.rs`).
     pub flags: u8,
 }

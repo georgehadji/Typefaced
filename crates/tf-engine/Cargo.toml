@@ -21,5 +21,13 @@ serde_json = { workspace = true }
 # The model's proptest generators (`tf_model::testing`).
 tf-model = { path = "../tf-model", features = ["testing"] }
 
+[[bench]]
+name = "commit"
+harness = false
+
+[[bench]]
+name = "memory"
+harness = false
+
 [lints]
 workspace = true

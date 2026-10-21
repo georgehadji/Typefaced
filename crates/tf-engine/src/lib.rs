@@ -10,12 +10,15 @@
 //! - [`reduce`]: the dispatch from a catalog [`Command`](tf_commands::Command) to its
 //!   reducer, one file per command family;
 //! - [`query`]: the catalog's queries, read from a [`DocState`];
+//! - [`patch`]: the [`Patch`](tf_commands::Patch) for the UI replica, built from what a
+//!   change touched;
 //! - `map`: DTO ↔ model conversions and model errors → stable error codes.
 
 pub mod ctx;
 pub mod document;
 pub mod history;
 mod map;
+pub mod patch;
 pub mod query;
 pub mod reduce;
 

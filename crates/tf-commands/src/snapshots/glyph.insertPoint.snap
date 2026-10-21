@@ -27,7 +27,7 @@ source: crates/tf-commands/src/registry.rs
       "description": "The new point.",
       "properties": {
         "flags": {
-          "description": "Point flags: 0 off-curve, 1 line, 2 curve, 3 qcurve, plus 4 for a smooth on-curve\npoint.",
+          "description": "Point flags: 0 off-curve, 1 line, 2 curve, 3 qcurve, plus 4 for a smooth on-curve\npoint, plus 8 for a line point that starts an open contour (UFO `move`).",
           "type": "integer"
         },
         "x": {
