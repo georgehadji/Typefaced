@@ -1,0 +1,525 @@
+//! The catalog's queries, read from a [`DocState`] snapshot; they never change it.
+//! `query.fontSummary`, `query.listGlyphs`, `query.getGlyph`, `query.kerning` and
+//! `query.features` live here; `query.diff` reads a sandbox and comes with Step 7.
+
+use std::collections::BTreeSet;
+
+use tf_commands::CommandError;
+use tf_commands::command::{GlyphId, KerningPair, KerningSide, LayerId, SourceId};
+use tf_commands::query::{
+    self as dto, AxisSummary, Features, FontSummary, GlyphDetail, GlyphField, GlyphPage,
+    GlyphSummary, Kerning, KerningGroup, LayerSummary, QueryFeatures, QueryGetGlyph, QueryKerning,
+    QueryListGlyphs, SourceSummary,
+};
+use tf_model::{Font, GlyphId as ModelGlyphId, LibValue, Name};
+
+use crate::document::DocState;
+use crate::map;
+
+/// Source lib key whose list orders the glyphs (`query.listGlyphs`).
+const GLYPH_ORDER_KEY: &str = "public.glyphOrder";
+
+/// `query.fontSummary`: family name and units per em of the default source, the glyph
+/// count, the sources with their layers, and the designspace axes.
+pub fn font_summary(state: &DocState) -> FontSummary {
+    let font = &state.font;
+    let default_info = font
+        .source(font.default_source())
+        .map(|source| &source.font_info);
+    let masters = font
+        .designspace()
+        .map(|d| d.masters.as_slice())
+        .unwrap_or_default();
+    let sources = font
+        .sources()
+        .map(|(id, source)| SourceSummary {
+            id: SourceId(id.0),
+            // The designspace source name of the whole UFO, else the UFO's style name.
+            name: masters
+                .iter()
+                .find(|m| m.source == id && m.layer.is_none())
+                .and_then(|m| m.name.clone())
+                .or_else(|| source.font_info.style_name().map(str::to_owned))
+                .unwrap_or_default(),
+            is_default: id == font.default_source(),
+            layers: source
+                .layers
+                .iter()
+                .map(|layer| LayerSummary {
+                    id: LayerId(layer.id.0),
+                    name: layer.name.to_string(),
+                })
+                .collect(),
+        })
+        .collect();
+    let axes = font
+        .designspace()
+        .map(|d| d.axes.as_slice())
+        .unwrap_or_default()
+        .iter()
+        .map(|axis| {
+            // A discrete axis lists its values instead of a range.
+            let values = axis.values.as_deref().unwrap_or_default();
+            let low = values.iter().copied().reduce(f32::min);
+            let high = values.iter().copied().reduce(f32::max);
+            AxisSummary {
+                name: axis.name.clone(),
+                tag: axis.tag.clone(),
+                minimum: f64::from(axis.minimum.or(low).unwrap_or(axis.default)),
+                default: f64::from(axis.default),
+                maximum: f64::from(axis.maximum.or(high).unwrap_or(axis.default)),
+            }
+        })
+        .collect();
+    FontSummary {
+        family_name: default_info
+            .and_then(|i| i.family_name())
+            .map(str::to_owned),
+        units_per_em: default_info.and_then(|i| i.units_per_em()),
+        glyph_count: map::count(font.glyphs().len()),
+        sources,
+        axes,
+    }
+}
+
+/// The glyphs in glyph order: the default source's `public.glyphOrder` first, then every
+/// glyph it does not list, by ID.
+fn glyph_order(font: &Font) -> Vec<ModelGlyphId> {
+    let mut seen = BTreeSet::new();
+    let listed = font
+        .source(font.default_source())
+        .and_then(|source| match source.lib.get(GLYPH_ORDER_KEY) {
+            Some(LibValue::Array(order)) => Some(order.as_slice()),
+            _ => None,
+        })
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|v| font.glyphs().id_of(v.as_str()?));
+    let rest = font.glyphs().iter().map(|(id, _)| id);
+    listed.chain(rest).filter(|id| seen.insert(*id)).collect()
+}
+
+/// `query.listGlyphs`: one page of glyphs in glyph order, optionally only those whose name
+/// contains `filter`.
+pub fn list_glyphs(state: &DocState, p: &QueryListGlyphs) -> GlyphPage {
+    let font = &state.font;
+    // Summaries are built for the page only; the rest is counted.
+    let matching: Vec<_> = glyph_order(font)
+        .into_iter()
+        .filter_map(|id| Some((id, font.glyph(id)?)))
+        .filter(|(_, glyph)| {
+            p.filter
+                .as_deref()
+                .is_none_or(|f| glyph.name.as_str().contains(f))
+        })
+        .collect();
+    GlyphPage {
+        total: map::count(matching.len()),
+        glyphs: matching
+            .into_iter()
+            .skip(p.offset as usize)
+            .take(p.limit as usize)
+            .map(|(id, glyph)| GlyphSummary {
+                id: GlyphId(id.0),
+                name: glyph.name.to_string(),
+                codepoints: codepoints(font.codepoints(id)),
+            })
+            .collect(),
+    }
+}
+
+fn codepoints(chars: &[char]) -> Vec<u32> {
+    chars.iter().map(|&c| u32::from(c)).collect()
+}
+
+/// `query.getGlyph`: a glyph with every layer; outline, components and anchors only when
+/// `fields` asks for them (`null`: all three).
+pub fn get_glyph(state: &DocState, p: &QueryGetGlyph) -> Result<GlyphDetail, CommandError> {
+    let font = &state.font;
+    let id = map::glyph_id(p.id);
+    let glyph = map::glyph(font, id)?;
+    let wants = |field| p.fields.as_ref().is_none_or(|f| f.contains(&field));
+    let layers = glyph
+        .layers
+        .iter()
+        .map(|(layer, data)| dto::GlyphLayer {
+            layer: LayerId(layer.0),
+            width: data.width,
+            height: data.height,
+            outline: wants(GlyphField::Outline).then(|| map::packed_outline(&data.contours)),
+            components: wants(GlyphField::Components).then(|| {
+                data.components
+                    .iter()
+                    .map(|c| dto::Component {
+                        base: c.base.to_string(),
+                        transform: map::transform(&c.transform),
+                    })
+                    .collect()
+            }),
+            anchors: wants(GlyphField::Anchors).then(|| {
+                data.anchors
+                    .iter()
+                    .map(|a| dto::Anchor {
+                        name: a.name.as_ref().map(ToString::to_string),
+                        x: a.x,
+                        y: a.y,
+                    })
+                    .collect()
+            }),
+        })
+        .collect();
+    Ok(GlyphDetail {
+        id: p.id,
+        name: glyph.name.to_string(),
+        codepoints: codepoints(font.codepoints(id)),
+        layers,
+    })
+}
+
+/// Group name prefixes of the two kerning sides.
+const SIDES: [(&str, KerningSide); 2] = [
+    ("public.kern1.", KerningSide::First),
+    ("public.kern2.", KerningSide::Second),
+];
+
+/// `query.kerning`: the source's kerning pairs (only the asked pairs it has, when `pairs`
+/// is given) and every kerning group. Groups that are not kerning groups are left out.
+pub fn kerning(state: &DocState, p: &QueryKerning) -> Result<Kerning, CommandError> {
+    let (_, source) = map::source(&state.font, p.source)?;
+    let pair = |(left, right): &(Name, Name), value: f64| KerningPair {
+        left: left.to_string(),
+        right: right.to_string(),
+        value,
+    };
+    let pairs = match &p.pairs {
+        None => source.kerning.iter().map(|(k, v)| pair(k, *v)).collect(),
+        Some(keys) => keys
+            .iter()
+            .filter_map(|key| {
+                // A side that is no valid name cannot be in the kerning.
+                let k = (Name::new(&key.left).ok()?, Name::new(&key.right).ok()?);
+                let value = *source.kerning.get(&k)?;
+                Some(pair(&k, value))
+            })
+            .collect(),
+    };
+    let groups = source
+        .groups
+        .iter()
+        .filter_map(|(name, members)| {
+            let (prefix, side) = SIDES
+                .iter()
+                .find(|(pre, _)| name.as_str().starts_with(pre))?;
+            Some(KerningGroup {
+                side: *side,
+                name: name.as_str()[prefix.len()..].to_owned(),
+                members: members.iter().map(ToString::to_string).collect(),
+            })
+        })
+        .collect();
+    Ok(Kerning { pairs, groups })
+}
+
+/// `query.features`: the source's `features.fea` text.
+pub fn features(state: &DocState, p: &QueryFeatures) -> Result<Features, CommandError> {
+    let (_, source) = map::source(&state.font, p.source)?;
+    Ok(Features {
+        text: source.features.to_string(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use tf_commands::ErrorCode;
+    use tf_commands::command::KerningPairKey;
+    use tf_model::{
+        Anchor, Axis, Contour, Designspace, LibDict, Master, Point, PointKind, SourceId as Sid,
+    };
+
+    use super::*;
+    use crate::Revision;
+    use crate::reduce::fixture::{self, name};
+
+    /// The fixture with a family name, units per em, a glyph order, kerning, groups,
+    /// features, a contour and an anchor in `A`, and a two-axis designspace.
+    fn state() -> DocState {
+        let mut font = fixture::font();
+        fixture::edit_source(&mut font, 0, |s| {
+            let info = Arc::make_mut(&mut s.font_info);
+            info.fields
+                .insert("familyName".into(), LibValue::String("Test".into()));
+            info.fields
+                .insert("unitsPerEm".into(), LibValue::Integer(1000));
+            info.fields
+                .insert("styleName".into(), LibValue::String("Regular".into()));
+            let mut lib = LibDict::new();
+            lib.insert(
+                GLYPH_ORDER_KEY.into(),
+                LibValue::Array(
+                    ["space", "Aacute", "missing", "space"]
+                        .map(|n| LibValue::String(n.into()))
+                        .to_vec(),
+                ),
+            );
+            s.lib = Arc::new(lib);
+            s.kerning.insert((name("A"), name("acute")), -10.0);
+            s.kerning.insert((name("public.kern1.A"), name("A")), -5.0);
+            s.groups
+                .insert(name("public.kern1.A"), vec![name("A"), name("Aacute")]);
+            s.groups.insert(name("public.kern2.A"), vec![name("A")]);
+            s.groups.insert(name("vowels"), vec![name("A")]);
+            s.features = Arc::from("languagesystem DFLT dflt;");
+        });
+        let mut a = (**font.glyph(ModelGlyphId(0)).unwrap()).clone();
+        let layer = Arc::make_mut(a.layers.get_mut(&tf_model::LayerId(0)).unwrap());
+        layer.contours.push(Contour::new(vec![
+            Point::new(0.0, 0.0, PointKind::Line),
+            Point::new(10.0, 0.0, PointKind::Line),
+            Point::new(10.0, 10.0, PointKind::Line),
+        ]));
+        layer.anchors.push(Anchor {
+            x: 5.0,
+            y: 700.0,
+            name: Some(name("top")),
+            color: None,
+            identifier: None,
+            lib: None,
+        });
+        font.replace_glyph(ModelGlyphId(0), Arc::new(a)).unwrap();
+        let master = |source, layer: Option<u32>, master_name: &str| Master {
+            name: Some(master_name.into()),
+            familyname: None,
+            stylename: None,
+            filename: "a.ufo".into(),
+            source: Sid(source),
+            layer: layer.map(tf_model::LayerId),
+            location: Vec::new(),
+        };
+        font.set_designspace(Some(Designspace {
+            axes: vec![
+                Axis {
+                    name: "Weight".into(),
+                    tag: "wght".into(),
+                    default: 400.0,
+                    minimum: Some(100.0),
+                    maximum: Some(900.0),
+                    ..Axis::default()
+                },
+                Axis {
+                    name: "Italic".into(),
+                    tag: "ital".into(),
+                    default: 0.0,
+                    values: Some(vec![0.0, 1.0]),
+                    ..Axis::default()
+                },
+            ],
+            masters: vec![
+                master(0, Some(1), "Background"),
+                master(1, None, "Bold Master"),
+            ],
+            ..Designspace::default()
+        }))
+        .unwrap();
+        DocState::new(font, Revision(2))
+    }
+
+    #[test]
+    fn font_summary_describes_sources_and_axes() {
+        let summary = font_summary(&state());
+        assert_eq!(summary.family_name.as_deref(), Some("Test"));
+        assert_eq!(summary.units_per_em, Some(1000.0));
+        assert_eq!(summary.glyph_count, 4);
+        let names: Vec<(&str, bool, usize)> = summary
+            .sources
+            .iter()
+            .map(|s| (s.name.as_str(), s.is_default, s.layers.len()))
+            .collect();
+        // Source 0 has only a layer master, so its style name is used.
+        assert_eq!(names, [("Regular", true, 2), ("Bold Master", false, 1)]);
+        assert_eq!(summary.sources[0].layers[1].name, "public.background");
+        assert_eq!(
+            summary.axes,
+            [
+                AxisSummary {
+                    name: "Weight".into(),
+                    tag: "wght".into(),
+                    minimum: 100.0,
+                    default: 400.0,
+                    maximum: 900.0
+                },
+                AxisSummary {
+                    name: "Italic".into(),
+                    tag: "ital".into(),
+                    minimum: 0.0,
+                    default: 0.0,
+                    maximum: 1.0
+                }
+            ]
+        );
+
+        // A bare font: no names, no axes.
+        let bare = font_summary(&DocState::new(fixture::font(), Revision(0)));
+        assert_eq!((bare.family_name, bare.units_per_em), (None, None));
+        assert!(bare.axes.is_empty());
+        assert_eq!(bare.sources[1].name, "");
+    }
+
+    fn list(filter: Option<&str>, offset: u32, limit: u32) -> QueryListGlyphs {
+        QueryListGlyphs {
+            filter: filter.map(str::to_owned),
+            offset,
+            limit,
+        }
+    }
+
+    fn names(page: &GlyphPage) -> Vec<&str> {
+        page.glyphs.iter().map(|g| g.name.as_str()).collect()
+    }
+
+    #[test]
+    fn list_glyphs_follows_the_glyph_order_and_pages() {
+        let state = state();
+        let all = list_glyphs(&state, &list(None, 0, 100));
+        assert_eq!(all.total, 4);
+        // Listed glyphs first (unknown names and repeats skipped), then the rest by ID.
+        assert_eq!(names(&all), ["space", "Aacute", "A", "acute"]);
+        assert_eq!(all.glyphs[0].codepoints, [0x20]);
+        assert_eq!(all.glyphs[0].id, GlyphId(3));
+
+        let page = list_glyphs(&state, &list(None, 1, 2));
+        assert_eq!((page.total, names(&page)), (4, vec!["Aacute", "A"]));
+        let filtered = list_glyphs(&state, &list(Some("cute"), 1, 10));
+        assert_eq!((filtered.total, names(&filtered)), (2, vec!["acute"]));
+        // Without a glyph order: by ID.
+        let plain = list_glyphs(
+            &DocState::new(fixture::font(), Revision(0)),
+            &list(None, 0, 9),
+        );
+        assert_eq!(names(&plain), ["A", "acute", "Aacute", "space"]);
+    }
+
+    #[test]
+    fn get_glyph_returns_the_asked_parts_of_every_layer() {
+        let state = state();
+        let full = get_glyph(
+            &state,
+            &QueryGetGlyph {
+                id: GlyphId(0),
+                fields: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            (full.name.as_str(), full.codepoints.as_slice()),
+            ("A", &[0x41][..])
+        );
+        assert_eq!(full.layers.len(), 2);
+        let layer = &full.layers[0];
+        assert_eq!((layer.layer, layer.width), (LayerId(0), 600.0));
+        assert_eq!(layer.outline.as_ref().unwrap().contour_ends, [2]);
+        assert_eq!(layer.components.as_deref(), Some(&[][..]));
+        let anchors = layer.anchors.as_ref().unwrap();
+        assert_eq!(
+            (anchors[0].name.as_deref(), anchors[0].y),
+            (Some("top"), 700.0)
+        );
+
+        let parts = get_glyph(
+            &state,
+            &QueryGetGlyph {
+                id: GlyphId(2),
+                fields: Some(vec![GlyphField::Components]),
+            },
+        )
+        .unwrap();
+        let layer = &parts.layers[0];
+        assert!(layer.outline.is_none() && layer.anchors.is_none());
+        let components = layer.components.as_ref().unwrap();
+        let bases: Vec<&str> = components.iter().map(|c| c.base.as_str()).collect();
+        assert_eq!(bases, ["A", "acute"]);
+        assert_eq!(components[0].transform.xx, 1.0);
+
+        let missing = get_glyph(
+            &state,
+            &QueryGetGlyph {
+                id: GlyphId(9),
+                fields: None,
+            },
+        );
+        assert_eq!(missing.unwrap_err().code, ErrorCode::GlyphNotFound);
+    }
+
+    fn key(left: &str, right: &str) -> KerningPairKey {
+        KerningPairKey {
+            left: left.into(),
+            right: right.into(),
+        }
+    }
+
+    #[test]
+    fn kerning_returns_pairs_and_kerning_groups() {
+        let state = state();
+        let query = |source: Option<u32>, pairs| {
+            kerning(
+                &state,
+                &QueryKerning {
+                    source: source.map(SourceId),
+                    pairs,
+                },
+            )
+        };
+        let all = query(None, None).unwrap();
+        assert_eq!(all.pairs.len(), 2);
+        assert_eq!(
+            all.groups,
+            [
+                KerningGroup {
+                    side: KerningSide::First,
+                    name: "A".into(),
+                    members: vec!["A".into(), "Aacute".into()],
+                },
+                KerningGroup {
+                    side: KerningSide::Second,
+                    name: "A".into(),
+                    members: vec!["A".into()],
+                },
+            ]
+        );
+
+        let some = query(
+            Some(0),
+            Some(vec![key("A", "acute"), key("acute", "A"), key("", "A")]),
+        )
+        .unwrap();
+        assert_eq!(
+            some.pairs,
+            [KerningPair {
+                left: "A".into(),
+                right: "acute".into(),
+                value: -10.0
+            }]
+        );
+
+        let other = query(Some(1), None).unwrap();
+        assert!(other.pairs.is_empty() && other.groups.is_empty());
+        assert_eq!(
+            query(Some(5), None).unwrap_err().code,
+            ErrorCode::SourceNotFound
+        );
+    }
+
+    #[test]
+    fn features_returns_the_text_of_a_source() {
+        let state = state();
+        let text = |source| {
+            features(&state, &QueryFeatures { source })
+                .map(|f| f.text)
+                .map_err(|e| e.code)
+        };
+        assert_eq!(text(None), Ok("languagesystem DFLT dflt;".into()));
+        assert_eq!(text(Some(SourceId(1))), Ok(String::new()));
+        assert_eq!(text(Some(SourceId(4))), Err(ErrorCode::SourceNotFound));
+    }
+}

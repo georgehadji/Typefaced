@@ -9,12 +9,14 @@
 //! - [`history`]: undo/redo stacks with coalescing and a cap;
 //! - [`reduce`]: the dispatch from a catalog [`Command`](tf_commands::Command) to its
 //!   reducer, one file per command family;
+//! - [`query`]: the catalog's queries, read from a [`DocState`];
 //! - `map`: DTO ↔ model conversions and model errors → stable error codes.
 
 pub mod ctx;
 pub mod document;
 pub mod history;
 mod map;
+pub mod query;
 pub mod reduce;
 
 pub use ctx::{ExecCtx, Origin, Revision, TxnId};

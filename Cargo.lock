@@ -4505,6 +4505,7 @@ dependencies = [
  "proptest",
  "serde_json",
  "tf-commands",
+ "tf-geometry",
  "tf-model",
 ]
 

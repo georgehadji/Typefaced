@@ -40,8 +40,8 @@ After that, M2 (build pipeline) can start.
 | 1 | `tf-model`: domain model, glyph table, benchmarks | — | strongest | 2 d | DONE (#17) |
 | 2 | `tf-boolean`: linesweeper adapter and regression corpus | — | default | 1.5 d | DONE (#19) |
 | 3 | `tf-commands`: command catalog v1 and packed outlines | — | default | 1.5 d | DONE (#18) |
-| 4 | `tf-engine` core: document, reducer dispatch, history | 1, 3 | strongest | 2 d | IN REVIEW (branch m1/04-engine-core) |
-| 5 | Reducers: glyph structure, font data, queries | 4 | strongest | 1.5 d | TODO |
+| 4 | `tf-engine` core: document, reducer dispatch, history | 1, 3 | strongest | 2 d | DONE (#20) |
+| 5 | Reducers: glyph structure, font data, queries | 4 | strongest | 1.5 d | DONE (#22) |
 | 6 | Reducers: outlines, components, anchors; patches; commit gate | 4 | strongest | 2 d | TODO |
 | 7 | Sandboxes: entity diff and three-way merge | 5, 6 | strongest | 2 d | TODO |
 | 8 | Engine actor and command journal | 7, 9 | strongest | 1.5 d | TODO |
