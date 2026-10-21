@@ -5,8 +5,10 @@ Up: [tf-engine/CONTEXT.md](../CONTEXT.md).
 | File | What it does |
 |---|---|
 | `lib.rs` | Crate docs, module list and re-exports |
-| `ctx.rs` | `ExecCtx` (origin, transaction, sandbox, base revision, `at_ms`), `Origin`, `Revision`, `TxnId` |
+| `ctx.rs` | `ExecCtx` (origin, transaction, sandbox, base revision, `at_ms`), `Origin`, `Revision`, `TxnId` (the last three serialize into the journal) |
 | `document.rs` | `Document`: runs commands (context checks, reducer, history), `doc.undo`/`doc.redo`, transactions (`begin`, `commit`, `rollback`) and sandboxes (`fork`, commands routed by `ctx.sandbox`, `diff`, `merge` as one undo step, `discard`); `DocState` and `Outcome`. Holds the history property tests over generated command sequences |
+| `engine.rs` | The document actor: `Engine` (`open` starts a journal, `recover` replays one; the clock), `DocHandle` (blocking calls through an `mpsc` mailbox, `snapshot` through `ArcSwap::load`, `subscribe`, `is_journaled`), `EngineEvent` (document changes with their patch; a failed journal append). Holds the concurrency, lock-free snapshot, event-order, journal-failure and recovery tests |
+| `journal.rs` | The command journal: `Header`, `Record` and `Op` as JSON lines, `apply` (the one call path of the actor and the replay), `replay` (revision check per record; an unfinished transaction is rolled back), `JournalError`, `MemoryJournal`. Holds the cut-journal replay property test and a case-coverage test |
 | `sandbox.rs` | The three-way merge of a sandbox (take theirs, `bothChanged`, `nameInUse`, `danglingReference` until no reference breaks; new glyphs by name, fresh IDs in creation order) and the mapping of sandbox entities and change sets to their DTOs. Holds the four sandbox property tests, a whole-font oracle for broken references and a case-coverage test |
 | `history.rs` | `History`: undo/redo stacks of `Arc<DocState>` with labels and touched entities, the cap (200 by default) and coalescing (`CoalesceKey`, 500 ms window, `User` commits only) |
 | `map.rs` | DTO ↔ model conversions (IDs, names, code points, finite units, glyph, glyph-layer and source lookup, packed outlines and point flags both ways, the open bit included, transforms both ways, wire counts) and `ModelError` → stable error code |

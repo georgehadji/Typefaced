@@ -7,6 +7,8 @@
 //! - [`save_ufo`] writes the model back through the session's shadow `norad::Font`, so glyph
 //!   files and layer folders keep their names (gate G10), into a temporary sibling folder that
 //!   then replaces the target.
+//! - [`FileJournal`] keeps a document's command journal in a file (the `JournalStore` port
+//!   of `tf-ports`, M1 Step 8).
 //! - Errors are [`IoError`]s with stable codes ([`IoError::code`]).
 //!
 //! Round-trip contract (gate G1, ADR-0005 amendment): for every UFO norad loads, the files
@@ -14,11 +16,13 @@
 //! input; a second load and save is a fixpoint; norad reads the output equal to the input.
 
 mod error;
+mod journal;
 mod limits;
 mod mapping;
 mod ufo;
 
 pub use error::IoError;
+pub use journal::FileJournal;
 pub use limits::{
     MAX_FILE_BYTES, MAX_GLYPHS_PER_LAYER, MAX_UFO_BYTES, check_name, check_relative_path,
 };

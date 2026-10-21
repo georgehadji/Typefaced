@@ -1,12 +1,14 @@
 //! The execution context of a command (engine-internal, not a wire type): who sent it, in
 //! which transaction and sandbox, against which revision, and when.
 
+use serde::{Deserialize, Serialize};
 use tf_commands::query::SandboxId;
 
 /// A document revision. It grows by one on every change of the state (a command, an undo,
 /// a redo, a rollback) and is never reused, so a client can tell whether its view is
 /// current.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct Revision(pub u32);
 
 impl Revision {
@@ -20,11 +22,13 @@ impl Revision {
 }
 
 /// An open transaction, as returned by [`Document::begin`](crate::Document::begin).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct TxnId(pub u32);
 
 /// Who sent a command. Only [`Origin::User`] commits coalesce into one undo step.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Origin {
     /// The person at the UI.
     User,
@@ -52,7 +56,8 @@ pub struct ExecCtx {
     /// `E_STALE_BASE`.
     pub base: Option<Revision>,
     /// When the command was sent, in milliseconds (plan deviation 2: time is an input; the
-    /// actor reads the clock, tests pass fixed values). Coalescing compares it.
+    /// actor reads the clock, tests pass fixed values). Coalescing compares it. The actor
+    /// ([`crate::engine`]) replaces the caller's value with its clock's.
     pub at_ms: u64,
 }
 

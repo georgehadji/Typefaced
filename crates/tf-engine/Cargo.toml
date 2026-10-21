@@ -5,19 +5,25 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Document engine: pure reducers, undo/redo history and transactions (implementation plan §5.12, ADR-0003)"
+description = "Document engine: pure reducers, undo/redo history, transactions, sandboxes, the document actor and its command journal (implementation plan §5.12, ADR-0003)"
 
 [package.metadata.typefaced]
 layer = "application"
 
 [dependencies]
+# Read-copy-update of the published snapshot (ADR-0003).
+arc-swap = { workspace = true }
+serde = { workspace = true }
+# The command journal: one JSON line per entry.
+serde_json = { workspace = true }
 tf-commands = { path = "../tf-commands" }
 tf-geometry = { path = "../tf-geometry" }
 tf-model = { path = "../tf-model" }
+tf-ports = { path = "../tf-ports" }
+thiserror = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
-serde_json = { workspace = true }
 # The model's proptest generators (`tf_model::testing`).
 tf-model = { path = "../tf-model", features = ["testing"] }
 
