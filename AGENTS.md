@@ -90,4 +90,5 @@ GitHub Actions (`.github/workflows/ci.yml`) runs on every PR and on pushes to `m
 - `corpus` (ubuntu-latest): `cargo xtask corpus fetch` (cached), then
   `cargo test -p tf-io --release -- --ignored --nocapture` (the G1 round trip on the corpus).
 - `gates` (ubuntu-latest): `cargo deny check`, `cargo xtask licenses-npm`,
-  `cargo xtask context check`, `cargo xtask coverage`. It never builds the desktop crate.
+  `cargo xtask context check`, clippy without the desktop crate and the `tf-cli` tests on Linux,
+  `cargo xtask coverage`. It never builds the desktop crate.

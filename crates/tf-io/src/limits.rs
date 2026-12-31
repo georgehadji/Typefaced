@@ -452,6 +452,23 @@ mod tests {
         }
     }
 
+    /// A file name that is not Unicode; `None` where the file system refuses one (macOS).
+    fn non_unicode_name() -> Option<std::ffi::OsString> {
+        #[cfg(windows)]
+        let name = {
+            use std::os::windows::ffi::OsStringExt;
+            Some(std::ffi::OsString::from_wide(&[0xD800, u16::from(b'x')]))
+        };
+        #[cfg(target_os = "linux")]
+        let name = {
+            use std::os::unix::ffi::OsStringExt;
+            Some(std::ffi::OsString::from_vec(vec![0xFF, b'x']))
+        };
+        #[cfg(not(any(windows, target_os = "linux")))]
+        let name = None;
+        name
+    }
+
     #[test]
     fn unlisted_layer_files_are_returned_even_with_non_unicode_names() {
         let dir = scratch("unlisted");
@@ -459,10 +476,7 @@ mod tests {
         std::fs::write(dir.join("glyphs/layerinfo.plist"), plist("<dict/>")).unwrap();
         std::fs::write(dir.join("glyphs/stray.glif"), "x").unwrap();
         let mut expected = vec!["glyphs/stray.glif".to_owned()];
-        #[cfg(windows)]
-        {
-            use std::os::windows::ffi::OsStringExt;
-            let name = std::ffi::OsString::from_wide(&[0xD800, u16::from(b'x')]);
+        if let Some(name) = non_unicode_name() {
             std::fs::write(dir.join("glyphs").join(name), "x").unwrap();
             expected.push("glyphs/\u{FFFD}x".to_owned());
         }
