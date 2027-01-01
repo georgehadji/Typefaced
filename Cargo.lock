@@ -4527,6 +4527,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "tf-ops"
+version = "0.1.0"
+dependencies = [
+ "kurbo",
+ "norad",
+ "proptest",
+ "rayon",
+ "tf-boolean",
+ "tf-geometry",
+ "tf-model",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "tf-ports"
 version = "0.1.0"
 dependencies = [
