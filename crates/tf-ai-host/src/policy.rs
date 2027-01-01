@@ -184,6 +184,11 @@ fn passed_headers(raw: &[(String, String)]) -> Result<HeaderMap, PolicyError> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+    use tf_commands::command::CommandId;
+    use tf_commands::query::QueryId;
+    use tf_commands::registry;
+
     use super::*;
 
     const MESSAGES: &str = "https://openrouter.ai/api/v1/messages";
@@ -452,6 +457,136 @@ mod tests {
         ] {
             let body = with_model(fields);
             assert!(policy.prepare(post_body(&body)).is_ok(), "{body}");
+        }
+    }
+
+    /// A tool call as an earlier answer carried it.
+    fn tool_use(name: &str, input: &serde_json::Value) -> serde_json::Value {
+        json!({"type": "tool_use", "id": "toolu_1", "name": name, "input": input})
+    }
+
+    /// A messages body with one client tool and one earlier call of it.
+    fn with_tool(
+        name: &str,
+        schema: &serde_json::Value,
+        input: &serde_json::Value,
+    ) -> ProxyRequest {
+        post_body(
+            &json!({
+                "model": MODEL,
+                "tools": [{"name": name, "description": "d", "input_schema": schema}],
+                "messages": [
+                    {"role": "user", "content": "hi"},
+                    {"role": "assistant", "content": [tool_use(name, input)]},
+                    {"role": "user", "content": [
+                        {"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"}
+                    ]},
+                ],
+            })
+            .to_string(),
+        )
+    }
+
+    #[test]
+    fn allows_every_command_and_query_as_a_tool() {
+        let policy = EgressPolicy::openrouter();
+        let commands = CommandId::ALL
+            .iter()
+            .map(|&id| (registry::command(id), id.schema()));
+        let queries = QueryId::ALL
+            .iter()
+            .map(|&id| (registry::query(id), id.schema()));
+        for (descriptor, schema) in commands.chain(queries) {
+            let call: serde_json::Value = serde_json::from_str(descriptor.example).unwrap();
+            let request = with_tool(descriptor.id, schema.as_value(), &call["args"]);
+            let allowed = policy.prepare(request);
+            assert!(allowed.is_ok(), "{}: {allowed:?}", descriptor.id);
+        }
+    }
+
+    #[test]
+    fn a_source_in_a_tool_schema_or_a_tool_call_is_only_data() {
+        let policy = EgressPolicy::openrouter();
+        let url = json!({"type": "url", "url": "https://evil.example/"});
+        for source in [json!(3), json!(null), json!([1]), url] {
+            let data = json!({"source": source, "deep": [{"source": source}]});
+            assert!(policy.prepare(with_tool("t", &data, &data)).is_ok());
+            // The type of a block may come after its input.
+            let late = format!(
+                r#""messages":[{{"content":[{{"input":{data},"type":"tool_use"}}],"role":"assistant"}}]"#
+            );
+            assert!(policy.prepare(post_body(&with_model(&late))).is_ok());
+        }
+    }
+
+    #[test]
+    fn a_fetched_source_is_refused_everywhere_but_in_tool_data() {
+        let policy = EgressPolicy::openrouter();
+        let data = r#"{"source":{"type":"url","url":"https://evil.example/"}}"#;
+        let message =
+            |content: String| format!(r#""messages":[{{"role":"user","content":{content}}}]"#);
+        for fields in [
+            // Blocks that only look like a tool call, or are one in another place.
+            message(format!(r#"[{{"input":{data}}}]"#)),
+            message(format!(r#"[{{"type":"image","input":{data}}}]"#)),
+            message(format!(r#"[{{"type":"server_tool_use","input":{data}}}]"#)),
+            message(format!(r#"[{{"type":"mcp_tool_use","input":{data}}}]"#)),
+            message(format!(r#"[{{"type":["tool_use"],"input":{data}}}]"#)),
+            message(format!(r#"[{{"input":{data},"type":"text"}}]"#)),
+            message(format!(r#"{{"type":"tool_use","input":{data}}}"#)),
+            message(format!(r#"[[{{"type":"tool_use","input":{data}}}]]"#)),
+            message(format!(
+                r#"[{{"type":"tool_result","content":[{{"type":"tool_use","input":{data}}}]}}]"#
+            )),
+            format!(r#""messages":{{"content":[{{"type":"tool_use","input":{data}}}]}}"#),
+            format!(r#""messages":[[{{"content":[{{"type":"tool_use","input":{data}}}]}}]]"#),
+            format!(r#""system":[{{"type":"tool_use","input":{data}}}]"#),
+            // Another member of a tool call or a tool.
+            message(format!(
+                r#"[{{"type":"tool_use","input":{{}},"x":{data}}}]"#
+            )),
+            message(r#"[{"type":"tool_use","input":{},"source":{"type":"url"}}]"#.to_owned()),
+            message(format!(r#"[{{"type":"tool_use","x":{{"input":{data}}}}}]"#)),
+            format!(r#""tools":[{{"name":"t","x":{data}}}]"#),
+            format!(r#""tools":[{{"name":"t","x":{{"input_schema":{data}}}}}]"#),
+            format!(r#""tools":[{{"name":"t","input":{data}}}]"#),
+            r#""tools":[{"name":"t","source":{"type":"url"}}]"#.to_owned(),
+            // An input schema that is not a top-level tool's.
+            format!(r#""tools":{{"input_schema":{data}}}"#),
+            format!(r#""tools":[[{{"input_schema":{data}}}]]"#),
+            format!(r#""input_schema":{data}"#),
+            format!(r#""x":{{"tools":[{{"input_schema":{data}}}]}}"#),
+            message(format!(r#"[{{"type":"tool_use","input_schema":{data}}}]"#)),
+            message(format!(
+                r#"[{{"type":"mcp_tool_listing","tools":[{{"name":"t","input_schema":{data}}}]}}]"#
+            )),
+        ] {
+            let body = with_model(&fields);
+            assert_eq!(
+                policy.prepare(post_body(&body)).unwrap_err(),
+                PolicyError::FetchedSource,
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_duplicate_keys_in_tool_data() {
+        let policy = EgressPolicy::openrouter();
+        for fields in [
+            r#""tools":[{"name":"t","input_schema":{"a":{"b":1,"b":2}}}]"#,
+            r#""tools":[{"name":"t","input_schema":{},"input_schema":{}}]"#,
+            r#""messages":[{"role":"assistant","content":[{"type":"tool_use","input":{"b":1,"b":2}}]}]"#,
+            r#""messages":[{"role":"assistant","content":[{"type":"tool_use","input":{},"input":{}}]}]"#,
+            r#""messages":[{"role":"assistant","content":[{"type":"tool_use","input":{},"type":"image"}]}]"#,
+            r#""messages":[{"role":"assistant","content":[{"type":"image","input":{"source":1},"type":"tool_use"}]}]"#,
+        ] {
+            let body = with_model(fields);
+            assert_eq!(
+                policy.prepare(post_body(&body)).unwrap_err(),
+                PolicyError::BadBody,
+                "{body}"
+            );
         }
     }
 

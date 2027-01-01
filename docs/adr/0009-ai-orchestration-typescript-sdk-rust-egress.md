@@ -17,7 +17,7 @@ Source: [implementation plan](../implementation-plan.md) §1 (D3), §3.4, §5.10
   - Approval gates live inside `run`. Tools with side-effect class E or D ask the user, and return a "user declined" result when refused.
 - **The SDK's HTTP traffic goes through a Rust egress proxy** (§6.2). A custom `fetch` forwards each request over Tauri IPC to `tf-ai-host`, which:
   - forwards only to one allowlisted destination, and later the Typefaced gateway (§6.2). Since the amendment below, that is only `POST https://openrouter.ai/api/v1/messages` (query `beta=true` at most);
-  - forwards only what the client actually sends: no `anthropic-beta` header at all, and only the top-level body fields `model`, `max_tokens`, `messages`, `system`, `tools`, `thinking`, `output_config`, `stream` and `fallbacks`. It refuses server-side tools (Anthropic's and OpenRouter's `openrouter:*`), `mcp_servers`, OpenRouter's request extensions (`plugins`, `provider`, `models`, `route`, …) and content sources the API would fetch from a URL or file (Steps 9.1 and 9.2). A new SDK feature therefore needs a deliberate change to the allowlists;
+  - forwards only what the client actually sends: no `anthropic-beta` header at all, and only the top-level body fields `model`, `max_tokens`, `messages`, `system`, `tools`, `thinking`, `output_config`, `stream` and `fallbacks`. It refuses server-side tools (Anthropic's and OpenRouter's `openrouter:*`), `mcp_servers`, OpenRouter's request extensions (`plugins`, `provider`, `models`, `route`, …) and content sources the API would fetch from a URL or file (Steps 9.1 and 9.2; amended below). A new SDK feature therefore needs a deliberate change to the allowlists;
   - strips incoming `x-api-key`, `authorization` and `cookie` headers, and injects `Authorization: Bearer <key>` from the OS keychain (Step 9.1, amended);
   - streams the response back over a Tauri channel;
   - records usage in the budget ledger, writes the audit log, and enforces per-project AI permissions and a kill switch (§6.2);
@@ -96,3 +96,14 @@ All Step 9.2 exit criteria passed, with the three accepted risks above:
 - **Live smoke test (GATE):** with the user's OpenRouter key on the dev page, the answer streamed and the approved `set_family_name` call renamed the family (two requests, both 200, `anthropic/claude-opus-5.5`). A 402 before that (OpenRouter reserves credit for the full `max_tokens`) reached the page intact.
 - **Debug-build CSP:** `fetch('https://openrouter.ai/api/v1/models')` from the page is blocked by `connect-src ipc: http://ipc.localhost`.
 - Automated suites, coverage, bundle key check and the four reviews: see the [spike report](../spikes/spike-4-ai-egress.md).
+
+## Amendment (2027-01-01): a tool's data is not content
+
+The body check refused every `source` that is not inline, wherever it stood. Commands with a parameter named `source` (the font master they act on) could therefore not be offered as tools, and a conversation that had called one could not go on.
+
+The check now knows where a value stands. Two members hold data of the client's own tools, which the API passes to the model as it is, so a `source` in them is allowed:
+
+- `input_schema` of an entry of the top-level `tools` (an entry with a server tool's `type` is refused anyway);
+- `input` of a block of type `tool_use` directly in the `content` of an entry of `messages`.
+
+Everywhere else the old rule holds, also in places the check does not know: a new place for content is refused until someone allows it. Duplicate keys are refused everywhere, in these two members too. A test sends every command and query of the registry as a tool and as an earlier call.

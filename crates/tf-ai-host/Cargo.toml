@@ -28,6 +28,8 @@ tokio = { version = "1.53.1", features = ["macros", "sync"] }
 windows-native-keyring-store = { version = "1.1.0", default-features = false }
 
 [dev-dependencies]
+# Every font command must pass the body check as a tool.
+tf-commands = { path = "../tf-commands" }
 tokio = { version = "1.53.1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 
 [lints]
