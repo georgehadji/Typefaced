@@ -56,7 +56,9 @@ fn child_loads_in_a_loop() {
     let repo = repository(&dir, "child");
     let mut loads = 0;
     while !dir.join("stop").exists() {
+        let t = Instant::now();
         let loaded = repo.load(text(&target)).unwrap();
+        eprintln!("TRACE child load {:?}", t.elapsed());
         repo.close(loaded.session);
         loads += 1;
         std::fs::write(dir.join("loads"), loads.to_string()).unwrap();
@@ -96,6 +98,7 @@ fn save_while_another_process_loads(label: &str, glyphs: usize) {
         let started = Instant::now();
         repo.save(session, font, false)
             .unwrap_or_else(|e| panic!("save {n}: {e}"));
+        eprintln!("TRACE save {n} {:?}", started.elapsed());
         slowest = slowest.max(started.elapsed());
         assert_eq!(files(&target).len(), first.len(), "files after save {n}");
     }

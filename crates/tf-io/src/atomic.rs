@@ -145,6 +145,7 @@ pub(crate) fn disk(op: DiskOp<'_>) -> io::Result<()> {
 /// was; `tmp` is deleted, unless the original could not be put back (then both are kept and
 /// named).
 pub(crate) fn commit_dir(tmp: &Path, target: &Path, disk: &mut Disk<'_>) -> Result<(), String> {
+    let t0 = std::time::Instant::now();
     let synced = tree(tmp).and_then(|(files, folders)| {
         disk(DiskOp::SyncFiles(&files))?;
         disk(DiskOp::SyncFolders(&folders))
@@ -153,7 +154,10 @@ pub(crate) fn commit_dir(tmp: &Path, target: &Path, disk: &mut Disk<'_>) -> Resu
         let _ = std::fs::remove_dir_all(tmp);
         return Err(format!("cannot sync the new files: {e}"));
     }
-    swap_into_place(tmp, target, &mut |from, to| disk(DiskOp::Rename(from, to)))
+    let t1 = t0.elapsed();
+    let r = swap_into_place(tmp, target, &mut |from, to| disk(DiskOp::Rename(from, to)));
+    eprintln!("TRACE sync {t1:?} swap {:?}", t0.elapsed() - t1);
+    r
 }
 
 /// The files and the folders (`root` last) below `root`.
@@ -270,7 +274,8 @@ fn retry(rename: &mut Rename<'_>, from: &Path, to: &Path) -> Result<(), String> 
                     to.display()
                 ));
             }
-            Err(_) => {
+            Err(e) => {
+                eprintln!("TRACE retry {attempt} {}: {e}", from.display());
                 attempt += 1;
                 std::thread::sleep(RENAME_PAUSE);
             }

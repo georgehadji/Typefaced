@@ -15,4 +15,4 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install
-      - run: cargo test -p tf-io --release --locked --lib -- --ignored tmp_timing --nocapture
+      - run: cargo test -p tf-io --locked --test concurrent -- a_save_survives --nocapture
