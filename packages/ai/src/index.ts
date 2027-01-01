@@ -2,7 +2,6 @@
 // proxy (ADR-0009).
 export {
   type AgentOptions,
-  type AgentOutcome,
   createClaudeClient,
   KEY_PLACEHOLDER,
   OPENROUTER_BASE_URL,
@@ -20,4 +19,5 @@ export {
   type FontSummary,
   fontTools,
 } from "./fontTools";
+export type { AgentOutcome } from "./outcome";
 export { tauriFetch } from "./tauriFetch";
