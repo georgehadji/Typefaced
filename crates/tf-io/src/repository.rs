@@ -2,16 +2,25 @@
 //! session (a UFO, designspace or package session, with its path) behind a [`SessionId`],
 //! so the engine never sees `tf-io` types. Packages are extracted into a folder per session
 //! under the work root the caller gives; closing a session deletes it.
+//!
+//! It is also where saves are kept apart from the loads and saves of other programs
+//! ([`crate::lock`]): every load shares its target's lock and every save holds it alone, and
+//! a load puts back the original that an interrupted save left aside. A designspace is locked
+//! before the UFOs it names, in loads and saves alike, so none waits for the other in a
+//! circle.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::slice::from_ref;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use tf_model::Font;
 use tf_ports::{FontRepository, Format, Loaded, PortError, SessionId};
 
 use crate::IoError;
-use crate::designspace::{DesignspaceSession, load_designspace, save_designspace};
+use crate::atomic;
+use crate::designspace::{self, DesignspaceSession, load_designspace, save_designspace};
+use crate::lock::{LockError, SaveLock};
 use crate::package::{NewProject, PackageSession, load_package, new_package, save_package};
 use crate::ufo::{UfoSession, load_ufo, save_ufo};
 
@@ -34,6 +43,7 @@ struct State {
 /// Loads and saves UFO folders, designspace projects and `.typefaced` packages.
 pub struct Repository {
     work_root: PathBuf,
+    lock_folder: Option<PathBuf>,
     app_version: String,
     state: Mutex<State>,
 }
@@ -41,9 +51,18 @@ pub struct Repository {
 impl Repository {
     /// A repository that extracts packages under `work_root` (created when needed; the caller
     /// deletes it when done) and writes `app_version` into new packages.
-    pub fn new(work_root: impl Into<PathBuf>, app_version: impl Into<String>) -> Self {
+    ///
+    /// `lock_folder` (created when needed, never deleted) holds the save locks: every program
+    /// of a user must give the same one. Without a usable folder a load goes on unprotected
+    /// and a save is refused.
+    pub fn new(
+        work_root: impl Into<PathBuf>,
+        lock_folder: Option<PathBuf>,
+        app_version: impl Into<String>,
+    ) -> Self {
         Self {
             work_root: work_root.into(),
+            lock_folder,
             app_version: app_version.into(),
             state: Mutex::new(State::default()),
         }
@@ -54,6 +73,36 @@ impl Repository {
     fn lock(&self) -> Result<MutexGuard<'_, State>, PortError> {
         // A panic inside a save leaves the map itself consistent: go on with it.
         Ok(self.state.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// The lock for loading `targets`, or none when the lock folder cannot be used.
+    fn reading(&self, path: &Path, targets: &[PathBuf]) -> Result<Option<SaveLock>, PortError> {
+        match SaveLock::shared(self.lock_folder.as_deref(), targets) {
+            Ok(lock) => Ok(Some(lock)),
+            Err(LockError::Unavailable(_)) => Ok(None),
+            Err(busy) => Err(load_failed(path, &busy)),
+        }
+    }
+
+    /// The lock for loading the UFOs `ufos` of `path`, after undoing interrupted saves of them.
+    fn reading_ufos(&self, path: &Path, ufos: &[PathBuf]) -> Result<Option<SaveLock>, PortError> {
+        for ufo in ufos.iter().filter(|ufo| atomic::interrupted(ufo)) {
+            // A running save looks the same for a moment; `restore` checks again when it is over.
+            let _alone = SaveLock::exclusive(self.lock_folder.as_deref(), from_ref(ufo))
+                .map_err(|e| load_failed(ufo, &e))?;
+            atomic::restore(ufo).map_err(|e| port(&e))?;
+        }
+        self.reading(path, ufos)
+    }
+
+    /// The lock for saving `targets` as part of saving `path`.
+    fn writing(&self, path: &Path, targets: &[PathBuf]) -> Result<SaveLock, PortError> {
+        SaveLock::exclusive(self.lock_folder.as_deref(), targets).map_err(|e| {
+            port(&IoError::SaveFailed {
+                path: path.to_path_buf(),
+                message: e.to_string(),
+            })
+        })
     }
 
     /// A fresh session id and its package work folder (not created yet).
@@ -68,6 +117,13 @@ impl Repository {
 
 fn port(error: &IoError) -> PortError {
     PortError::new(error.code(), error.to_string())
+}
+
+fn load_failed(path: &Path, error: &LockError) -> PortError {
+    port(&IoError::Io {
+        path: path.to_path_buf(),
+        message: error.to_string(),
+    })
 }
 
 fn not_open(session: SessionId) -> PortError {
@@ -124,6 +180,7 @@ impl FontRepository for Repository {
         let (id, work) = self.allocate(&mut state)?;
         let (font, entry, read_only, mut notes) = match extension(target).as_str() {
             "typefaced" => {
+                let _lock = self.reading(target, &[target.into()])?;
                 let (font, session) = load_package(target, &work).map_err(|e| {
                     let _ = std::fs::remove_dir_all(&work);
                     port(&e)
@@ -141,11 +198,14 @@ impl FontRepository for Repository {
                 )
             }
             "designspace" => {
+                let _lock = self.reading(target, &[target.into()])?;
+                let _ufos = self.reading_ufos(target, &designspace::ufo_paths(target))?;
                 let (font, session) = load_designspace(target).map_err(|e| port(&e))?;
                 let entry = Entry::Designspace(target.into(), Box::new(session));
                 (font, entry, false, Vec::new())
             }
             "ufo" => {
+                let _lock = self.reading_ufos(target, &[target.into()])?;
                 let (font, session) = load_ufo(target).map_err(|e| port(&e))?;
                 let notes = unlisted(target, &session);
                 (
@@ -178,9 +238,14 @@ impl FontRepository for Repository {
             .sessions
             .get_mut(&session)
             .ok_or_else(|| not_open(session))?;
+        let (Entry::Ufo(path, _) | Entry::Designspace(path, _) | Entry::Package(path, _)) = &*entry;
+        let _lock = self.writing(path, from_ref(path))?;
         let saved = match entry {
             Entry::Ufo(path, s) => save_ufo(font, s, path, force),
-            Entry::Designspace(path, s) => save_designspace(font, s, path, force),
+            Entry::Designspace(path, s) => {
+                let _ufos = self.writing(path, &s.ufo_paths(path))?;
+                save_designspace(font, s, path, force)
+            }
             Entry::Package(path, s) => save_package(font, s, path, force),
         };
         saved.map_err(|e| port(&e))
@@ -206,13 +271,15 @@ impl FontRepository for Repository {
                 format!("{path}: a {expected} file must end in .{expected}"),
             ));
         }
+        let mut state = self.lock()?;
+        // Before the check below: another program may be saving there right now.
+        let _lock = self.writing(target, &[target.into()])?;
         if !overwrite && std::fs::symlink_metadata(target).is_ok() {
             return Err(PortError::new(
                 "E_TARGET_EXISTS",
                 format!("{path} exists; set overwrite to replace it"),
             ));
         }
-        let mut state = self.lock()?;
         let current = match session {
             Some(id) => Some(state.sessions.get(&id).ok_or_else(|| not_open(id))?),
             None => None,
@@ -246,6 +313,7 @@ impl FontRepository for Repository {
                         .ok_or_else(|| failed(only_designspace))?,
                     _ => return Err(failed(only_designspace)),
                 };
+                let _ufos = self.writing(target, &designspace.ufo_paths(target))?;
                 // The masters are written next to the designspace: none may be replaced
                 // without `overwrite`.
                 let root = target.parent().unwrap_or(Path::new(""));

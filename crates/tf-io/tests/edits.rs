@@ -302,11 +302,18 @@ fn swap_siblings_that_are_links_are_never_followed() {
         eprintln!("skipped: this OS refused to create a directory link");
         return;
     }
-    // The load neither deletes through the link nor fails.
+    // Neither a load nor a full save uses a name someone could have prepared.
     let (font, mut session) = load_ufo(&target).unwrap();
+    save_ufo(
+        &common::needs_full_save(&font),
+        &mut session,
+        &target,
+        false,
+    )
+    .unwrap();
     assert_eq!(std::fs::read(outside.join("keep.txt")).unwrap(), b"keep");
-    // A full save refuses rather than let norad clear the link's target.
-    let font = common::needs_full_save(&font);
+    // A full save refuses rather than move the original to a link.
+    assert!(link_dir(&outside, &scratch.join("font.ufo.tf-old")));
     assert_code(
         save_ufo(&font, &mut session, &target, false),
         "E_SAVE_FAILED",

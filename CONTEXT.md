@@ -370,12 +370,14 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   ├── tf-io/
 │   │   ├── benches/journal.rs
 │   │   ├── src/
+│   │   │   ├── atomic.rs
 │   │   │   ├── designspace.rs
 │   │   │   ├── error.rs
 │   │   │   ├── incremental.rs
 │   │   │   ├── journal.rs
 │   │   │   ├── lib.rs
 │   │   │   ├── limits.rs
+│   │   │   ├── lock.rs
 │   │   │   ├── mapping.rs
 │   │   │   ├── package.rs
 │   │   │   ├── repository.rs
@@ -384,6 +386,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── common/
 │   │   │   │   ├── mod.rs
 │   │   │   │   └── rich.rs
+│   │   │   ├── concurrent.rs
 │   │   │   ├── corpus.rs
 │   │   │   ├── designspace.rs
 │   │   │   ├── edits.rs

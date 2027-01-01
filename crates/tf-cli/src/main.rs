@@ -9,10 +9,11 @@
 //!   extension; `--force` replaces an existing output.
 //!
 //! Exit status: 0 on success, 1 on an engine error (printed with its code), 2 on bad usage.
-//! Packages are extracted under a folder in the system temp dir, deleted on exit.
+//! Packages are extracted under a folder in the system temp dir, deleted on exit. Save locks
+//! go to the user's own state folder (see `lock_folder`), which every Typefaced program shares.
 
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -71,8 +72,29 @@ fn run(args: &[String], work: &Path) -> Result<String, Failure> {
     }
 }
 
+/// Where the user's Typefaced programs keep their save locks: `%LOCALAPPDATA%\Typefaced\locks`
+/// on Windows, `~/Library/Application Support/Typefaced/locks` on macOS, and
+/// `$XDG_STATE_HOME/typefaced/locks` (default `~/.local/state`) elsewhere.
+fn lock_folder() -> Option<PathBuf> {
+    // The XDG specification says to ignore a relative path; nor would it be one folder.
+    let variable = |name| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    };
+    let home = || std::env::home_dir().filter(|path| path.is_absolute());
+    if cfg!(windows) {
+        Some(variable("LOCALAPPDATA")?.join("Typefaced").join("locks"))
+    } else if cfg!(target_os = "macos") {
+        Some(home()?.join("Library/Application Support/Typefaced/locks"))
+    } else {
+        let state = variable("XDG_STATE_HOME").or_else(|| Some(home()?.join(".local/state")))?;
+        Some(state.join("typefaced/locks"))
+    }
+}
+
 fn engine(work: &Path) -> Engine {
-    let repository = Repository::new(work, env!("CARGO_PKG_VERSION"));
+    let repository = Repository::new(work, lock_folder(), env!("CARGO_PKG_VERSION"));
     Engine::new().with_repository(Arc::new(repository))
 }
 

@@ -21,12 +21,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use tf_model::{Font, ProjectFiles};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, System, ZipArchive, ZipWriter};
 
 use crate::IoError;
+use crate::atomic::{self, AtomicFile};
 use crate::designspace::{DesignspaceSession, load_designspace, save_designspace};
 use crate::error::chain;
 use crate::incremental::{self, Stamp};
@@ -261,7 +263,8 @@ pub(crate) fn load_with(
 /// package the session last read or wrote fails with `E_EXTERNAL_CHANGE` when another
 /// program changed it since, unless `force` is set.
 ///
-/// It blocks (file I/O): async callers run it on a blocking thread.
+/// It takes no lock (see [`save_ufo`](crate::save_ufo)) and blocks (file I/O): async callers
+/// run it on a blocking thread.
 pub fn save_package(
     font: &Font,
     session: &mut PackageSession,
@@ -389,31 +392,30 @@ fn walk_work(root: &Path, dir: &Path, out: &mut BTreeMap<String, Content>) -> Re
 /// that deflates beyond what [`load_package`] accepts (more than 100:1 above 64 KiB) is
 /// written again, stored: the output stays a function of the entries.
 fn write_atomic(path: &Path, entries: &BTreeMap<String, Content>) -> Result<(), String> {
-    let mut tmp_name = path
-        .file_name()
-        .ok_or("the path has no file name")?
-        .to_os_string();
-    tmp_name.push(".tf-tmp");
-    let tmp = path.with_file_name(tmp_name);
-    let written = write_checked(&tmp, entries)
-        .and_then(|()| std::fs::rename(&tmp, path).map_err(|e| e.to_string()));
-    if written.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+    atomic::remove_leftovers(path, SystemTime::now());
+    let mut archive = write_archive(path, entries, &BTreeSet::new())?;
+    let over = over_ratio(archive.file())?;
+    if !over.is_empty() {
+        archive = write_archive(path, entries, &over)?;
     }
-    written
+    atomic::commit_file(archive.sync()?)
 }
 
-fn write_checked(tmp: &Path, entries: &BTreeMap<String, Content>) -> Result<(), String> {
-    let write = |stored: &BTreeSet<String>| {
-        let file = std::fs::File::create(tmp).map_err(|e| e.to_string())?;
-        let file = write_zip(std::io::BufWriter::new(file), entries, stored)?
-            .into_inner()
-            .map_err(|e| e.to_string())?;
-        file.sync_all().map_err(|e| e.to_string())
-    };
-    write(&BTreeSet::new())?;
-    let file = std::fs::File::open(tmp).map_err(|e| e.to_string())?;
-    let mut archive = ZipArchive::new(std::io::BufReader::new(file)).map_err(|e| chain(&e))?;
+fn write_archive(
+    path: &Path,
+    entries: &BTreeMap<String, Content>,
+    stored: &BTreeSet<String>,
+) -> Result<AtomicFile, String> {
+    let archive = AtomicFile::create(path)?;
+    write_zip(std::io::BufWriter::new(archive.file()), entries, stored)?
+        .into_inner()
+        .map_err(|e| e.to_string())?;
+    Ok(archive)
+}
+
+/// The entries of a written archive that [`load_package`] would refuse for their ratio.
+fn over_ratio(archive: &std::fs::File) -> Result<BTreeSet<String>, String> {
+    let mut archive = ZipArchive::new(std::io::BufReader::new(archive)).map_err(|e| chain(&e))?;
     let mut over = BTreeSet::new();
     for index in 0..archive.len() {
         let entry = archive.by_index_raw(index).map_err(|e| chain(&e))?;
@@ -426,12 +428,7 @@ fn write_checked(tmp: &Path, entries: &BTreeMap<String, Content>) -> Result<(), 
             over.insert(entry.name().map_err(|e| chain(&e))?.into_owned());
         }
     }
-    drop(archive);
-    if over.is_empty() {
-        Ok(())
-    } else {
-        write(&over)
-    }
+    Ok(over)
 }
 
 fn write_zip<W: Write + Seek>(

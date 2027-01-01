@@ -325,6 +325,15 @@ fn plist_keys(bytes: &[u8]) -> BTreeSet<String> {
     out
 }
 
+/// Creates a file link; `false` when the OS refuses (Windows asks for a privilege).
+pub fn link_file(target: &Path, link: &Path) -> bool {
+    #[cfg(windows)]
+    let made = std::os::windows::fs::symlink_file(target, link).is_ok();
+    #[cfg(not(windows))]
+    let made = std::os::unix::fs::symlink(target, link).is_ok();
+    made
+}
+
 /// Creates a directory link (a junction on Windows, a symlink elsewhere). Without one a test
 /// is skipped locally but fails in CI, so a green CI run proves the link checks.
 pub fn link_dir(target: &Path, link: &Path) -> bool {

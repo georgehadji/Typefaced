@@ -12,8 +12,11 @@ fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/min.ufo")
 }
 
+/// Runs the binary with its save locks in a folder of these tests, not the user's.
 fn typefaced(args: &[&str]) -> Output {
+    let state = std::env::temp_dir().join("tf-cli-state");
     Command::new(env!("CARGO_BIN_EXE_typefaced"))
+        .envs(["LOCALAPPDATA", "XDG_STATE_HOME", "HOME"].map(|name| (name, &state)))
         .args(args)
         .output()
         .unwrap()
