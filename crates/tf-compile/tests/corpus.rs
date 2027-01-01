@@ -50,21 +50,47 @@ fn every_style_of_the_static_family_compiles() {
 
 #[test]
 #[ignore = "needs corpus: cargo xtask corpus fetch"]
-fn the_variable_family_is_refused_for_the_feature_files_it_lacks() {
-    // They lie above the designspace's folder, next to the italic family: the corpus holds
-    // only the upright one.
-    let designspace = corpus("source-sans-upright/SourceSans3VF-Upright.designspace");
+fn a_variable_family_with_shared_features_compiles() {
+    let designspace = corpus("exo-2/Exo2-Italic.designspace");
+
+    let bytes = compile_to_ttf(&designspace).unwrap();
+    let font = FontRef::new(&bytes).unwrap();
+
+    let axes: Vec<Tag> = font.axes().iter().map(|axis| axis.tag()).collect();
+    assert_eq!(axes, [Tag::new(b"wght")]);
+    assert_eq!(font.named_instances().len(), 9);
+    for table in [b"gvar", b"GSUB", b"GPOS"] {
+        assert!(font.table_data(Tag::new(table)).is_some(), "{table:?}");
+    }
+    assert!(font.maxp().unwrap().num_glyphs() > 1000);
+}
+
+#[test]
+#[ignore = "needs corpus: cargo xtask corpus fetch"]
+fn the_source_sans_family_needs_the_shared_folder_for_its_feature_files() {
+    // They lie above the designspace's folder, where the italic family shares them.
+    let designspace = corpus("source-sans-upright/Upright/SourceSans3VF-Upright.designspace");
 
     let err = compile_to_ttf(&designspace).unwrap_err();
 
     let CompileError::Preflight(findings) = err else {
         panic!("{err}");
     };
-    // One file is missing for two of the three masters, another for all three.
+    // One file is out of reach for two of the three masters, another for all three.
     assert_eq!(findings.len(), 5, "{findings:#?}");
     for finding in findings {
-        assert!(finding.problem.contains("cannot be found"), "{finding}");
+        assert!(finding.problem.contains("outside the folder"), "{finding}");
     }
+
+    let options = CompileOptions {
+        shared_features: Some(corpus("source-sans-upright")),
+    };
+    let err = compile_to_ttf_with(&designspace, &options).unwrap_err();
+    // The checks pass now; fontc 1.0.0 refuses masters with different feature files (M2 Step 2).
+    let CompileError::Fontc(err) = err else {
+        panic!("{err}");
+    };
+    assert!(format!("{err:?}").contains("NonIdenticalFea"), "{err:?}");
 }
 
 #[test]
@@ -100,7 +126,7 @@ fn copy_without_features(from: &Path, to: &Path) -> std::io::Result<()> {
 #[test]
 #[ignore = "needs corpus: cargo xtask corpus fetch"]
 fn the_variable_family_compiles_with_a_weight_axis_without_its_feature_files() {
-    let family = corpus("source-sans-upright");
+    let family = corpus("source-sans-upright/Upright");
     let dir = std::env::temp_dir().join(format!("tf-compile-vf-{}", std::process::id()));
     copy_without_features(&family.join("Poles"), &dir.join("Poles")).unwrap();
     let designspace = dir.join("SourceSans3VF-Upright.designspace");

@@ -295,7 +295,7 @@ fn corpus_verify() -> Result<(), String> {
     Ok(())
 }
 
-/// Downloads the pinned archive, extracts only `entry.path` into a staging
+/// Downloads the pinned archive, extracts only `entry.path` and `entry.extra` into a staging
 /// directory, checks the digest and only then replaces the cached copy.
 fn fetch_entry(cache: &Path, entry: &corpus::Entry) -> Result<(), String> {
     let dest = cache.join(&entry.name);
@@ -359,8 +359,10 @@ fn download_and_extract(cache: &Path, entry: &corpus::Entry, archive: &str) -> R
         ));
     }
     let names = tool(cache, "tar", &["-tzf", archive])?;
-    let (member, strip) = corpus::archive_member(entry, names.lines())?;
-    corpus::check_entry_types(&tool(cache, "tar", &["-tvzf", archive, "--", &member])?)?;
+    let (members, strip) = corpus::archive_members(entry, names.lines())?;
+    let members: Vec<&str> = members.iter().map(String::as_str).collect();
+    let listing = [&["-tvzf", archive, "--"], &members[..]].concat();
+    corpus::check_entry_types(&tool(cache, "tar", &listing)?)?;
     let staging = format!("{}.partial", entry.name);
     std::fs::create_dir(cache.join(&staging))
         .map_err(|e| format!("cannot create {staging}: {e}"))?;
@@ -368,9 +370,9 @@ fn download_and_extract(cache: &Path, entry: &corpus::Entry, archive: &str) -> R
     #[rustfmt::skip]
     let tar = [
         "-xzf", archive, "-C", &staging, "--no-same-owner", "--no-same-permissions",
-        "--strip-components", &strip, "--", &member,
+        "--strip-components", &strip, "--",
     ];
-    tool(cache, "tar", &tar)?;
+    tool(cache, "tar", &[&tar, &members[..]].concat())?;
     let actual = tree_digest(&cache.join(&staging))?;
     corpus::check_digest(entry, &actual)
 }

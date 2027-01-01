@@ -40,7 +40,7 @@ After that, M3 (AI platform) can start; with a second contributor M3 may already
 
 | Step | Title | Depends on | Tier | Effort | Status |
 |---|---|---|---|---|---|
-| 1 | Export baseline: timing harness, a shared-feature variable family, release-build timing | — | default | 1 d | TODO |
+| 1 | Export baseline: timing harness, a shared-feature variable family, release-build timing | — | default | 1 d | DONE (#44) |
 | 2 | fontc 3.0.0, fontations and norad 0.19.2 as one upgrade | — | strongest | 3 d | TODO |
 | 3 | `FontCompiler` port: compile from the engine's `Font` | 1, 2, 4 | strongest | 2.5 d | TODO |
 | 4 | `tf-qa`: build preflight and `qa.run` | 2, 5.1 | strongest | 1.5 d | TODO |
@@ -965,3 +965,4 @@ cargo xtask coverage
 | 2027-01-01 | G1 answered: fontc `=3.0.0` (norad 0.19.2, write-fonts 0.56) as one upgrade in Step 2 (3 d), so both quick-xml ignores go; G3 follows what fontc 3.0.0 still refuses; deviation 7 withdrawn (fontc 2.0+ merges per-master features); Step 3's `path-api` feature dropped; fontspector 1.9.3 | fontc 2.0.1 and 3.0.0 moved to norad 0.19 after the plan was written | User |
 | 2027-01-01 | Brought up to date with `main` after the M1 fixes (#32–#43): the #37 export checks move into `tf-qa` (Step 4, now after Steps 2 and 5.1), the adapter keeps the include rule and copies allowed includes into the temporary project (Step 3, now after Step 4, 2.5 d; `E_PREFLIGHT_FAILED` moved to it); `fea-rs`, `check_designspace` and the #37 rules re-checked in Step 2; Source Sans 3's shared feature files added in Step 1; `Checked<Linesweeper>` and `Unreliable` in Steps 6 and 7.1; the output sink on `tf-io`'s atomic writer; `--shared-features`, the #39 CLI pattern and no journal record for `export.build`; facts, CI timings and carry-over rows updated; critical path 15.5 d | 12 PRs landed after the plan was written | — |
 | 2027-01-01 | Gates G2–G11 answered: every proposed default (G9: option A, a hard CI failure; G11 stays a stop-and-ask rule) | User review of the plan | User |
+| 2027-01-01 | Step 1's family is Exo 2 Italic (`exo-2` in the corpus; its roman, `Exo2.designspace`, has differing feature files). Source Sans 3 stays in the build lists: its path is now `source-sans-upright/Upright/`, its shared feature folder `source-sans-upright/`. Its instance UFOs cannot be compiled alone (`features.fea` includes paths that do not resolve), only from the designspace. Plus Jakarta Sans panics in fontc 1.0.0's `fvar`: Step 2 re-checks it | Step 1 | — |

@@ -9,6 +9,8 @@
 #            https://codeload.github.com/<repo>/tar.gz/<commit>
 #   path     directory inside the repository; only it is extracted, and its
 #            contents land directly in .cache/<name>/
+#   extra    optional list of more files or directories of the repository. With it,
+#            everything lands at its repository path below .cache/<name>/ (`path` too)
 #   license  SPDX expression, checked at the pinned commit; only OFL-1.1,
 #            Apache-2.0 and MIT are accepted (see SOURCES.md)
 #   digest   SHA-256 over the sorted lines "<relative path>\t<sha256 of file>\n"
@@ -40,6 +42,26 @@ name = "source-sans-upright"
 repo = "adobe-fonts/source-sans"
 commit = "272b22b02e097e8eff1372111f88b5ab6063499f"
 path = "Upright"
+# The feature files the upright and the italic family share.
+extra = [
+  "familyGPOS.fea",
+  "familyGSUB.fea",
+  "familyOS2.fea",
+  "familyTables.fea",
+  "familynameIDs.fea",
+  "familynameIDsVF.fea",
+  "features.fea",
+  "featuresVF.fea",
+]
 license = "OFL-1.1"
-digest = "20bc1110944f4d724a7cd50f6ffd058cb82b8a9afe7250c8bb3b6b07b2b2d4c5"
-purpose = "Variable designspace: 3 masters (2492, 235 sparse, 2496 glyphs) on a weight axis, plus 7 instance UFOs"
+digest = "23b7d0e3ed8addcf0d085fa1adde026ff944fad59811829f7f4e4a2d61cd9ae9"
+purpose = "Variable designspace: 3 masters (2492, 235 sparse, 2496 glyphs) on a weight axis, plus 7 instance UFOs; its shared feature files lie above the designspace (shared feature folder: .cache/source-sans-upright)"
+
+[[entry]]
+name = "exo-2"
+repo = "NDISCOVER/Exo-2.0"
+commit = "182060cd38adf3cde0d22add3f8009d30bd48cde"
+path = "sources"
+license = "OFL-1.1"
+digest = "0b61b957a6dacd5dff2518b87b245143acc3955eb031372295bcf96ba47da4e7"
+purpose = "Two variable families (3 masters of about 1030 glyphs, default in the middle, 9 instances, a rule): Exo2-Italic.designspace's masters share one features.fea, Exo2.designspace's differ"
