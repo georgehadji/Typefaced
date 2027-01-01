@@ -425,6 +425,23 @@ fn the_cff_names_match_the_ttf() {
 }
 
 #[test]
+fn the_cff_repeats_the_fonts_names_and_weight() {
+    use skrifa::raw::ps::cff::dict::{Entry, entries};
+    let otf = FontRef::new(&fixture().otf).unwrap();
+    let cff = otf.cff().unwrap();
+    let mut texts = Vec::new();
+    for entry in entries(cff.top_dicts().get(0).unwrap(), None) {
+        if let Entry::FullName(sid) | Entry::FamilyName(sid) | Entry::Weight(sid) = entry.unwrap() {
+            texts.push(String::from_utf8_lossy(cff.string(sid).unwrap()).into_owned());
+        }
+    }
+    assert_eq!(
+        texts,
+        ["Typefaced Test Regular", "Typefaced Test", "Regular"]
+    );
+}
+
+#[test]
 fn compile_to_otf_is_the_ttf_transplanted() {
     // fontc writes the time in seconds into `head`, so compile both again if it changed
     // between the two.

@@ -4,6 +4,7 @@
 use kurbo::{BezPath, PathEl};
 use read_fonts::ps::Sid;
 use read_fonts::ps::cff::CffFontRef;
+use read_fonts::ps::cff::dict::{Entry, entries};
 use read_fonts::ps::charstring::CommandSink;
 use read_fonts::tables::cff::Cff;
 use read_fonts::types::{Fixed, GlyphId};
@@ -11,7 +12,7 @@ use read_fonts::{FontData, FontRead};
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::prelude::{LocationRef, Size};
 use skrifa::{FontRef, MetadataProvider};
-use tf_cff::{Bounds, CffBuilder, CffError, OutlineError};
+use tf_cff::{Bounds, CffBuilder, CffError, FontInfo, OutlineError};
 use write_fonts::FontBuilder;
 use write_fonts::tables::head::Head;
 use write_fonts::tables::hhea::Hhea;
@@ -580,17 +581,178 @@ fn a_charstring_longer_than_65535_bytes_is_rejected() {
     // TN #5177 Appendix B: a charstring holds at most 65535 bytes.
     let mut path = BezPath::new();
     path.move_to((0.0, 0.0));
-    for i in 1..=10_000 {
+    for i in 1..=11_000 {
         let v = if i % 2 == 1 { 2000.0 } else { 0.0 };
         path.line_to((v, v));
     }
 
-    // 0 0 rmoveto (3 bytes), 9999 lines of ±2000 ±2000 rlineto (7 bytes each; the
-    // last line returns to the start and is dropped), endchar (1 byte).
+    // 0 hmoveto (2 bytes), 10999 lines of ±2000 ±2000 (6 bytes each; the last line returns
+    // to the start and is dropped), an rlineto for every 24 of them, endchar (1 byte).
     assert_eq!(
         outline_error(&path),
-        glyph_error(OutlineError::TooLong(3 + 9999 * 7 + 1))
+        glyph_error(OutlineError::TooLong(2 + 10_999 * 6 + 459 + 1))
     );
+}
+
+/// Curves and lines whose deltas are often 0, as in real outlines, so that every operator,
+/// and runs longer than the stack, come up. A fixed linear congruential generator.
+fn mixed_outline(seed: u64, segments: usize, kind: u64) -> BezPath {
+    let mut state = seed;
+    let mut next = |n: u64| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (state >> 33) % n
+    };
+    let (mut x, mut y) = (0.0, 0.0);
+    let mut path = BezPath::new();
+    path.move_to((x, y));
+    for _ in 0..segments {
+        let mut point = |zeros: u64| {
+            let axis = next(zeros);
+            let size = [20, 400, 3000][next(3) as usize];
+            // Never 0: skrifa leaves out lines without a length.
+            let mut delta = || {
+                let step = (next(size) as f64) - (size / 2) as f64;
+                if step == 0.0 { 1.0 } else { step }
+            };
+            let (dx, dy) = (delta(), delta());
+            x += if axis == 0 { 0.0 } else { dx };
+            y += if axis == 1 { 0.0 } else { dy };
+            // Stay in the 16-bit range.
+            if x.abs() > 9000.0 || y.abs() > 9000.0 {
+                (x, y) = (0.0, 0.0);
+            }
+            (x, y)
+        };
+        let (a, b, c) = (point(2), point(9), point(2));
+        match kind {
+            0 => path.line_to(a),
+            1 => path.curve_to(a, b, c),
+            _ if a.0 > c.0 => path.line_to(c),
+            _ => path.curve_to(a, b, c),
+        }
+        // `point` moved on to `c`; a line to `a` ends there.
+        if kind == 0 {
+            (x, y) = a;
+        }
+    }
+    path.line_to((9999.0, 9999.0));
+    path
+}
+
+#[test]
+fn mixed_outlines_read_back_exactly() {
+    for seed in 0..300 {
+        let path = mixed_outline(seed, 1 + seed as usize % 80, seed % 3);
+        let mut expected: Vec<Cmd> = path
+            .elements()
+            .iter()
+            .map(|el| match *el {
+                PathEl::MoveTo(p) => Move(p.x, p.y),
+                PathEl::LineTo(p) => Line(p.x, p.y),
+                PathEl::CurveTo(a, b, c) => Curve(a.x, a.y, b.x, b.y, c.x, c.y),
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect();
+        expected.push(Close);
+        let cff = CffBuilder::new("F", 1000)
+            .glyph(".notdef", 500, &path)
+            .build()
+            .unwrap();
+
+        assert_eq!(evaluate(&cff, 1000, 0).unwrap().0, expected, "seed {seed}");
+        let font = sfnt(&cff, 1000, 1).unwrap();
+        assert_eq!(draw(&font, 0).unwrap(), expected, "seed {seed}");
+    }
+}
+
+/// The FontInfo entries of the Top DICT, texts resolved.
+fn info_entries(cff: &[u8]) -> Res<Vec<String>> {
+    let table = Cff::read(FontData::new(cff))?;
+    let text = |sid| {
+        let bytes = table.string(sid).unwrap_or(b"?");
+        String::from_utf8_lossy(bytes).into_owned()
+    };
+    let mut found = Vec::new();
+    for entry in entries(table.top_dicts().get(0).ok_or("no Top DICT")?, None) {
+        found.push(match entry? {
+            Entry::Notice(sid) => format!("Notice {}", text(sid)),
+            Entry::FullName(sid) => format!("FullName {}", text(sid)),
+            Entry::FamilyName(sid) => format!("FamilyName {}", text(sid)),
+            Entry::Weight(sid) => format!("Weight {}", text(sid)),
+            Entry::IsFixedPitch(v) => format!("isFixedPitch {v}"),
+            Entry::ItalicAngle(v) => format!("ItalicAngle {:.3}", v.to_f64()),
+            Entry::UnderlinePosition(v) => format!("UnderlinePosition {}", v.to_f64()),
+            Entry::UnderlineThickness(v) => format!("UnderlineThickness {}", v.to_f64()),
+            _ => continue,
+        });
+    }
+    Ok(found)
+}
+
+fn with_info(info: FontInfo) -> Result<Vec<u8>, CffError> {
+    CffBuilder::new("F", 1000)
+        .info(info)
+        .glyph(".notdef", 500, &BezPath::new())
+        .glyph("Test", 500, &triangle())
+        .build()
+}
+
+#[test]
+fn font_info_reads_back() {
+    let text = |s: &str| Some(s.to_owned());
+    let cff = with_info(FontInfo {
+        notice: text("Copyright (c) 2027 Test"),
+        full_name: text("Test Bold Italic"),
+        // The name of a glyph, and a standard string: both already have an ID.
+        family_name: text("Test"),
+        weight: text("Bold"),
+        italic_angle: -9.5,
+        underline_position: -75,
+        underline_thickness: 60,
+        is_fixed_pitch: true,
+    })
+    .unwrap();
+
+    assert_eq!(
+        info_entries(&cff).unwrap(),
+        [
+            "Notice Copyright (c) 2027 Test",
+            "FullName Test Bold Italic",
+            "FamilyName Test",
+            "Weight Bold",
+            "isFixedPitch true",
+            "ItalicAngle -9.500",
+            "UnderlinePosition -75",
+            "UnderlineThickness 60",
+        ]
+    );
+    let table = Cff::read(FontData::new(&cff)).unwrap();
+    assert_eq!(table.strings().count(), 3);
+    assert_eq!(glyph_name(&cff, 1).unwrap(), "Test");
+    assert_eq!(evaluate(&cff, 1000, 1).unwrap().0, triangle_cmds());
+}
+
+#[test]
+fn default_font_info_is_left_out() {
+    let cff = with_info(FontInfo::default()).unwrap();
+    assert!(info_entries(&cff).unwrap().is_empty());
+}
+
+#[test]
+fn font_info_outside_the_format_is_rejected() {
+    let text = "Caf\u{e9}".to_owned();
+    let info = FontInfo {
+        full_name: Some(text.clone()),
+        ..FontInfo::default()
+    };
+    assert_eq!(with_info(info), Err(CffError::InvalidInfoText(text)));
+    let info = FontInfo {
+        italic_angle: f64::NAN,
+        ..FontInfo::default()
+    };
+    assert_eq!(with_info(info), Err(CffError::InvalidItalicAngle));
 }
 
 #[test]

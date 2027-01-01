@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 
 use kurbo::BezPath;
-use tf_cff::{CffBuilder, CffError};
+use tf_cff::{CffBuilder, CffError, FontInfo};
 use write_fonts::FontBuilder;
 use write_fonts::from_obj::ToOwnedTable;
 use write_fonts::read::tables::glyf::{CurvePoint, Glyph};
@@ -49,7 +49,8 @@ struct Bounds {
 /// `DSIG`. It rewrites `maxp` (version 0.5), `post` (version 3.0, same metrics), the
 /// `head` bounding box, the `hmtx` left side bearings and the `hhea` extents from the
 /// cubic bounds. `OS/2` is kept as is: fontc derives none of its fields from glyph
-/// bounds. The sfnt version becomes `OTTO`, and the checksums are recomputed.
+/// bounds. The CFF Top DICT repeats names, weight and `post` values for programs that read
+/// only the CFF. The sfnt version becomes `OTTO`, and the checksums are recomputed.
 pub fn ttf_to_otf(ttf: &[u8], outlines: &SourceOutlines) -> Result<Vec<u8>, CompileError> {
     let font = FontRef::new(ttf)?;
     if font.table_data(Tag::new(b"fvar")).is_some() {
@@ -74,7 +75,8 @@ pub fn ttf_to_otf(ttf: &[u8], outlines: &SourceOutlines) -> Result<Vec<u8>, Comp
     let read_hmtx = font.hmtx()?;
     let glyphs = glyphs(&font, &read_hmtx, outlines)?;
 
-    let mut cff = CffBuilder::new(postscript_name(&font)?, font.head()?.units_per_em());
+    let mut cff = CffBuilder::new(postscript_name(&font)?, font.head()?.units_per_em())
+        .info(font_info(&font)?);
     for glyph in &glyphs {
         cff = cff.glyph(glyph.name, glyph.advance, &glyph.path);
     }
@@ -185,16 +187,79 @@ fn synthesized_notdef(font: &FontRef) -> Result<BezPath, CompileError> {
     Ok(path.reverse_subpaths())
 }
 
-/// The PostScript name (name ID 6), preferably the Windows English record.
+/// The PostScript name (name ID 6).
 fn postscript_name(font: &FontRef) -> Result<String, CompileError> {
+    name(font, NameId::POSTSCRIPT_NAME)?
+        .ok_or_else(|| transplant("the font has no PostScript name (name ID 6)"))
+}
+
+/// A string of the `name` table, preferably the Windows English record.
+fn name(font: &FontRef, id: NameId) -> Result<Option<String>, CompileError> {
     let name = font.name()?;
-    name.name_record()
+    Ok(name
+        .name_record()
         .iter()
-        .filter(|record| record.name_id() == NameId::POSTSCRIPT_NAME)
+        .filter(|record| record.name_id() == id)
         .max_by_key(|record| (record.platform_id() == 3, record.language_id() == 0x409))
         .and_then(|record| record.string(name.string_data()).ok())
-        .map(|string| string.chars().collect())
-        .ok_or_else(|| transplant("the font has no PostScript name (name ID 6)"))
+        .map(|string| string.chars().collect()))
+}
+
+/// The CFF FontInfo, from the values of `name`, `OS/2` and `post`. The underline position is
+/// copied as it is: fontc puts the UFO's PostScript value in `post`.
+fn font_info(font: &FontRef) -> Result<FontInfo, CompileError> {
+    let text = |ids: &[NameId]| -> Result<Option<String>, CompileError> {
+        for &id in ids {
+            if let Some(text) = name(font, id)? {
+                return Ok(ascii(&text));
+            }
+        }
+        Ok(None)
+    };
+    let post = font.post()?;
+    Ok(FontInfo {
+        notice: text(&[NameId::TRADEMARK, NameId::COPYRIGHT_NOTICE])?,
+        full_name: text(&[NameId::FULL_NAME])?,
+        family_name: text(&[NameId::TYPOGRAPHIC_FAMILY_NAME, NameId::FAMILY_NAME])?,
+        weight: font
+            .os2()
+            .ok()
+            .map(|os2| weight_name(os2.us_weight_class()).to_owned()),
+        // 16.16 fixed point holds about four decimals; without rounding, -9.4 reads -9.39999.
+        italic_angle: (post.italic_angle().to_f64() * 1e4).round() / 1e4,
+        underline_position: post.underline_position().to_i16(),
+        underline_thickness: post.underline_thickness().to_i16(),
+        is_fixed_pitch: post.is_fixed_pitch() != 0,
+    })
+}
+
+/// The name of the nearest `usWeightClass` in the OpenType specification.
+fn weight_name(class: u16) -> &'static str {
+    match class {
+        0..=149 => "Thin",
+        150..=249 => "ExtraLight",
+        250..=349 => "Light",
+        350..=449 => "Regular",
+        450..=549 => "Medium",
+        550..=649 => "SemiBold",
+        650..=749 => "Bold",
+        750..=849 => "ExtraBold",
+        850.. => "Black",
+    }
+}
+
+/// The text in the printable ASCII that CFF strings hold, or `None` when that would lose
+/// letters: a program then finds the text in the `name` table only.
+fn ascii(text: &str) -> Option<String> {
+    let text = text
+        .replace('\u{a9}', "(c)")
+        .replace('\u{ae}', "(R)")
+        .replace('\u{2122}', "(TM)")
+        .replace(['\u{2018}', '\u{2019}'], "'")
+        .replace(['\u{201c}', '\u{201d}'], "\"")
+        .replace(['\u{2013}', '\u{2014}'], "-");
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!text.is_empty() && text.bytes().all(|b| (b' '..=b'~').contains(&b))).then_some(text)
 }
 
 /// The bounds of the outline the CFF table stores, as fontTools computes them for
@@ -284,4 +349,41 @@ fn post(font: &FontRef) -> Result<Post, CompileError> {
     post.glyph_name_index = None;
     post.string_data = None;
     Ok(post)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn texts_become_ascii_or_are_left_out() {
+        let text = "\u{a9} 2027\u{2013}2028 \u{201c}Foo\u{201d}\u{2122}\nfoo\u{2019}s\u{ae}";
+        assert_eq!(
+            ascii(text).as_deref(),
+            Some("(c) 2027-2028 \"Foo\"(TM) foo's(R)")
+        );
+        assert_eq!(ascii("Caf\u{e9}"), None);
+        assert_eq!(ascii(" "), None);
+    }
+
+    #[test]
+    fn weights_are_named_after_the_nearest_class() {
+        let names = [1, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000].map(weight_name);
+        assert_eq!(
+            names,
+            [
+                "Thin",
+                "Thin",
+                "ExtraLight",
+                "Light",
+                "Regular",
+                "Medium",
+                "SemiBold",
+                "Bold",
+                "ExtraBold",
+                "Black",
+                "Black"
+            ]
+        );
+    }
 }
