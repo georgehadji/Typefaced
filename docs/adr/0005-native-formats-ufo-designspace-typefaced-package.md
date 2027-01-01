@@ -98,4 +98,12 @@ Two programs may use one font at the same time, and a computer may stop during a
 - **Order of a folder save.** norad writes `<target>.<uuid>.tf-tmp`. Every file in it, then every folder, is synced. Then `<target>` becomes `<target>.tf-old`, the new folder becomes `<target>`, its parent folder is synced, and `.tf-old` becomes `<target>.<uuid>.tf-done` and is deleted. Each rename is retried 3 times, 100 ms apart, then undone. Windows has no folder sync.
 - **Order of a file save** (`.glif`, designspace, package): a new file `<name>.<uuid>.tf-tmp`, never an existing one or a link, is written, synced and renamed over the target. An incremental save syncs all new `.glif` files before it renames the first.
 - **After an interrupted save.** When the target is missing and a `.tf-old` UFO is there, `Repository` renames it back under the exclusive lock, then loads. A `.tf-old` next to a target is still kept and blocks the next save. A save deletes its target's own leftovers: replaced copies, and unfinished ones after 24 hours, because a younger one may belong to a save on another computer.
-- **Cost.** A full save of a UFO of 1,510 files took 0.18 s instead of 0.05 s on a Linux cloud machine (2027-01-01). The files are synced from 8 threads.
+- **Cost** of syncing a full save, measured 2027-01-01 (medians). Saves that change only glyphs already synced each file.
+
+  | Machine | Glyphs | Without | With |
+  |---|---|---|---|
+  | GitHub `windows-latest` | 200 | 0.2 s | 0.9 s |
+  | GitHub `windows-latest` | 1,500 | 1.4 s | 2.3 s |
+  | Linux cloud machine, through the CLI | 1,500 | 0.04 s | 0.31 s |
+
+  Files are synced one after the other. On Windows, 8 threads made the save of 1,500 glyphs 0.3 s faster and that of 200 glyphs 0.5 s slower.

@@ -24,9 +24,6 @@ use crate::IoError;
 
 const RENAME_ATTEMPTS: u32 = 3;
 const RENAME_PAUSE: Duration = Duration::from_millis(100);
-/// Threads that sync the files of a new UFO. A sync mostly waits for the disk, and a file
-/// system can answer several with one flush.
-const SYNC_THREADS: usize = 8;
 /// The age from which an unfinished copy counts as left behind. The save lock covers one
 /// computer, so a younger one may belong to a save running on another.
 const LEFTOVER_AGE: Duration = Duration::from_hours(24);
@@ -145,7 +142,6 @@ pub(crate) fn disk(op: DiskOp<'_>) -> io::Result<()> {
 /// was; `tmp` is deleted, unless the original could not be put back (then both are kept and
 /// named).
 pub(crate) fn commit_dir(tmp: &Path, target: &Path, disk: &mut Disk<'_>) -> Result<(), String> {
-    let t0 = std::time::Instant::now();
     let synced = tree(tmp).and_then(|(files, folders)| {
         disk(DiskOp::SyncFiles(&files))?;
         disk(DiskOp::SyncFolders(&folders))
@@ -154,10 +150,7 @@ pub(crate) fn commit_dir(tmp: &Path, target: &Path, disk: &mut Disk<'_>) -> Resu
         let _ = std::fs::remove_dir_all(tmp);
         return Err(format!("cannot sync the new files: {e}"));
     }
-    let t1 = t0.elapsed();
-    let r = swap_into_place(tmp, target, &mut |from, to| disk(DiskOp::Rename(from, to)));
-    eprintln!("TRACE sync {t1:?} swap {:?}", t0.elapsed() - t1);
-    r
+    swap_into_place(tmp, target, &mut |from, to| disk(DiskOp::Rename(from, to)))
 }
 
 /// The files and the folders (`root` last) below `root`.
@@ -179,8 +172,10 @@ fn tree(root: &Path) -> io::Result<(Vec<PathBuf>, Vec<PathBuf>)> {
     Ok((files, folders))
 }
 
+// shortcut: one file after the other. Measured with 200 and 1,500 glyphs, 8 threads gained at
+// most 0.3 s (1,500 on Windows) and lost 0.5 s (200 on Windows); see ADR-0005.
 fn sync_files(files: &[PathBuf]) -> io::Result<()> {
-    let sync = |file: &PathBuf| {
+    files.iter().try_for_each(|file| {
         // Windows flushes only through a handle that may write; elsewhere reading is enough.
         File::options()
             .read(true)
@@ -188,18 +183,6 @@ fn sync_files(files: &[PathBuf]) -> io::Result<()> {
             .open(file)
             .and_then(|f| f.sync_all())
             .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", file.display())))
-    };
-    let share = files.len().div_ceil(SYNC_THREADS).max(1);
-    std::thread::scope(|scope| {
-        let threads: Vec<_> = files
-            .chunks(share)
-            .map(|share| scope.spawn(move || share.iter().try_for_each(sync)))
-            .collect();
-        threads.into_iter().try_for_each(|thread| {
-            thread
-                .join()
-                .unwrap_or_else(|_| Err(io::Error::other("a sync thread panicked")))
-        })
     })
 }
 
@@ -274,8 +257,7 @@ fn retry(rename: &mut Rename<'_>, from: &Path, to: &Path) -> Result<(), String> 
                     to.display()
                 ));
             }
-            Err(e) => {
-                eprintln!("TRACE retry {attempt} {}: {e}", from.display());
+            Err(_) => {
                 attempt += 1;
                 std::thread::sleep(RENAME_PAUSE);
             }

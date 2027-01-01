@@ -124,7 +124,6 @@ fn acquire(
             held.push(gate);
         }
     }
-    eprintln!("TRACE lock {} {:?}", if mode == Mode::Shared { "shared" } else { "alone" }, Instant::now() + wait - deadline);
     Ok(SaveLock { _held: held })
 }
 
