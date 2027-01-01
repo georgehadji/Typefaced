@@ -52,11 +52,17 @@ impl Entry {
     }
 
     /// The files in layer folders that no `contents.plist` lists: a full save drops them.
+    /// Paths have `/` between their parts on every system, as in the project's own files.
     fn unlisted(&self) -> BTreeSet<String> {
         let files = |(ufo, session): (&str, &UfoSession)| {
+            let folder = match ufo.trim_end_matches('/') {
+                "" => String::new(),
+                ufo => format!("{ufo}/"),
+            };
             let files = session.unlisted_files().iter();
-            let path = |file| Path::new(ufo).join(file).to_string_lossy().into_owned();
-            files.map(path).collect::<Vec<_>>()
+            files
+                .map(|file| format!("{folder}{file}"))
+                .collect::<Vec<_>>()
         };
         self.ufos().into_iter().flat_map(files).collect()
     }
