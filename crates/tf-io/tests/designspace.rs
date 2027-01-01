@@ -278,6 +278,13 @@ fn broken_projects_are_refused_with_their_code() {
     .unwrap();
     assert_code(load_designspace(&path), "E_INVALID_FIELD", "nope");
 
+    for value in ["nan", "inf"] {
+        let to = format!("xvalue=\"{value}\"");
+        std::fs::write(&path, DESIGNSPACE.replace("xvalue=\"200\"", &to)).unwrap();
+        let finite = "must be a finite number";
+        assert_code(load_designspace(&path), "E_INVALID_FIELD", finite);
+    }
+
     std::fs::write(&path, "<designspace format=\"5.0\"/>").unwrap();
     assert_code(load_designspace(&path), "E_UFO_MALFORMED", "no sources");
 

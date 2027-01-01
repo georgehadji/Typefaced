@@ -55,6 +55,15 @@ pub fn min_ufo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/min.ufo")
 }
 
+/// Writes `min.ufo` to `input`, with the first `from` in `file` replaced by `to`.
+pub fn write_edited(input: &Path, file: &str, from: &str, to: &str) {
+    copy_dir(&min_ufo(), input);
+    let path = input.join(file);
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains(from), "{file}: {from}");
+    std::fs::write(&path, text.replacen(from, to, 1)).unwrap();
+}
+
 /// Copies a folder tree.
 pub fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();

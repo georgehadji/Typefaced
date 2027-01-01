@@ -834,6 +834,7 @@ mod tests {
             BTreeSet::from([Touched::GlyphLayer(GlyphId(2), LayerId(0))])
         );
         assert_eq!(code(run(add(""))), ErrorCode::InvalidName);
+        assert_eq!(code(run(add("top\u{fffe}"))), ErrorCode::InvalidName);
 
         let move_to = |x: f64, index| {
             Command::GlyphMoveAnchor(GlyphMoveAnchor {

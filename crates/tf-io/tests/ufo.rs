@@ -10,7 +10,7 @@ mod common;
 use std::sync::Arc;
 
 use common::rich::{PNG, assert_code, lib, plist_dict, write_rich_ufo};
-use common::{TempDir, check_g1, copy_dir, link_dir, min_ufo};
+use common::{TempDir, check_g1, copy_dir, link_dir, min_ufo, write_edited};
 use tf_io::{UfoSession, load_ufo, save_ufo};
 use tf_model::GlyphLayer;
 
@@ -468,5 +468,70 @@ fn a_store_path_that_leaves_its_folder_is_refused_on_save() {
         );
         assert!(!scratch.join("escape.txt").exists());
         assert!(!target.exists());
+    }
+}
+
+/// A number that is not finite is refused wherever a UFO can hold one (`#` stands for it).
+#[test]
+fn numbers_that_are_not_finite_are_refused() {
+    let scratch = TempDir::new("not-finite");
+    let lib = "<lib><dict><key>a</key><array><real>#</real></array></dict></lib><outline>";
+    let edits = [
+        ("glyphs/A_.glif", "x=\"140\"", "x=\"#\""),
+        ("glyphs/A_.glif", "y=\"160\"", "y=\"#\""),
+        ("glyphs/A_.glif", "width=\"600\"", "width=\"#\""),
+        (
+            "glyphs/A_.glif",
+            "width=\"600\"",
+            "width=\"600\" height=\"#\"",
+        ),
+        (
+            "glyphs/A_.glif",
+            "<outline>",
+            "<anchor name=\"top\" x=\"1\" y=\"#\"/><outline>",
+        ),
+        (
+            "glyphs/A_.glif",
+            "<outline>",
+            "<guideline x=\"#\"/><outline>",
+        ),
+        (
+            "glyphs/A_.glif",
+            "<outline>",
+            "<guideline x=\"1\" y=\"#\" angle=\"45\"/><outline>",
+        ),
+        ("glyphs/A_.glif", "<outline>", lib),
+        ("glyphs/A_acute.glif", "xOffset=\"120\"", "xOffset=\"#\""),
+        ("glyphs/A_acute.glif", "xOffset=\"120\"", "xScale=\"#\""),
+        ("fontinfo.plist", "<integer>750</integer>", "<real>#</real>"),
+        (
+            "fontinfo.plist",
+            "<integer>1000</integer>",
+            "<real>#</real>",
+        ),
+    ];
+    for (i, (file, from, to)) in edits.into_iter().enumerate() {
+        for (j, value) in ["nan", "inf"].into_iter().enumerate() {
+            let input = scratch.join(&format!("in-{i}-{j}.ufo"));
+            write_edited(&input, file, from, &to.replace('#', value));
+            let finite = "must be a finite number";
+            assert_code(load_ufo(&input), "E_INVALID_FIELD", finite);
+        }
+    }
+    for value in ["nan", "inf"] {
+        let input = scratch.join(&format!("kerning-{value}.ufo"));
+        copy_dir(&min_ufo(), &input);
+        let pair = format!("<key>A</key><dict><key>O</key><real>{value}</real></dict>");
+        let text = format!("<plist version=\"1.0\"><dict>{pair}</dict></plist>");
+        std::fs::write(input.join("kerning.plist"), &text).unwrap();
+        assert_code(
+            load_ufo(&input),
+            "E_INVALID_FIELD",
+            "the kerning of A and O",
+        );
+        let input = scratch.join(&format!("lib-{value}.ufo"));
+        copy_dir(&min_ufo(), &input);
+        std::fs::write(input.join("lib.plist"), &text).unwrap();
+        assert_code(load_ufo(&input), "E_INVALID_FIELD", "a number in the lib");
     }
 }

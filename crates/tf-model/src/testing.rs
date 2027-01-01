@@ -289,7 +289,9 @@ mod tests {
             prop_assert_eq!(seen.len(), font.glyphs().len());
             // Every warning is a dangling component to a name the font lacks.
             for warning in font.warnings() {
-                let crate::Warning::DanglingComponent { base, .. } = warning;
+                let crate::Warning::DanglingComponent { base, .. } = warning else {
+                    return Err(TestCaseError::fail(format!("{warning:?}")));
+                };
                 prop_assert!(font.glyphs().id_of(&base).is_none());
             }
             // Compacting a generated font changes nothing but IDs (there are no tombstones).

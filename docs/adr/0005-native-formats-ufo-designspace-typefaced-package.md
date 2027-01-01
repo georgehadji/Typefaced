@@ -117,3 +117,12 @@ Three more load rules. Each is checked before the parser it protects runs.
 - **Entry names of a `.typefaced` package** are at most 1,024 bytes long and 34 parts deep: the 32 levels a UFO may have, in `masters/<name>.ufo/` (`E_LIMIT_EXCEEDED`; a save that would write a longer one fails). Names are compared through a tree of their parts, so memory grows with the length of the names.
 
 Cost: a full load of InriaSans-Regular (591 glyphs) takes 14.7 ms instead of 12.4 ms (medians of 9, release build, Linux, 2027-01-01).
+
+## Amendment (2027-01-01): values no font file can hold
+
+- **Numbers are finite.** NaN and the infinities are refused on load and in every command (`E_INVALID_FIELD`), in every number of a UFO or designspace, libs included. A NaN also makes a font differ from itself.
+- **Texts hold only what XML 1.0 can:** no control characters except tab, line feed and carriage return, and neither U+FFFE nor U+FFFF. Other programs cannot read a file with them. A command refuses such a text (`E_INVALID_FIELD`; a name: `E_INVALID_NAME`). A file with one still opens, with a warning that names the place, and keeps it. Commands that only look a name up, to remove it, still accept it. `features.fea` is not XML, but follows the same rule. The texts of a designspace are not checked.
+- **The em size is above 0.** A command refuses any other value; a file with one opens with a warning, so that it can be corrected. The OpenType range, 16 to 16,384, is a rule for exported fonts.
+- **Whole numbers in `fontinfo.plist` and `kerning.plist` fit in 32 bits.** norad writes them that way, so a command refuses a larger one.
+
+The rules are functions in `tf-model/src/validate.rs`; the last one, a limit of the file writer, is in `tf-engine/src/reduce/font.rs`.

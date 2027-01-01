@@ -148,7 +148,7 @@ fn extension(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// One line per model warning, by glyph name.
+/// One line per model warning.
 fn warnings(font: &Font) -> Vec<String> {
     font.warnings()
         .into_iter()
@@ -156,6 +156,14 @@ fn warnings(font: &Font) -> Vec<String> {
             tf_model::Warning::DanglingComponent { glyph, base, .. } => {
                 let name = font.glyph(glyph).map_or("?", |g| g.name.as_str());
                 format!("glyph {name}: component base {base} is not in the font")
+            }
+            tf_model::Warning::ForbiddenCharacter { place, character } => {
+                let reason = tf_model::ValueError::ForbiddenCharacter(character);
+                format!("{place} {reason}; other programs may not open the file")
+            }
+            tf_model::Warning::UnitsPerEm { place, value } => {
+                let reason = tf_model::ValueError::NotPositive;
+                format!("{place} is {value} and {reason}; set it before exporting")
             }
         })
         .collect()

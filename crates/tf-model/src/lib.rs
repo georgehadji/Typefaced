@@ -77,7 +77,7 @@ pub use designspace::{
     Axis, AxisMapping, AxisMappingEntry, AxisMappings, Condition, ConditionSet, Designspace,
     Dimension, Instance, LocalizedString, Master, Rule, RuleProcessing, Rules, Substitution,
 };
-pub use error::{ContourError, ModelError, ObjectOwner};
+pub use error::{ContourError, ModelError, ObjectOwner, ValueError};
 pub use font::{Font, ProjectFiles};
 pub use glyph::{
     Anchor, Color, Component, Contour, Glyph, GlyphLayer, Guideline, Image, Line, Point, PointKind,
@@ -88,4 +88,7 @@ pub use lib_value::{LibDict, LibValue, OBJECT_LIBS_KEY};
 pub use name::{Identifier, Name};
 pub use source::{FileStore, FontInfo, Groups, Kerning, Source, SourceLayer, keys};
 pub use table::GlyphTable;
-pub use validate::{Warning, check_contour, check_font_info, check_glyph_layer, check_lib};
+pub use validate::{
+    Warning, check_contour, check_finite, check_font_info, check_glyph_layer, check_lib,
+    check_text, check_units_per_em,
+};
