@@ -50,7 +50,7 @@ After that, M3 (AI platform) can start; with a second contributor M3 may already
 | 7.1 | `tf-build`: plan, profiles and stages | 3, 4, 5.2, 6, 8 | strongest | 1.5 d | TODO |
 | 7.2 | `tf-build`: output sink, build report, real-adapter test | 7.1 | strongest | 1.5 d | TODO |
 | 8 | WOFF2 and the ttfautohint sidecar | — | default | 1.5 d | TODO |
-| 9 | `tf-cff`: Top DICT FontInfo and operator merging | — | strongest | 1 d | TODO |
+| 9 | `tf-cff`: Top DICT FontInfo and operator merging | — | strongest | 1 d | DONE (#50) |
 | 10 | `export.build` and `typefaced build` | 7.2 | default | 1 d | TODO |
 | 11 | CI: corpus builds, OTS, `ttx`, fontspector, export budgets | 1, 9, 10 | default | 1.5 d | TODO |
 | 12 | Differential tests against fontmake | 11 | default | 2.5 d | TODO |
@@ -969,3 +969,4 @@ cargo xtask coverage
 | 2027-01-01 | Step 1's family is Exo 2 Italic (`exo-2` in the corpus; its roman, `Exo2.designspace`, differs in feature code that fontc 3.0.0 cannot merge). Source Sans 3 stays in the build lists: its path is now `source-sans-upright/Upright/`, its shared feature folder `source-sans-upright/`. Its instance UFOs cannot be compiled alone (`features.fea` includes paths that do not resolve), only from the designspace. Plus Jakarta Sans panics in fontc 1.0.0's `fvar` and compiles with 3.0.0. Thin LTO saves 3 s of 92 s on a cold `tf-cli` release build (89 s), so the release profile does not change | Step 1 | — |
 | 2027-01-01 | Step 6 done. For the steps that use `tf-ops`: only layers that reach a font are prepared; `remove_overlaps` and `set_direction` are for static fonts only; decomposing a sparse layer needs its bases in that layer, so Step 5.2 instances before Step 7.1 decomposes; a glyph without overlaps keeps its contours exactly | What the implementation settled | In review (#47) |
 | 2027-01-02 | Step 5.1: masters with other anchor names are reported but still make an instance. Each anchor varies over the masters that have it, and an anchor the default master lacks is left out. Glyphs the default master lacks are left out too, as in fontc. Closed contours line up at their first on-curve point | 14 glyphs of Source Sans 3 differ in anchors and one is stored from another point; refusing them would stop Step 11 | Step 5.1 |
+| 2027-01-01 | Step 9 done. Inria Sans OTFs are 18–25% larger than the TTFs (36–42% before); sizes in ADR-0007, amendment M2 Step 9. `Weight` comes from `usWeightClass`, and texts that ASCII cannot hold are left out of the CFF | What the implementation settled | In review (#50) |

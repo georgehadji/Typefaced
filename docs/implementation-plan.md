@@ -594,7 +594,7 @@ This is what lets the AI create whole glyph sets reliably (§6.6).
 
 **Patterns.**
 - **Builder** — `CffBuilder::new(upm).glyph(name, advance, path)…build()`.
-- **Encoder / Visitor** — the Type 2 charstring encoder visits path segments and emits `rmoveto` / `rlineto` / `rrcurveto`. Operator folding (`hlineto`, `vhcurveto`, …) and argument merging are not built yet. In Spike 2, with no merging and no subroutines, the OTFs were about 40% larger than the TTFs.
+- **Encoder / Visitor** — the Type 2 charstring encoder turns path segments into the combination of path operators (`rlineto`, `hlineto`, `vlineto`, `rrcurveto`, `hhcurveto`, `vvcurveto`, `hvcurveto`, `vhcurveto`) that takes the fewest bytes within 48 operands. Without subroutines, the Inria Sans OTFs are 18–25% larger than the TTFs (36–42% before the merging, M2 Step 9).
 - **Intermediate representation** — typed INDEX and DICT structures before bytes.
 - **Strategy** — optimisation levels: none, operator folding, subroutinisation (after 1.0).
 
@@ -606,7 +606,7 @@ This is what lets the AI create whole glyph sets reliably (§6.6).
 - FontBBox.
 - Empty subroutine INDEXes in 1.0.
 - No hints in 1.0.
-- Not yet written: the Top DICT FontInfo (`ItalicAngle`, underline metrics, `isFixedPitch`, `FullName`, `FamilyName`, `Notice`). OpenType consumers read `post` and `name` instead; M2 fills these from the same values.
+- The Top DICT FontInfo (`Notice`, `FullName`, `FamilyName`, `Weight`, `ItalicAngle`, underline metrics, `isFixedPitch`) repeats the values of `name`, `OS/2` and `post`, which OpenType consumers read instead. A text that printable ASCII cannot hold is left out.
 
 **Build or reuse: built (Spike 2, ADR-007).** write-fonts 0.52.0 has no CFF 1 writer (only CFF2 INDEX code), and allsorts 0.17.0 cannot build a new font: its INDEX and DICT types cannot be filled, and its charstring writer is private. So `tf-cff` is written from TN #5176 and TN #5177: about 650 lines of non-test Rust for the writer, plus about 360 for the transplant and the UFO outline reader. write-fonts' `FontBuilder` is reused for the font assembly (`OTTO` tag, table order, checksums).
 
@@ -1869,3 +1869,4 @@ Use these for every change, especially when an AI assistant writes the code. The
 | 2026-10-21 | Appendix B | M1 added no licence | M1 Step 14 |
 | 2027-01-01 | §5.2, §15 | A changed copy of linesweeper, and a check of every boolean result; R10 | ADR-008 amendment |
 | 2027-01-01 | §0, §5.13, §15 | fontc 3.0.0 and norad 0.19.2: what fontc builds and ignores now; masters with their own feature files; R16 closed for quick-xml | M2 Step 2; amendments to ADR-005 and ADR-006 |
+| 2027-01-01 | §5.8 | Merged charstring operators and the Top DICT FontInfo; OTF sizes | M2 Step 9; amendment to ADR-007 |
