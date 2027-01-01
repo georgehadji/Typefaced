@@ -32,3 +32,9 @@ Source: [implementation plan](../implementation-plan.md) §3.3, §5.8, §5.10, �
 - **M2** (§14) adds the ttfautohint sidecar. Its exit criteria include corpus fonts building to TTF, OTF and WOFF2, with fontspector's critical checks passing.
 - **Notices:** the FreeType License credit is part of the documentation and third-party notices ([ADR-0016](0016-proprietary-license-dependency-policy-clean-room.md)).
 - **Revisit** when CFF hinting is planned after 1.0, or if a maintained autohinter for CFF or variable fonts becomes available without Python.
+
+## Amendment (2027-01-01, M2 Step 8)
+
+- `tf_compile::Ttfautohint` runs ttfautohint 1.8.4 from a configured path, never from `PATH`. It sets the range of hinted sizes and `--no-info`, so hinting does not change the font's version text. It does not override a font's licence restrictions (`-i`): a font whose `fsType` forbids changes is refused by the tool.
+- `cargo xtask tools fetch` downloads the official Windows build from SourceForge, one of the two places the project page names, and checks its SHA-256. Bundling it into the app is M4.
+- On Inria Sans Regular (591 glyphs) hinting takes about 50 ms and the TTF grows from 59,748 to 83,244 bytes.
