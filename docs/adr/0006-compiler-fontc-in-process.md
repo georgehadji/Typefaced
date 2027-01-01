@@ -46,3 +46,18 @@ Conditions that come with the decision:
 - Every compile goes through `compile_to_ttf` (or the M2 port), which turns fontc panics into errors. This needs `panic = "unwind"` in the release profile.
 - Re-time the static family on an idle machine before M2 sets the export budget in CI: the margin under 2 s is about 15%.
 - `deny.toml` ignores RUSTSEC-2026-0194 and RUSTSEC-2026-0195 (quick-xml, through norad). Remove the ignores when norad moves to quick-xml 0.41 or later.
+
+## Amendment (2027-01-01): a source is checked before fontc compiles it
+
+fontc 1.0.0 trusts its input. It ends the process on a component loop, writes the nearest number that fits (or drops the high bits) where a value is too large, and follows an `include` to any file. So `tf-compile` checks every source first, for TTF and OTF, and refuses it with `CompileError::Preflight`: all problems at once, each with the file, the glyph and a fix. Nothing is clamped with a warning.
+
+- **Components.** No loops, over all masters together; at most 64 levels; at most 1,000,000 points and components written out; every base glyph is in the default master, which gives the font its glyph set.
+- **Numbers.** Coordinates, component offsets, anchors, kerning and most metrics from -32,768 to 32,767; advance widths, `winAscent` and `winDescent` from 0 to 65,535; the em size from 16 to 16,384; bit numbers that exist. An outline with its components written out fits too, and is at most 32,767 wide and high, because a font stores the step from one point to the next. Advance heights count only in a font with vertical metrics.
+- **Includes.** Feature code includes files from the folder that holds the source, with links resolved. For a family that shares files across folders, as Source Sans does, the caller names one more folder (`CompileOptions::shared_features`), which must be the user's choice. The path in the message is the one in the feature code; the file is not read.
+- **Masters fontc ignores are ignored here too:** glyphs that the default master lacks, layers that the designspace does not name.
+
+Not covered: files that change between the check and the compile; XML nested too deeply for norad, which `tf-io` refuses when a font is opened; and numbers that fontc derives from several values (the differences between masters in `gvar`, a default `winAscent`).
+
+`fea-rs` 1.0.0, already part of fontc, is now a direct dependency: the check must read feature code as fontc does.
+
+Cost: InriaSans-Regular (591 glyphs) compiles in 47 ms instead of 39 ms, and Source Sans 3 upright (3 masters, 2,496 glyphs, without feature code) in 347 ms instead of 276 ms (medians, release build, Linux). In the M2 pipeline these rules move to the preflight stage (implementation plan §5.13).

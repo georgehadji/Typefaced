@@ -274,12 +274,29 @@ describe("runAgent", () => {
       );
       const { run, approve, store } = setup();
 
-      expect(await run("Rename")).toEqual({ kind: "truncated", stopReason });
+      expect(await run("Rename")).toEqual({
+        kind: "truncated",
+        stopReason,
+        text: "",
+      });
       expect(approve).not.toHaveBeenCalled();
       expect(store.get()).toEqual(FIXTURE_FONT);
       expect(proxy.calls).toHaveLength(1);
     },
   );
+
+  it("says so when an answer was cut off, and keeps what came", async () => {
+    proxy.reply(...streamed(textTurn("Half an ans", "max_tokens")));
+    const { run, onText } = setup();
+
+    expect(await run("Explain kerning")).toEqual({
+      kind: "truncated",
+      stopReason: "max_tokens",
+      text: "Half an ans",
+    });
+    expect(onText).toHaveBeenCalledWith("Half an ans");
+    expect(proxy.calls).toHaveLength(1);
+  });
 
   it("reports the iteration limit without running the last turn's tools", async () => {
     for (let i = 0; i < 8; i += 1) {

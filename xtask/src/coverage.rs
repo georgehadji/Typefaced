@@ -13,14 +13,18 @@ pub struct CoveredCrate {
     pub dir: Vec<String>,
 }
 
+/// The folder of changed copies of third-party crates: linked into the tests, but not ours to
+/// cover.
+const VENDOR: &str = "vendor";
+
 /// One `cargo llvm-cov report` run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Gate {
     pub label: &'static str,
     pub min_lines_percent: u8,
     pub crates: Vec<String>,
-    /// Matches every source file outside the gate's crates; `None` if nothing to exclude.
-    pub ignore_filename_regex: Option<String>,
+    /// Matches every source file outside the gate's crates.
+    pub ignore_filename_regex: String,
 }
 
 /// The directory of `manifest_path`, relative to the workspace root, as path components.
@@ -53,12 +57,16 @@ pub fn gates(crates: &[CoveredCrate]) -> Vec<Gate> {
             if inside.is_empty() {
                 return None;
             }
-            let ignore: Vec<String> = outside.iter().map(|c| dir_regex(&c.dir)).collect();
+            let ignore: Vec<String> = outside
+                .iter()
+                .map(|c| dir_regex(&c.dir))
+                .chain([dir_regex(&[VENDOR.to_owned()])])
+                .collect();
             Some(Gate {
                 label,
                 min_lines_percent,
                 crates: inside.iter().map(|c| c.name.clone()).collect(),
-                ignore_filename_regex: (!ignore.is_empty()).then(|| ignore.join("|")),
+                ignore_filename_regex: ignore.join("|"),
             })
         })
         .collect()
@@ -173,9 +181,9 @@ mod tests {
                 label: "domain + application",
                 min_lines_percent: 90,
                 crates: vec!["tf-core".into(), "tf-commands".into()],
-                ignore_filename_regex: Some(
-                    r"[\\/]apps[\\/]desktop[\\/]src-tauri[\\/]|[\\/]xtask[\\/]".into()
-                ),
+                ignore_filename_regex:
+                    r"[\\/]apps[\\/]desktop[\\/]src-tauri[\\/]|[\\/]xtask[\\/]|[\\/]vendor[\\/]"
+                        .into(),
             }]
         );
     }
@@ -192,8 +200,8 @@ mod tests {
         assert_eq!(found[1].min_lines_percent, 80);
         assert_eq!(found[1].crates, ["tf-io"]);
         assert_eq!(
-            found[1].ignore_filename_regex.as_deref(),
-            Some(r"[\\/]crates[\\/]tf-core[\\/]")
+            found[1].ignore_filename_regex,
+            r"[\\/]crates[\\/]tf-core[\\/]|[\\/]vendor[\\/]"
         );
     }
 
@@ -204,9 +212,9 @@ mod tests {
     }
 
     #[test]
-    fn a_gate_covering_every_crate_has_nothing_to_ignore() {
+    fn a_gate_covering_every_crate_ignores_only_the_third_party_copies() {
         let crates = [krate("tf-core", Layer::Domain, "crates/tf-core")];
-        assert_eq!(gates(&crates)[0].ignore_filename_regex, None);
+        assert_eq!(gates(&crates)[0].ignore_filename_regex, r"[\\/]vendor[\\/]");
     }
 
     #[test]
@@ -216,8 +224,8 @@ mod tests {
             krate("odd", Layer::Tool, "tools/a.b+c"),
         ];
         assert_eq!(
-            gates(&crates)[0].ignore_filename_regex.as_deref(),
-            Some(r"[\\/]tools[\\/]a\.b\+c[\\/]")
+            gates(&crates)[0].ignore_filename_regex,
+            r"[\\/]tools[\\/]a\.b\+c[\\/]|[\\/]vendor[\\/]"
         );
     }
 }

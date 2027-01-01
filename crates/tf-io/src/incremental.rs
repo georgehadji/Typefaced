@@ -13,7 +13,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::Hasher;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -80,7 +80,8 @@ pub(crate) fn matches(path: &Path, stamp: &Stamp) -> Result<bool, IoError> {
     Ok(stamp_file(path)?.hash == stamp.hash)
 }
 
-/// Stamps every file under `root` (a UFO the load checked: no links inside).
+/// Stamps every file under `root` (a UFO the load checked: no links inside), except what an
+/// interrupted save left.
 pub(crate) fn stamp_tree(root: &Path) -> Result<Stamps, IoError> {
     let mut stamps = Stamps::new();
     for rel in files_under(root)? {
@@ -91,15 +92,12 @@ pub(crate) fn stamp_tree(root: &Path) -> Result<Stamps, IoError> {
 }
 
 /// The files under `root` that differ from `stamps`: changed, added or removed, as
-/// `/`-separated relative paths. A `.tf-tmp` left by an interrupted `write_file` is ignored.
+/// `/`-separated relative paths.
 pub(crate) fn changed_files(root: &Path, stamps: &Stamps) -> Result<Vec<String>, IoError> {
     if !root.exists() {
         return Ok(stamps.keys().map(|rel| slashed(rel)).collect());
     }
-    let present: BTreeSet<PathBuf> = files_under(root)?
-        .into_iter()
-        .filter(|rel| !rel.to_string_lossy().ends_with(".tf-tmp"))
-        .collect();
+    let present: BTreeSet<PathBuf> = files_under(root)?.into_iter().collect();
     let mut changed = BTreeSet::new();
     for rel in &present {
         match stamps.get(rel) {
@@ -119,6 +117,7 @@ pub(crate) fn slashed(rel: &Path) -> String {
     parts.join("/")
 }
 
+/// The files under `root`, relative to it, without the `.tf-tmp` files of interrupted saves.
 fn files_under(root: &Path) -> Result<Vec<PathBuf>, IoError> {
     fn walk(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), IoError> {
         for item in std::fs::read_dir(dir).map_err(|e| IoError::io(dir, &e))? {
@@ -127,7 +126,7 @@ fn files_under(root: &Path) -> Result<Vec<PathBuf>, IoError> {
             let kind = item.file_type().map_err(|e| IoError::io(&path, &e))?;
             if kind.is_dir() {
                 walk(root, &path, out)?;
-            } else {
+            } else if !path.to_string_lossy().ends_with(".tf-tmp") {
                 out.push(path.strip_prefix(root).unwrap_or(&path).to_path_buf());
             }
         }
@@ -205,26 +204,6 @@ pub(crate) fn plan(saved: &Font, font: &Font, source: SourceId) -> Plan {
     } else {
         Plan::Glyphs(glyphs)
     }
-}
-
-/// Writes `bytes` to a temporary sibling of `path`, syncs it and renames it over `path`.
-pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let mut name = path
-        .file_name()
-        .ok_or("the path has no file name")?
-        .to_os_string();
-    name.push(".tf-tmp");
-    let tmp = path.with_file_name(name);
-    let written = std::fs::File::create(&tmp)
-        .and_then(|mut file| {
-            file.write_all(bytes)?;
-            file.sync_all()
-        })
-        .and_then(|()| std::fs::rename(&tmp, path));
-    written.map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("{}: {e}", path.display())
-    })
 }
 
 #[cfg(test)]

@@ -424,7 +424,10 @@ fn the_cff_names_match_the_ttf() {
 
 #[test]
 fn compile_to_otf_is_the_ttf_transplanted() {
-    assert_eq!(compile_to_otf(&fixture_path()).unwrap(), fixture().otf);
+    // fontc writes the time in seconds into `head`, so compile both again if it changed
+    // between the two.
+    let same = || compile_to_otf(&fixture_path()).unwrap() == convert(&fixture_path()).unwrap().otf;
+    assert!((0..5).any(|_| same()));
 }
 
 #[test]

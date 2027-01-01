@@ -445,6 +445,60 @@ fn kerning_from(kerning: &norad::Kerning) -> Result<Kerning> {
     Ok(out)
 }
 
+/// Gives `ufo` the numbers a save would write for it: norad writes a whole number of
+/// `fontinfo.plist` and `kerning.plist` in 32 bits, and a larger one as the largest. `info` is
+/// the `fontinfo.plist` it was read from. Returns one line for each number that changed.
+pub(crate) fn fit_numbers(
+    ufo: &mut norad::Font,
+    info: Option<&plist::Dictionary>,
+) -> Result<Vec<String>> {
+    let mut changes = Vec::new();
+    let mut note = |place: String, from: f64, to: f64| {
+        if from != to && from.abs() >= f64::from(i32::MAX) {
+            changes.push(format!(
+                "{place}: {from} does not fit in 32 bits and is read as {to}"
+            ));
+        }
+    };
+    let error = |e: plist::Error| MappingError(e.to_string());
+    let written = plist::to_value(&ufo.font_info).map_err(error)?;
+    for (key, to) in written.as_dictionary().into_iter().flatten() {
+        let from = info.and_then(|info| info.get(key));
+        let from = from.map(numbers).unwrap_or_default();
+        for (from, to) in from.into_iter().zip(numbers(to)) {
+            note(format!("fontinfo.plist, {key}"), from, to);
+        }
+    }
+    for (first, seconds) in &mut ufo.kerning {
+        for (second, value) in seconds {
+            let fitting = value.clamp(f64::from(i32::MIN), f64::from(i32::MAX));
+            if value.fract() == 0.0 && *value != fitting {
+                note(format!("kerning.plist, {first} {second}"), *value, fitting);
+                *value = fitting;
+            }
+        }
+    }
+    if !changes.is_empty() {
+        ufo.font_info = plist::from_value(&written).map_err(error)?;
+    }
+    Ok(changes)
+}
+
+/// Every number in a property list value, in order.
+fn numbers(value: &plist::Value) -> Vec<f64> {
+    match value {
+        plist::Value::Integer(n) => {
+            let signed = n.as_signed().map(|n| n as f64);
+            let value = signed.or_else(|| n.as_unsigned().map(|n| n as f64));
+            value.into_iter().collect()
+        }
+        plist::Value::Real(n) => vec![*n],
+        plist::Value::Array(items) => items.iter().flat_map(numbers).collect(),
+        plist::Value::Dictionary(dict) => dict.values().flat_map(numbers).collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// The model's kerning, plus the first sides with no pairs that the shadow font had: the
 /// model has no home for them, so they come back from the shadow (wave A decision).
 fn kerning_to(kerning: &Kerning, shadow: &norad::Kerning) -> Result<norad::Kerning> {

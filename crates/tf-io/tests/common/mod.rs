@@ -55,6 +55,15 @@ pub fn min_ufo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/min.ufo")
 }
 
+/// Writes `min.ufo` to `input`, with the first `from` in `file` replaced by `to`.
+pub fn write_edited(input: &Path, file: &str, from: &str, to: &str) {
+    copy_dir(&min_ufo(), input);
+    let path = input.join(file);
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains(from), "{file}: {from}");
+    std::fs::write(&path, text.replacen(from, to, 1)).unwrap();
+}
+
 /// Copies a folder tree.
 pub fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
@@ -323,6 +332,15 @@ fn plist_keys(bytes: &[u8]) -> BTreeSet<String> {
         }
     }
     out
+}
+
+/// Creates a file link; `false` when the OS refuses (Windows asks for a privilege).
+pub fn link_file(target: &Path, link: &Path) -> bool {
+    #[cfg(windows)]
+    let made = std::os::windows::fs::symlink_file(target, link).is_ok();
+    #[cfg(not(windows))]
+    let made = std::os::unix::fs::symlink(target, link).is_ok();
+    made
 }
 
 /// Creates a directory link (a junction on Windows, a symlink elsewhere). Without one a test

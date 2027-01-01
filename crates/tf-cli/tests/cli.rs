@@ -1,22 +1,37 @@
 //! The `typefaced` binary on `tests/fixtures/min.ufo` (M1 Step 13): `info` text and JSON,
 //! `convert` UFO → `.typefaced` → UFO back to what norad reads from the fixture, an existing
-//! output refused without `--force`, usage errors with exit status 2.
+//! output refused without `--force`, usage errors with exit status 2, warnings on the error
+//! stream, and output that cannot be written.
 
 // A test binary: helpers outside `#[test]` functions unwrap too (clippy.toml covers tests only).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/min.ufo")
 }
 
+/// Runs the binary with its save locks in a folder of these tests, not the user's.
 fn typefaced(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_typefaced"))
-        .args(args)
-        .output()
-        .unwrap()
+    command(args).output().unwrap()
+}
+
+fn command(args: &[impl AsRef<OsStr>]) -> Command {
+    let state = std::env::temp_dir().join("tf-cli-state");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_typefaced"));
+    command
+        .envs(["LOCALAPPDATA", "XDG_STATE_HOME", "HOME"].map(|name| (name, &state)))
+        .args(args);
+    command
+}
+
+/// An output stream that nobody reads any more.
+fn closed_pipe() -> Stdio {
+    let (_, writer) = std::io::pipe().unwrap();
+    writer.into()
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -134,4 +149,129 @@ fn engine_errors_exit_1_and_usage_errors_exit_2() {
         assert_eq!(out.status.code(), Some(2), "{args:?}");
         assert!(text(&out.stderr).contains("usage: typefaced"), "{args:?}");
     }
+}
+
+const DESIGNSPACE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<designspace format="5.0">
+  <axes><axis tag="wght" name="Weight" minimum="100" maximum="900" default="400"/></axes>
+  <sources>
+    <source filename="min.ufo" name="Regular">
+      <location><dimension name="Weight" xvalue="400"/></location>
+    </source>
+  </sources>
+  <instances>
+    <instance familyname="Test" stylename="Bold" name="Test Bold">
+      <location><dimension name="Weight" xvalue="700"/></location>
+    </instance>
+  </instances>
+</designspace>
+"#;
+
+/// A designspace with one master and one instance; the master holds a file that its
+/// `contents.plist` does not list.
+fn designspace(scratch: &Scratch) -> String {
+    let ufo = scratch.0.join("min.ufo");
+    std::fs::create_dir_all(ufo.join("glyphs")).unwrap();
+    for folder in ["", "glyphs"] {
+        for entry in std::fs::read_dir(fixture().join(folder)).unwrap() {
+            let from = entry.unwrap().path();
+            if from.is_file() {
+                let to = ufo.join(folder).join(from.file_name().unwrap());
+                std::fs::copy(&from, to).unwrap();
+            }
+        }
+    }
+    std::fs::write(ufo.join("glyphs/stray.txt"), "stray").unwrap();
+    let path = scratch.path("font.designspace");
+    std::fs::write(&path, DESIGNSPACE).unwrap();
+    path
+}
+
+#[test]
+fn warnings_go_to_the_error_stream() {
+    let scratch = Scratch::new("warnings");
+    let (input, output) = (designspace(&scratch), scratch.path("out.ufo"));
+    let out = typefaced(&["convert", &input, &output]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), format!("{input} -> {output}\n"));
+    let stderr = text(&out.stderr);
+    let lines: Vec<&str> = stderr.lines().collect();
+    // One from the load, then what the save left out.
+    let expected = [
+        "stray.txt is not in its layer's contents.plist",
+        "1 axis is not saved",
+        "1 instance is not saved, because a .ufo cannot hold it: Test Bold",
+        "1 file is not saved",
+    ];
+    assert_eq!(lines.len(), expected.len(), "{stderr}");
+    for (line, expected) in lines.iter().zip(expected) {
+        assert!(line.starts_with("warning: "), "{line}");
+        assert!(line.contains(expected), "{line}");
+    }
+
+    // The load warning also shows when the save then fails.
+    let out = typefaced(&["convert", &input, &output]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = text(&out.stderr);
+    assert!(stderr.starts_with("warning: "), "{stderr}");
+    assert!(stderr.contains("error E_TARGET_EXISTS"), "{stderr}");
+
+    let out = typefaced(&["info", &input]);
+    assert!(!text(&out.stdout).contains("warning"));
+    assert!(text(&out.stderr).starts_with("warning: "));
+    // In JSON the warnings are part of the answer.
+    let out = typefaced(&["info", &input, "--json"]);
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["warnings"].as_array().unwrap().len(), 1);
+    assert!(out.stderr.is_empty(), "{}", text(&out.stderr));
+}
+
+#[test]
+fn a_reader_that_stops_reading_is_no_error() {
+    let ufo = fixture();
+    let out = command(&["info", ufo.to_str().unwrap()])
+        .stdout(closed_pipe())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(out.stderr.is_empty(), "{}", text(&out.stderr));
+
+    // Nor does a closed error stream change the exit status.
+    let status = |args: &[&str]| {
+        let mut command = command(args);
+        command.stdout(Stdio::null()).stderr(closed_pipe());
+        command.status().unwrap().code()
+    };
+    assert_eq!(status(&["info"]), Some(2));
+    assert_eq!(status(&["info", "missing.ufo"]), Some(1));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn output_that_cannot_be_written_exits_1() {
+    let ufo = fixture();
+    let full = std::fs::File::options().write(true).open("/dev/full");
+    let out = command(&["info", ufo.to_str().unwrap()])
+        .stdout(full.unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.starts_with("error: cannot write to the standard output: "),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("panicked"), "{stderr}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_argument_that_is_not_unicode_is_a_usage_error() {
+    use std::os::unix::ffi::OsStrExt;
+    let path = OsStr::from_bytes(b"caf\xe9.ufo");
+    let out = command(&[OsStr::new("info"), path]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("caf\u{fffd}.ufo"), "{stderr}");
+    assert!(stderr.contains("usage: typefaced"), "{stderr}");
 }

@@ -631,6 +631,13 @@ mod tests {
             code(create(&state, &create_cmd("", &[], 0.0))),
             ErrorCode::InvalidName
         );
+        for character in fixture::FORBIDDEN {
+            let bad = format!("B{character}");
+            assert_eq!(
+                code(create(&state, &create_cmd(&bad, &[], 0.0))),
+                ErrorCode::InvalidName
+            );
+        }
         assert_eq!(
             code(create(&state, &create_cmd("B", &[], f64::NAN))),
             ErrorCode::InvalidField
@@ -859,6 +866,10 @@ mod tests {
             code(rename(&state, &rename_cmd(0, ""))),
             ErrorCode::InvalidName
         );
+        assert_eq!(
+            code(rename(&state, &rename_cmd(0, "C\u{fffe}"))),
+            ErrorCode::InvalidName
+        );
         let referenced = rename(&state, &rename_cmd(1, "B")).unwrap_err();
         assert_eq!(referenced.code, ErrorCode::NameInUse);
         assert!(
@@ -970,6 +981,11 @@ mod tests {
             name: "Z".into(),
         };
         assert_eq!(code(duplicate(&state, &unknown)), ErrorCode::GlyphNotFound);
+        let bad = GlyphDuplicate {
+            id: GlyphId(2),
+            name: "Z\u{fffe}".into(),
+        };
+        assert_eq!(code(duplicate(&state, &bad)), ErrorCode::InvalidName);
     }
 
     fn codepoints_cmd(id: u32, codepoints: &[u32]) -> GlyphSetCodepoints {

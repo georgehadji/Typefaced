@@ -9,7 +9,7 @@ mod common;
 
 use std::path::Path;
 
-use common::{TempDir, copy_dir, min_ufo};
+use common::{TempDir, copy_dir, min_ufo, write_edited};
 use tf_io::{Repository, load_ufo};
 use tf_model::{Font, ProjectFiles};
 use tf_ports::{FontRepository, Format};
@@ -50,7 +50,7 @@ fn a_ufo_goes_to_a_package_and_back() {
     let dir = TempDir::new("repo-ufo");
     let ufo = dir.join("min.ufo");
     copy_dir(&min_ufo(), &ufo);
-    let repo = Repository::new(dir.join("work"), "0.1.0");
+    let repo = Repository::new(dir.join("work"), Some(dir.join("locks")), "0.1.0");
     let loaded = repo.load(text(&ufo)).unwrap();
     assert!(!loaded.read_only);
     repo.save(loaded.session, &loaded.font, false).unwrap();
@@ -65,7 +65,7 @@ fn a_ufo_goes_to_a_package_and_back() {
             false,
         )
     };
-    let packaged = to_package(loaded.session).unwrap();
+    let packaged = to_package(loaded.session).unwrap().session;
     assert_ne!(packaged, loaded.session);
     assert_eq!(
         to_package(loaded.session).unwrap_err().code,
@@ -104,7 +104,7 @@ fn a_designspace_goes_to_a_package_but_not_to_one_ufo() {
     }
     let path = dir.join("font.designspace");
     std::fs::write(&path, DESIGNSPACE).unwrap();
-    let repo = Repository::new(dir.join("work"), "0.1.0");
+    let repo = Repository::new(dir.join("work"), Some(dir.join("locks")), "0.1.0");
     let loaded = repo.load(text(&path)).unwrap();
     let one = dir.join("one.ufo");
     let error = repo
@@ -179,12 +179,13 @@ fn a_designspace_goes_to_a_package_but_not_to_one_ufo() {
 #[test]
 fn a_new_document_is_packaged_and_bad_paths_are_refused() {
     let dir = TempDir::new("repo-new");
-    let repo = Repository::new(dir.join("work"), "0.1.0");
+    let repo = Repository::new(dir.join("work"), Some(dir.join("locks")), "0.1.0");
     let (font, _) = load_ufo(&min_ufo()).unwrap();
     let package = dir.join("new.typefaced");
     let session = repo
         .save_as(None, &font, Format::Typefaced, text(&package), false)
-        .unwrap();
+        .unwrap()
+        .session;
     let reopened = repo.load(text(&package)).unwrap();
     assert_eq!(plain(&reopened.font), font);
     repo.save(session, &font, false).unwrap();
@@ -213,4 +214,140 @@ fn a_new_document_is_packaged_and_bad_paths_are_refused() {
         )
         .unwrap_err();
     assert_eq!(error.code, "E_INVALID_FIELD");
+}
+
+/// `font` with glyph `A` renamed: it keeps its ID, and a load gives it another one.
+fn renamed(font: &Font) -> Font {
+    let font = common::needs_full_save(font);
+    assert!(font.glyphs().id_of("A").is_none());
+    font
+}
+
+#[test]
+fn a_saved_file_is_resumed_with_the_ids_of_the_document() {
+    for kind in ["ufo", "designspace", "typefaced"] {
+        let dir = TempDir::new("repo-resume");
+        let repo = Repository::new(dir.join("work"), Some(dir.join("locks")), "0.1.0");
+        for name in ["Light.ufo", "Bold.ufo"] {
+            copy_dir(&min_ufo(), &dir.join("masters").join(name));
+        }
+        std::fs::write(dir.join("font.designspace"), DESIGNSPACE).unwrap();
+        let (source, path) = match kind {
+            "ufo" => (dir.join("masters/Light.ufo"), dir.join("masters/Light.ufo")),
+            "designspace" => (dir.join("font.designspace"), dir.join("font.designspace")),
+            _ => (dir.join("font.designspace"), dir.join("font.typefaced")),
+        };
+        let loaded = repo.load(text(&source)).unwrap();
+        let font = renamed(&loaded.font);
+        if kind == "typefaced" {
+            let to = Format::Typefaced;
+            let session = repo.save_as(Some(loaded.session), &font, to, text(&path), false);
+            repo.close(session.unwrap().session);
+        } else {
+            repo.save(loaded.session, &font, false).unwrap();
+        }
+        repo.close(loaded.session);
+        let plain_load = repo.load(text(&path)).unwrap();
+        assert_ne!(
+            plain(&plain_load.font),
+            font,
+            "{kind}: a load gives other IDs"
+        );
+        repo.close(plain_load.session);
+
+        // The session goes on with the document's IDs: an edit is saved where it belongs.
+        let session = repo.resume(text(&path), &font).unwrap();
+        let id = font.glyphs().id_of("space").unwrap();
+        let layer = font.default_layer();
+        let mut glyph = (**font.glyph(id).unwrap()).clone();
+        let mut space = (*glyph.layers[&layer]).clone();
+        space.width = 321.0;
+        glyph.layers.insert(layer, space.into());
+        let mut edited = font.clone();
+        edited.replace_glyph(id, glyph.into()).unwrap();
+        repo.save(session, &edited, false).unwrap();
+        repo.close(session);
+        let back = repo.load(text(&path)).unwrap();
+        repo.close(back.session);
+        let space = back.font.glyphs().id_of("space").unwrap();
+        let space = back.font.glyph(space).unwrap();
+        assert!((space.layers[&back.font.default_layer()].width - 321.0).abs() < f64::EPSILON);
+
+        // The file now holds something else than `font`.
+        let refused = repo.resume(text(&path), &font).unwrap_err();
+        assert_eq!(refused.code, "E_EXTERNAL_CHANGE", "{kind}");
+        let session = repo.resume(text(&path), &edited).unwrap();
+        repo.close(session);
+        let missing = repo.resume(text(&dir.join("no.ufo")), &font).unwrap_err();
+        assert_eq!(missing.code, "E_IO");
+        // No session is left open, so no work folder is either.
+        assert_eq!(std::fs::read_dir(dir.join("work")).unwrap().count(), 0);
+    }
+}
+
+#[test]
+fn a_document_is_not_resumed_on_another_kind_of_project() {
+    let dir = TempDir::new("repo-resume-other");
+    let repo = Repository::new(dir.join("work"), Some(dir.join("locks")), "0.1.0");
+    for name in ["Light.ufo", "Bold.ufo"] {
+        copy_dir(&min_ufo(), &dir.join("masters").join(name));
+    }
+    let designspace = dir.join("font.designspace");
+    std::fs::write(&designspace, DESIGNSPACE).unwrap();
+    let ufo = dir.join("masters/Light.ufo");
+    let one = repo.load(text(&ufo)).unwrap().font;
+    let two = repo.load(text(&designspace)).unwrap().font;
+    for (path, font) in [(&ufo, &two), (&designspace, &one)] {
+        let refused = repo.resume(text(path), font).unwrap_err();
+        assert_eq!(refused.code, "E_EXTERNAL_CHANGE");
+    }
+    // Another axis range is another project, even with the same UFOs.
+    let changed = DESIGNSPACE.replace("maximum=\"900\"", "maximum=\"800\"");
+    std::fs::write(&designspace, changed).unwrap();
+    let refused = repo.resume(text(&designspace), &two).unwrap_err();
+    assert_eq!(refused.code, "E_EXTERNAL_CHANGE");
+}
+
+/// Files that hold what Typefaced itself never writes still open, with one warning each, and
+/// keep their content.
+#[test]
+fn bad_em_sizes_and_texts_open_with_one_warning() {
+    let dir = TempDir::new("repo-warnings");
+    let repo = Repository::new(dir.join("work"), Some(dir.join("locks")), "0.1.0");
+    let xml = "which XML files cannot store; other programs may not open the file";
+    let note = "<note>a\u{fffe}</note><outline>";
+    let cases = [
+        (
+            "fontinfo.plist",
+            "<integer>1000</integer>",
+            "<integer>0</integer>",
+            "fontinfo.plist, unitsPerEm is 0 and must be greater than 0; set it before exporting"
+                .to_owned(),
+        ),
+        (
+            "fontinfo.plist",
+            "Typefaced Test",
+            "Typefaced\u{1}Test",
+            format!("fontinfo.plist, familyName holds the character U+0001, {xml}"),
+        ),
+        (
+            "glyphs/A_.glif",
+            "<outline>",
+            note,
+            format!(
+                "glyph \"A\", layer \"public.default\", the note holds the character U+FFFE, {xml}"
+            ),
+        ),
+    ];
+    for (i, (file, from, to, warning)) in cases.into_iter().enumerate() {
+        let input = dir.join(&format!("in-{i}.ufo"));
+        write_edited(&input, file, from, to);
+        let loaded = repo.load(text(&input)).unwrap();
+        assert_eq!(loaded.warnings, [warning]);
+        let out = dir.join(&format!("out-{i}.ufo"));
+        let (session, font) = (Some(loaded.session), &loaded.font);
+        repo.save_as(session, font, Format::Ufo, text(&out), false)
+            .unwrap();
+        assert_eq!(load_ufo(&out).unwrap().0, loaded.font);
+    }
 }

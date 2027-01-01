@@ -33,6 +33,15 @@ pub struct Loaded {
     pub session: SessionId,
 }
 
+/// A document saved at a new place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Saved {
+    /// The session of the new place.
+    pub session: SessionId,
+    /// What the file does not hold, one line each.
+    pub warnings: Vec<String>,
+}
+
 /// A failed repository call, with the stable error code of `tf_commands::ErrorCode`
 /// (`E_IO`, `E_EXTERNAL_CHANGE`, …) as text: ports know no application error type.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,10 +75,12 @@ pub trait FontRepository: Send + Sync {
     fn load(&self, path: &str) -> Result<Loaded, PortError>;
 
     /// Saves `font` where `session` was loaded or last saved, incrementally where it can.
-    /// `force` overwrites files another program changed since.
-    fn save(&self, session: SessionId, font: &Font, force: bool) -> Result<(), PortError>;
+    /// `force` overwrites files another program changed since. Returns what this save left out
+    /// of the file, one line each.
+    fn save(&self, session: SessionId, font: &Font, force: bool) -> Result<Vec<String>, PortError>;
 
-    /// Saves `font` as `format` at `path` and returns the session of the new location.
+    /// Saves `font` as `format` at `path` and returns the session of the new location, with
+    /// what the file there does not hold.
     /// `session` is the document's current one, if any (it keeps file names and kept
     /// files); it stays open. An existing `path` needs `overwrite`, else `E_TARGET_EXISTS`.
     fn save_as(
@@ -79,7 +90,12 @@ pub trait FontRepository: Send + Sync {
         format: Format,
         path: &str,
         overwrite: bool,
-    ) -> Result<SessionId, PortError>;
+    ) -> Result<Saved, PortError>;
+
+    /// Opens `path` again for a document that lost its session in a crash and goes on from
+    /// `saved`, its font when it was last saved there. The IDs in `saved` are the document's;
+    /// a load would give new ones. `E_EXTERNAL_CHANGE` when the file holds anything else.
+    fn resume(&self, path: &str, saved: &Font) -> Result<SessionId, PortError>;
 
     /// Forgets `session` and frees what it holds (a package's work folder).
     fn close(&self, session: SessionId);

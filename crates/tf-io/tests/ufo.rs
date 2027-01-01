@@ -10,7 +10,7 @@ mod common;
 use std::sync::Arc;
 
 use common::rich::{PNG, assert_code, lib, plist_dict, write_rich_ufo};
-use common::{TempDir, check_g1, copy_dir, link_dir, min_ufo};
+use common::{TempDir, check_g1, copy_dir, link_dir, min_ufo, write_edited};
 use tf_io::{UfoSession, load_ufo, save_ufo};
 use tf_model::GlyphLayer;
 
@@ -321,11 +321,7 @@ fn a_file_symlink_inside_the_ufo_is_refused() {
     let glif = input.join("glyphs/A_.glif");
     let outside = scratch.join("A_.glif");
     std::fs::rename(&glif, &outside).unwrap();
-    #[cfg(windows)]
-    let made = std::os::windows::fs::symlink_file(&outside, &glif).is_ok();
-    #[cfg(not(windows))]
-    let made = std::os::unix::fs::symlink(&outside, &glif).is_ok();
-    if !made {
+    if !common::link_file(&outside, &glif) {
         eprintln!("skipped: creating file symlinks needs a privilege on this machine");
         return;
     }
@@ -333,16 +329,16 @@ fn a_file_symlink_inside_the_ufo_is_refused() {
 }
 
 #[test]
-fn a_binary_plist_uid_is_refused() {
-    let scratch = TempDir::new("uid");
+fn a_binary_plist_is_refused() {
+    let scratch = TempDir::new("binary-plist");
     let input = scratch.join("in.ufo");
     copy_dir(&min_ufo(), &input);
     let lib = plist::Value::Dictionary(plist_dict(&[(
-        "com.example.uid",
-        plist::Value::Uid(plist::Uid::new(7)),
+        "com.example.flag",
+        plist::Value::Boolean(true),
     )]));
     lib.to_file_binary(input.join("lib.plist")).unwrap();
-    assert_code(load_ufo(&input), "E_INVALID_FIELD", "com.example.uid");
+    assert_code(load_ufo(&input), "E_UFO_MALFORMED", "lib.plist");
 }
 
 #[test]
@@ -381,20 +377,6 @@ fn object_libs_left_in_lib_plist_without_fontinfo_are_dropped_and_reported() {
 }
 
 #[test]
-fn an_interrupted_swap_is_recovered_on_load() {
-    let scratch = TempDir::new("recover");
-    let target = scratch.join("font.ufo");
-    copy_dir(&min_ufo(), &scratch.join("font.ufo.tf-old"));
-    std::fs::create_dir(scratch.join("font.ufo.tf-tmp")).unwrap();
-    std::fs::write(scratch.join("font.ufo.tf-tmp/partial"), b"x").unwrap();
-    let (font, _) = load_ufo(&target).unwrap();
-    assert!(font.glyphs().id_of("A").is_some());
-    assert!(target.join("metainfo.plist").exists());
-    assert!(!scratch.join("font.ufo.tf-old").exists());
-    assert!(!scratch.join("font.ufo.tf-tmp").exists());
-}
-
-#[test]
 fn an_old_folder_next_to_a_complete_target_is_kept_and_blocks_the_next_save() {
     let scratch = TempDir::new("stale-old");
     let target = scratch.join("font.ufo");
@@ -420,8 +402,7 @@ fn saving_over_an_existing_ufo_replaces_it() {
     let font = common::needs_full_save(&font);
     save_ufo(&font, &mut session, &target, false).unwrap();
     assert!(!target.join("glyphs/stray.glif").exists());
-    assert!(!scratch.join("font.ufo.tf-old").exists());
-    assert!(!scratch.join("font.ufo.tf-tmp").exists());
+    assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 1);
     load_ufo(&target).unwrap();
 }
 
@@ -451,7 +432,7 @@ fn saving_over_a_folder_that_is_not_a_ufo_is_refused() {
         std::fs::read(target.join("letter.txt")).unwrap(),
         b"keep me"
     );
-    assert!(!scratch.join("Documents.tf-tmp").exists());
+    assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 1);
 }
 
 /// `min.ufo` with one extra `data/` or `images/` entry.
@@ -487,5 +468,70 @@ fn a_store_path_that_leaves_its_folder_is_refused_on_save() {
         );
         assert!(!scratch.join("escape.txt").exists());
         assert!(!target.exists());
+    }
+}
+
+/// A number that is not finite is refused wherever a UFO can hold one (`#` stands for it).
+#[test]
+fn numbers_that_are_not_finite_are_refused() {
+    let scratch = TempDir::new("not-finite");
+    let lib = "<lib><dict><key>a</key><array><real>#</real></array></dict></lib><outline>";
+    let edits = [
+        ("glyphs/A_.glif", "x=\"140\"", "x=\"#\""),
+        ("glyphs/A_.glif", "y=\"160\"", "y=\"#\""),
+        ("glyphs/A_.glif", "width=\"600\"", "width=\"#\""),
+        (
+            "glyphs/A_.glif",
+            "width=\"600\"",
+            "width=\"600\" height=\"#\"",
+        ),
+        (
+            "glyphs/A_.glif",
+            "<outline>",
+            "<anchor name=\"top\" x=\"1\" y=\"#\"/><outline>",
+        ),
+        (
+            "glyphs/A_.glif",
+            "<outline>",
+            "<guideline x=\"#\"/><outline>",
+        ),
+        (
+            "glyphs/A_.glif",
+            "<outline>",
+            "<guideline x=\"1\" y=\"#\" angle=\"45\"/><outline>",
+        ),
+        ("glyphs/A_.glif", "<outline>", lib),
+        ("glyphs/A_acute.glif", "xOffset=\"120\"", "xOffset=\"#\""),
+        ("glyphs/A_acute.glif", "xOffset=\"120\"", "xScale=\"#\""),
+        ("fontinfo.plist", "<integer>750</integer>", "<real>#</real>"),
+        (
+            "fontinfo.plist",
+            "<integer>1000</integer>",
+            "<real>#</real>",
+        ),
+    ];
+    for (i, (file, from, to)) in edits.into_iter().enumerate() {
+        for (j, value) in ["nan", "inf"].into_iter().enumerate() {
+            let input = scratch.join(&format!("in-{i}-{j}.ufo"));
+            write_edited(&input, file, from, &to.replace('#', value));
+            let finite = "must be a finite number";
+            assert_code(load_ufo(&input), "E_INVALID_FIELD", finite);
+        }
+    }
+    for value in ["nan", "inf"] {
+        let input = scratch.join(&format!("kerning-{value}.ufo"));
+        copy_dir(&min_ufo(), &input);
+        let pair = format!("<key>A</key><dict><key>O</key><real>{value}</real></dict>");
+        let text = format!("<plist version=\"1.0\"><dict>{pair}</dict></plist>");
+        std::fs::write(input.join("kerning.plist"), &text).unwrap();
+        assert_code(
+            load_ufo(&input),
+            "E_INVALID_FIELD",
+            "the kerning of A and O",
+        );
+        let input = scratch.join(&format!("lib-{value}.ufo"));
+        copy_dir(&min_ufo(), &input);
+        std::fs::write(input.join("lib.plist"), &text).unwrap();
+        assert_code(load_ufo(&input), "E_INVALID_FIELD", "a number in the lib");
     }
 }

@@ -2,18 +2,29 @@
 //! session (a UFO, designspace or package session, with its path) behind a [`SessionId`],
 //! so the engine never sees `tf-io` types. Packages are extracted into a folder per session
 //! under the work root the caller gives; closing a session deletes it.
+//!
+//! It is also where saves are kept apart from the loads and saves of other programs
+//! ([`crate::lock`]): every load shares its target's lock and every save holds it alone, and
+//! a load puts back the original that an interrupted save left aside. A designspace is locked
+//! before the UFOs it names, in loads and saves alike, so none waits for the other in a
+//! circle.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::slice::from_ref;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use tf_model::Font;
-use tf_ports::{FontRepository, Format, Loaded, PortError, SessionId};
+use tf_ports::{FontRepository, Format, Loaded, PortError, Saved, SessionId};
 
 use crate::IoError;
-use crate::designspace::{DesignspaceSession, load_designspace, save_designspace};
-use crate::package::{NewProject, PackageSession, load_package, new_package, save_package};
-use crate::ufo::{UfoSession, load_ufo, save_ufo};
+use crate::atomic;
+use crate::designspace::{self, DesignspaceSession, load_designspace, save_designspace};
+use crate::incremental;
+use crate::lock::{LockError, SaveLock};
+use crate::losses::{self, Target, losses};
+use crate::package::{self, NewProject, PackageSession, load_package, new_package, save_package};
+use crate::ufo::{self, UfoSession, load_ufo, save_ufo};
 
 /// The name of the UFO in a package made from a document that has none.
 const DEFAULT_UFO: &str = "font.ufo";
@@ -25,6 +36,38 @@ enum Entry {
     Package(PathBuf, Box<PackageSession>),
 }
 
+impl Entry {
+    /// The session of each UFO, with its path in the project (empty for a UFO alone).
+    fn ufos(&self) -> Vec<(&str, &UfoSession)> {
+        let designspace = match self {
+            Self::Ufo(_, session) => return vec![("", session)],
+            Self::Designspace(_, session) => &**session,
+            Self::Package(_, session) => match (session.ufo(), session.designspace()) {
+                (Some((_, ufo)), _) => return vec![("", ufo)],
+                (None, Some(designspace)) => designspace,
+                (None, None) => return Vec::new(),
+            },
+        };
+        designspace.ufos().collect()
+    }
+
+    /// The files in layer folders that no `contents.plist` lists: a full save drops them.
+    /// Paths have `/` between their parts on every system, as in the project's own files.
+    fn unlisted(&self) -> BTreeSet<String> {
+        let files = |(ufo, session): (&str, &UfoSession)| {
+            let folder = match ufo.trim_end_matches('/') {
+                "" => String::new(),
+                ufo => format!("{ufo}/"),
+            };
+            let files = session.unlisted_files().iter();
+            files
+                .map(|file| format!("{folder}{file}"))
+                .collect::<Vec<_>>()
+        };
+        self.ufos().into_iter().flat_map(files).collect()
+    }
+}
+
 #[derive(Default)]
 struct State {
     next: u32,
@@ -34,6 +77,7 @@ struct State {
 /// Loads and saves UFO folders, designspace projects and `.typefaced` packages.
 pub struct Repository {
     work_root: PathBuf,
+    lock_folder: Option<PathBuf>,
     app_version: String,
     state: Mutex<State>,
 }
@@ -41,9 +85,18 @@ pub struct Repository {
 impl Repository {
     /// A repository that extracts packages under `work_root` (created when needed; the caller
     /// deletes it when done) and writes `app_version` into new packages.
-    pub fn new(work_root: impl Into<PathBuf>, app_version: impl Into<String>) -> Self {
+    ///
+    /// `lock_folder` (created when needed, never deleted) holds the save locks: every program
+    /// of a user must give the same one. Without a usable folder a load goes on unprotected
+    /// and a save is refused.
+    pub fn new(
+        work_root: impl Into<PathBuf>,
+        lock_folder: Option<PathBuf>,
+        app_version: impl Into<String>,
+    ) -> Self {
         Self {
             work_root: work_root.into(),
+            lock_folder,
             app_version: app_version.into(),
             state: Mutex::new(State::default()),
         }
@@ -54,6 +107,36 @@ impl Repository {
     fn lock(&self) -> Result<MutexGuard<'_, State>, PortError> {
         // A panic inside a save leaves the map itself consistent: go on with it.
         Ok(self.state.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// The lock for loading `targets`, or none when the lock folder cannot be used.
+    fn reading(&self, path: &Path, targets: &[PathBuf]) -> Result<Option<SaveLock>, PortError> {
+        match SaveLock::shared(self.lock_folder.as_deref(), targets) {
+            Ok(lock) => Ok(Some(lock)),
+            Err(LockError::Unavailable(_)) => Ok(None),
+            Err(busy) => Err(load_failed(path, &busy)),
+        }
+    }
+
+    /// The lock for loading the UFOs `ufos` of `path`, after undoing interrupted saves of them.
+    fn reading_ufos(&self, path: &Path, ufos: &[PathBuf]) -> Result<Option<SaveLock>, PortError> {
+        for ufo in ufos.iter().filter(|ufo| atomic::interrupted(ufo)) {
+            // A running save looks the same for a moment; `restore` checks again when it is over.
+            let _alone = SaveLock::exclusive(self.lock_folder.as_deref(), from_ref(ufo))
+                .map_err(|e| load_failed(ufo, &e))?;
+            atomic::restore(ufo).map_err(|e| port(&e))?;
+        }
+        self.reading(path, ufos)
+    }
+
+    /// The lock for saving `targets` as part of saving `path`.
+    fn writing(&self, path: &Path, targets: &[PathBuf]) -> Result<SaveLock, PortError> {
+        SaveLock::exclusive(self.lock_folder.as_deref(), targets).map_err(|e| {
+            port(&IoError::SaveFailed {
+                path: path.to_path_buf(),
+                message: e.to_string(),
+            })
+        })
     }
 
     /// A fresh session id and its package work folder (not created yet).
@@ -68,6 +151,13 @@ impl Repository {
 
 fn port(error: &IoError) -> PortError {
     PortError::new(error.code(), error.to_string())
+}
+
+fn load_failed(path: &Path, error: &LockError) -> PortError {
+    port(&IoError::Io {
+        path: path.to_path_buf(),
+        message: error.to_string(),
+    })
 }
 
 fn not_open(session: SessionId) -> PortError {
@@ -91,7 +181,7 @@ fn extension(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// One line per model warning, by glyph name.
+/// One line per model warning.
 fn warnings(font: &Font) -> Vec<String> {
     font.warnings()
         .into_iter()
@@ -100,21 +190,62 @@ fn warnings(font: &Font) -> Vec<String> {
                 let name = font.glyph(glyph).map_or("?", |g| g.name.as_str());
                 format!("glyph {name}: component base {base} is not in the font")
             }
+            tf_model::Warning::ForbiddenCharacter { place, character } => {
+                let reason = tf_model::ValueError::ForbiddenCharacter(character);
+                format!("{place} {reason}; other programs may not open the file")
+            }
+            tf_model::Warning::UnitsPerEm { place, value } => {
+                let reason = tf_model::ValueError::NotPositive;
+                format!("{place} is {value} and {reason}; set it before exporting")
+            }
         })
         .collect()
 }
 
-fn unlisted(path: &Path, session: &UfoSession) -> Vec<String> {
-    session
-        .unlisted_files()
+/// What the user should know about the files of a document that was just loaded from `path`.
+fn load_notes(path: &Path, entry: &Entry) -> Vec<String> {
+    let path = path.display();
+    let mut notes: Vec<String> = entry
+        .unlisted()
         .iter()
         .map(|file| {
-            format!(
-                "{}: {file} is not in its layer's contents.plist; a full save drops it",
-                path.display()
-            )
+            format!("{path}: {file} is not in its layer's contents.plist; a full save drops it")
         })
-        .collect()
+        .collect();
+    for (ufo, session) in entry.ufos() {
+        let ufo = if ufo.is_empty() {
+            String::new()
+        } else {
+            format!("{ufo}, ")
+        };
+        let changed = session.changed_numbers().iter();
+        notes.extend(changed.map(|change| format!("{path}: {ufo}{change}")));
+    }
+    if let Entry::Designspace(_, session) = entry {
+        let pairs = session.differ_in_case().into_iter();
+        notes.extend(pairs.map(|(a, b)| {
+            format!(
+                "{path}: {a} and {b} differ only in case; on Windows and macOS they are one \
+                 folder, so the project cannot be used there; rename one of them"
+            )
+        }));
+    }
+    notes
+}
+
+/// The files that `before` lists and `after` does not, because the save in between left them
+/// out.
+fn dropped(before: &BTreeSet<String>, after: &BTreeSet<String>) -> Option<String> {
+    let files: Vec<&String> = before.difference(after).collect();
+    let count = match files.len() {
+        0 => return None,
+        1 => "1 file is".to_owned(),
+        n => format!("{n} files are"),
+    };
+    Some(format!(
+        "{count} not saved, because no contents.plist lists them: {}",
+        losses::listed(&files)
+    ))
 }
 
 impl FontRepository for Repository {
@@ -122,38 +253,28 @@ impl FontRepository for Repository {
         let target = Path::new(path);
         let mut state = self.lock()?;
         let (id, work) = self.allocate(&mut state)?;
-        let (font, entry, read_only, mut notes) = match extension(target).as_str() {
+        let (font, entry, read_only) = match extension(target).as_str() {
             "typefaced" => {
+                let _lock = self.reading(target, &[target.into()])?;
                 let (font, session) = load_package(target, &work).map_err(|e| {
                     let _ = std::fs::remove_dir_all(&work);
                     port(&e)
                 })?;
-                let notes = session
-                    .ufo()
-                    .map(|(_, ufo)| unlisted(target, ufo))
-                    .unwrap_or_default();
                 let read_only = session.read_only();
-                (
-                    font,
-                    Entry::Package(target.into(), Box::new(session)),
-                    read_only,
-                    notes,
-                )
+                let entry = Entry::Package(target.into(), Box::new(session));
+                (font, entry, read_only)
             }
             "designspace" => {
+                let _lock = self.reading(target, &[target.into()])?;
+                let _ufos = self.reading_ufos(target, &designspace::ufo_paths(target))?;
                 let (font, session) = load_designspace(target).map_err(|e| port(&e))?;
                 let entry = Entry::Designspace(target.into(), Box::new(session));
-                (font, entry, false, Vec::new())
+                (font, entry, false)
             }
             "ufo" => {
+                let _lock = self.reading_ufos(target, &[target.into()])?;
                 let (font, session) = load_ufo(target).map_err(|e| port(&e))?;
-                let notes = unlisted(target, &session);
-                (
-                    font,
-                    Entry::Ufo(target.into(), Box::new(session)),
-                    false,
-                    notes,
-                )
+                (font, Entry::Ufo(target.into(), Box::new(session)), false)
             }
             _ => {
                 return Err(PortError::new(
@@ -162,6 +283,7 @@ impl FontRepository for Repository {
                 ));
             }
         };
+        let mut notes = load_notes(target, &entry);
         notes.extend(warnings(&font));
         state.sessions.insert(id, entry);
         Ok(Loaded {
@@ -172,18 +294,25 @@ impl FontRepository for Repository {
         })
     }
 
-    fn save(&self, session: SessionId, font: &Font, force: bool) -> Result<(), PortError> {
+    fn save(&self, session: SessionId, font: &Font, force: bool) -> Result<Vec<String>, PortError> {
         let mut state = self.lock()?;
         let entry = state
             .sessions
             .get_mut(&session)
             .ok_or_else(|| not_open(session))?;
+        let (Entry::Ufo(path, _) | Entry::Designspace(path, _) | Entry::Package(path, _)) = &*entry;
+        let _lock = self.writing(path, from_ref(path))?;
+        let before = entry.unlisted();
         let saved = match entry {
             Entry::Ufo(path, s) => save_ufo(font, s, path, force),
-            Entry::Designspace(path, s) => save_designspace(font, s, path, force),
+            Entry::Designspace(path, s) => {
+                let _ufos = self.writing(path, &s.ufo_paths(path))?;
+                save_designspace(font, s, path, force)
+            }
             Entry::Package(path, s) => save_package(font, s, path, force),
         };
-        saved.map_err(|e| port(&e))
+        saved.map_err(|e| port(&e))?;
+        Ok(dropped(&before, &entry.unlisted()).into_iter().collect())
     }
 
     fn save_as(
@@ -193,7 +322,7 @@ impl FontRepository for Repository {
         format: Format,
         path: &str,
         overwrite: bool,
-    ) -> Result<SessionId, PortError> {
+    ) -> Result<Saved, PortError> {
         let target = Path::new(path);
         let expected = match format {
             Format::Ufo => "ufo",
@@ -206,20 +335,32 @@ impl FontRepository for Repository {
                 format!("{path}: a {expected} file must end in .{expected}"),
             ));
         }
+        let mut state = self.lock()?;
+        // Before the check below: another program may be saving there right now.
+        let _lock = self.writing(target, &[target.into()])?;
         if !overwrite && std::fs::symlink_metadata(target).is_ok() {
             return Err(PortError::new(
                 "E_TARGET_EXISTS",
                 format!("{path} exists; set overwrite to replace it"),
             ));
         }
-        let mut state = self.lock()?;
+        let (id, work) = self.allocate(&mut state)?;
         let current = match session {
             Some(id) => Some(state.sessions.get(&id).ok_or_else(|| not_open(id))?),
             None => None,
         };
         let failed = |message: &str| PortError::new("E_SAVE_FAILED", format!("{path}: {message}"));
         let only_designspace = "only a document opened from a designspace can be saved as one";
-        let entry = match format {
+        let before = current.map(Entry::unlisted).unwrap_or_default();
+        let keeps = |designspace| Target {
+            format,
+            designspace,
+        };
+        let unknown_fields = match current {
+            Some(Entry::Package(_, s)) => s.unknown_fields().clone(),
+            _ => serde_json::Map::new(),
+        };
+        let (entry, mut warnings) = match format {
             Format::Ufo => {
                 if font.sources().count() != 1 {
                     return Err(failed(
@@ -227,15 +368,15 @@ impl FontRepository for Repository {
                          or a .typefaced package",
                     ));
                 }
-                let mut ufo = match current {
-                    Some(Entry::Ufo(_, s)) => (**s).clone(),
-                    Some(Entry::Package(_, s)) => {
-                        s.ufo().map(|(_, u)| u.clone()).unwrap_or_default()
-                    }
+                // The document's only UFO, also when a designspace names it.
+                let ufos = current.map(Entry::ufos).unwrap_or_default();
+                let mut ufo = match ufos[..] {
+                    [(_, session)] => session.clone(),
                     _ => UfoSession::default(),
                 };
                 save_ufo(font, &mut ufo, target, overwrite).map_err(|e| port(&e))?;
-                Entry::Ufo(target.into(), Box::new(ufo))
+                let entry = Entry::Ufo(target.into(), Box::new(ufo));
+                (entry, losses(font, keeps(false)))
             }
             Format::Designspace => {
                 let mut designspace = match current {
@@ -246,6 +387,7 @@ impl FontRepository for Repository {
                         .ok_or_else(|| failed(only_designspace))?,
                     _ => return Err(failed(only_designspace)),
                 };
+                let _ufos = self.writing(target, &designspace.ufo_paths(target))?;
                 // The masters are written next to the designspace: none may be replaced
                 // without `overwrite`.
                 let root = target.parent().unwrap_or(Path::new(""));
@@ -263,7 +405,8 @@ impl FontRepository for Repository {
                 }
                 save_designspace(font, &mut designspace, target, overwrite)
                     .map_err(|e| port(&e))?;
-                Entry::Designspace(target.into(), Box::new(designspace))
+                let entry = Entry::Designspace(target.into(), Box::new(designspace));
+                (entry, losses(font, keeps(true)))
             }
             Format::Typefaced => {
                 let project = match current {
@@ -303,25 +446,67 @@ impl FontRepository for Repository {
                         session: Box::default(),
                     },
                 };
-                let (id, work) = self.allocate(&mut state)?;
-                let id_hint = font.project().id.clone();
-                let saved = new_package(project, &work, &self.app_version, id_hint.as_deref())
-                    .and_then(|mut package| {
-                        save_package(font, &mut package, target, overwrite).map(|()| package)
-                    });
+                let lost = losses(font, keeps(matches!(project, NewProject::Designspace(_))));
+                let id_hint = font.project().id.as_deref();
+                let saved = new_package(
+                    project,
+                    &work,
+                    &self.app_version,
+                    id_hint,
+                    unknown_fields.clone(),
+                )
+                .and_then(|mut package| {
+                    save_package(font, &mut package, target, overwrite).map(|()| package)
+                });
                 let package = saved.map_err(|e| {
                     let _ = std::fs::remove_dir_all(&work);
                     port(&e)
                 })?;
-                state
-                    .sessions
-                    .insert(id, Entry::Package(target.into(), Box::new(package)));
-                return Ok(id);
+                (Entry::Package(target.into(), Box::new(package)), lost)
             }
         };
-        let (id, _) = self.allocate(&mut state)?;
+        if format != Format::Typefaced {
+            let kinds = ["package manifest field", "package manifest fields"];
+            let fields = unknown_fields.keys().map(String::as_str);
+            warnings.extend(losses::line(fields, kinds, format));
+        }
+        warnings.extend(dropped(&before, &entry.unlisted()));
         state.sessions.insert(id, entry);
-        Ok(id)
+        Ok(Saved {
+            session: id,
+            warnings,
+        })
+    }
+
+    fn resume(&self, path: &str, saved: &Font) -> Result<SessionId, PortError> {
+        let loaded = self.load(path)?;
+        let target = Path::new(path);
+        let same = {
+            let mut state = self.lock()?;
+            match state.sessions.get_mut(&loaded.session) {
+                // A UFO holds one source; the document must have no other.
+                Some(Entry::Ufo(_, s)) if saved.sources().count() == 1 => {
+                    ufo::adopt(s, saved, saved.default_source(), target)
+                }
+                Some(Entry::Designspace(_, s)) => designspace::adopt(s, saved, target),
+                Some(Entry::Package(_, s))
+                    if loaded.font.project().files == saved.project().files =>
+                {
+                    package::adopt(s, saved, target)
+                }
+                _ => Ok(false),
+            }
+        };
+        let error = match same {
+            Ok(true) => return Ok(loaded.session),
+            Ok(false) => {
+                let name = target.file_name().unwrap_or_default();
+                incremental::external(target, vec![name.to_string_lossy().into_owned()])
+            }
+            Err(error) => error,
+        };
+        self.close(loaded.session);
+        Err(port(&error))
     }
 
     fn close(&self, session: SessionId) {

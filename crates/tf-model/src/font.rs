@@ -5,15 +5,23 @@
 //! is a valid UFO point sequence; every `LayerId` a glyph or designspace master uses belongs
 //! to a source; layer IDs are unique across sources and layer names within a source; object
 //! identifiers are unique per glyph layer and per font info, and an object with a lib has an
-//! identifier; no font (`lib.plist`) or glyph lib holds `public.objectLibs`.
+//! identifier; no font (`lib.plist`) or glyph lib holds `public.objectLibs`; every number is
+//! finite, so a font always equals itself.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use imbl::OrdMap;
+use imbl::ordmap::DiffItem;
 
-use crate::validate::{Warning, check_font_info, check_glyph_layer, check_lib};
-use crate::{Designspace, Glyph, GlyphId, GlyphTable, LayerId, ModelError, Source, SourceId};
+use crate::validate::{
+    Warning, check_designspace, check_finite, check_font_info, check_glyph_layer, check_lib,
+    check_lib_numbers, check_units_per_em, glyph_layer_texts, source_texts,
+};
+use crate::{
+    Designspace, Glyph, GlyphId, GlyphTable, LayerId, ModelError, Name, Source, SourceId,
+    ValueError,
+};
 
 /// Project files that are not font sources (filled by `tf-io`'s `.typefaced` package, Step 11).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -40,7 +48,7 @@ pub struct Font {
 impl Font {
     /// A font with one source and no glyphs. The source's first layer is the default layer.
     pub fn new(id: SourceId, source: Source) -> Result<Self, ModelError> {
-        check_source(id, &source, &BTreeSet::new())?;
+        check_source(id, &source, &BTreeSet::new(), None)?;
         let default_layer = source.layers.first().ok_or(ModelError::NoLayers(id))?.id;
         Ok(Self {
             glyphs: GlyphTable::new(),
@@ -113,7 +121,7 @@ impl Font {
         if self.sources.contains_key(&id) {
             return Err(ModelError::SourceExists(id));
         }
-        check_source(id, &source, &self.layer_ids_except(None))?;
+        check_source(id, &source, &self.layer_ids_except(None), None)?;
         self.sources.insert(id, Arc::new(source));
         Ok(())
     }
@@ -130,7 +138,7 @@ impl Font {
                 .get(&id)
                 .ok_or(ModelError::SourceNotFound(id))?,
         );
-        check_source(id, &source, &self.layer_ids_except(Some(id)))?;
+        check_source(id, &source, &self.layer_ids_except(Some(id)), Some(&old))?;
         for layer in old.layers.iter().map(|l| l.id) {
             if source.layer(layer).is_none() && self.layer_in_use(layer) {
                 return Err(ModelError::LayerInUse(layer));
@@ -149,9 +157,10 @@ impl Font {
         Ok(())
     }
 
-    /// Sets or clears the designspace. Every master must name an existing source and, if it
-    /// names a layer, a layer of that source.
+    /// Sets or clears the designspace. Its numbers must be finite, and every master must name
+    /// an existing source and, if it names a layer, a layer of that source.
     pub fn set_designspace(&mut self, designspace: Option<Designspace>) -> Result<(), ModelError> {
+        designspace.iter().try_for_each(check_designspace)?;
         for master in designspace.iter().flat_map(|d| &d.masters) {
             let source = self
                 .sources
@@ -234,11 +243,42 @@ impl Font {
         }
     }
 
-    /// Legal but suspicious content: components whose base glyph does not exist.
+    /// Content a user should know about: em sizes that are not above 0, characters XML cannot
+    /// hold, and components whose base glyph does not exist. Names are checked where they are
+    /// defined, not where they are used. A designspace's texts are not checked.
     pub fn warnings(&self) -> Vec<Warning> {
         let mut warnings = Vec::new();
+        for (id, source) in self.sources() {
+            let file = self.file_prefix(id);
+            if let Some(value) = source.font_info.units_per_em()
+                && check_units_per_em(value).is_err()
+            {
+                warnings.push(Warning::UnitsPerEm {
+                    place: format!("{file}fontinfo.plist, unitsPerEm"),
+                    value,
+                });
+            }
+            for (place, character) in source_texts(source) {
+                warnings.push(Warning::ForbiddenCharacter {
+                    place: format!("{file}{place}"),
+                    character,
+                });
+            }
+        }
         for (glyph, data) in self.glyphs.iter() {
+            let name = &data.name;
             for (layer, data) in &data.layers {
+                for (place, character) in glyph_layer_texts(name, data) {
+                    let source = self.layer_source(*layer);
+                    let file = source.map(|id| self.file_prefix(id)).unwrap_or_default();
+                    let layer = source
+                        .and_then(|id| self.source(id)?.layer(*layer))
+                        .map_or("?", |layer| layer.name.as_str());
+                    warnings.push(Warning::ForbiddenCharacter {
+                        place: format!("{file}glyph {:?}, layer {layer:?}, {place}", name.as_str()),
+                        character,
+                    });
+                }
                 for component in &data.components {
                     if self.glyphs.id_of(&component.base).is_none() {
                         warnings.push(Warning::DanglingComponent {
@@ -251,6 +291,19 @@ impl Font {
             }
         }
         warnings
+    }
+
+    /// `<file>, ` to tell the sources of a designspace apart; empty for the only source.
+    fn file_prefix(&self, source: SourceId) -> String {
+        if self.sources.len() == 1 {
+            return String::new();
+        }
+        let masters = self.designspace.iter().flat_map(|d| &d.masters);
+        let file = masters
+            .filter(|master| master.source == source)
+            .map(|master| master.filename.clone())
+            .next();
+        format!("{}, ", file.unwrap_or_else(|| source.to_string()))
     }
 
     fn check_glyph(&self, glyph: &Glyph) -> Result<(), ModelError> {
@@ -292,22 +345,56 @@ impl Font {
 }
 
 /// Checks a source on its own and against the layer IDs other sources use: at least one
-/// layer, unique layer IDs and names, no reserved keys.
+/// layer, unique layer IDs and names, no reserved keys, finite numbers. Of the large parts
+/// (kerning, libs) it checks only what differs from `old`, the source it replaces.
 fn check_source(
     id: SourceId,
     source: &Source,
     taken: &BTreeSet<LayerId>,
+    old: Option<&Source>,
 ) -> Result<(), ModelError> {
     if source.layers.is_empty() {
         return Err(ModelError::NoLayers(id));
     }
     check_lib(&source.lib)?;
     check_font_info(id, &source.font_info)?;
+    let invalid = |what: String, reason: ValueError| ModelError::InvalidValue {
+        place: format!("{id}, {what}"),
+        reason,
+    };
+    if !old.is_some_and(|old| Arc::ptr_eq(&old.lib, &source.lib)) {
+        check_lib_numbers(&source.lib).map_err(|e| invalid("a number in the lib".into(), e))?;
+    }
+    let kerning = |(left, right): &(Name, Name), value: f64| {
+        check_finite(value).map_err(|e| invalid(format!("the kerning of {left} and {right}"), e))
+    };
+    match old {
+        None => source
+            .kerning
+            .iter()
+            .try_for_each(|(pair, value)| kerning(pair, *value))?,
+        Some(old) => {
+            for change in old.kerning.diff(&source.kerning) {
+                if let DiffItem::Add(pair, value)
+                | DiffItem::Update {
+                    new: (pair, value), ..
+                } = change
+                {
+                    kerning(pair, *value)?;
+                }
+            }
+        }
+    }
     let mut ids = BTreeSet::new();
     let mut names = BTreeSet::new();
     // Layer libs are not checked for `public.objectLibs`: norad treats it as an ordinary key
     // there.
     for layer in &source.layers {
+        let known = old.and_then(|old| old.layer(layer.id));
+        if !known.is_some_and(|known| Arc::ptr_eq(&known.lib, &layer.lib)) {
+            check_lib_numbers(&layer.lib)
+                .map_err(|e| invalid(format!("a number in the lib of layer {}", layer.name), e))?;
+        }
         if taken.contains(&layer.id) || !ids.insert(layer.id) {
             return Err(ModelError::DuplicateLayerId(layer.id));
         }
@@ -325,8 +412,10 @@ fn check_source(
 mod tests {
     use super::*;
     use crate::{
-        Component, Contour, GlyphLayer, Guideline, Identifier, LibDict, LibValue, Line, Master,
-        Name, OBJECT_LIBS_KEY, ObjectOwner, Point, PointKind, SourceLayer, Transform, keys,
+        Axis, AxisMapping, Component, Condition, ConditionSet, Contour, Dimension, FontInfo,
+        GlyphLayer, Guideline, Identifier, Instance, LibDict, LibValue, Line, Master, Name,
+        OBJECT_LIBS_KEY, ObjectOwner, Point, PointKind, Rule, SourceLayer, Transform, ValueError,
+        keys,
     };
 
     fn name(s: &str) -> Name {
@@ -746,5 +835,196 @@ mod tests {
         Arc::make_mut(&mut edited.lib).insert("com.example".into(), LibValue::Integer(1));
         assert!(original.lib.is_empty());
         assert_eq!(edited.lib.len(), 1);
+    }
+
+    fn info(key: &str, value: LibValue) -> Arc<FontInfo> {
+        let mut info = FontInfo::default();
+        info.fields.insert(key.into(), value);
+        Arc::new(info)
+    }
+
+    /// Every number of a source is checked when the source comes in, and again when a changed
+    /// one replaces it.
+    #[test]
+    fn sources_hold_finite_numbers_only() {
+        let bad = || LibDict::from_iter([("a".to_owned(), LibValue::Real(f64::NAN))]);
+        type Put = fn(&mut Source, LibDict);
+        let places: [(&str, Put); 4] = [
+            ("fontinfo", |s, _| {
+                s.font_info = info("ascender", LibValue::Real(f64::INFINITY));
+            }),
+            ("kerning", |s, _| {
+                s.kerning.insert((name("A"), name("B")), f64::NAN);
+            }),
+            ("lib", |s, lib| s.lib = Arc::new(lib)),
+            ("layer lib", |s, lib| s.layers[1].lib = Arc::new(lib)),
+        ];
+        let mut font = font();
+        let before = font.clone();
+        for (place, put) in places {
+            let mut source = (**font.source(SourceId(0)).unwrap()).clone();
+            put(&mut source, bad());
+            let refused = |result| match result {
+                Err(ModelError::InvalidValue { reason, .. }) => {
+                    assert_eq!(reason, ValueError::NotFinite, "{place}");
+                }
+                _ => panic!("{place}: accepted"),
+            };
+            refused(Font::new(SourceId(0), source.clone()).map(|_| ()));
+            refused(
+                font.replace_source(SourceId(0), Arc::new(source))
+                    .map(|_| ()),
+            );
+        }
+        assert_eq!(font, before);
+    }
+
+    #[test]
+    fn designspaces_hold_finite_numbers_only() {
+        type Put = fn(&mut Designspace, f32);
+        let at = |v| {
+            vec![Dimension {
+                xvalue: Some(v),
+                ..Dimension::default()
+            }]
+        };
+        let places: [Put; 8] = [
+            |d, v| d.format = v,
+            |d, v| d.axes[0].default = v,
+            |d, v| d.axes[0].maximum = Some(v),
+            |d, v| d.axes[0].values = Some(vec![0.0, v]),
+            |d, v| {
+                let point = AxisMapping {
+                    input: 0.0,
+                    output: v,
+                };
+                d.axes[0].map = Some(vec![point]);
+            },
+            |d, v| {
+                let conditions = vec![Condition {
+                    minimum: Some(v),
+                    ..Condition::default()
+                }];
+                let condition_sets = vec![ConditionSet { conditions }];
+                d.rules.rules.push(Rule {
+                    condition_sets,
+                    ..Rule::default()
+                });
+            },
+            |d, v| d.masters[0].location[0].xvalue = Some(v),
+            |d, v| {
+                let lib = [("a".to_owned(), LibValue::Real(v.into()))];
+                d.lib = LibDict::from_iter(lib);
+            },
+        ];
+        let mut font = font();
+        let space = Designspace {
+            format: 5.0,
+            axes: vec![Axis::default()],
+            masters: vec![Master {
+                location: at(400.0),
+                ..master(0, None)
+            }],
+            instances: vec![Instance {
+                location: at(700.0),
+                ..Instance::default()
+            }],
+            ..Designspace::default()
+        };
+        font.set_designspace(Some(space.clone())).unwrap();
+        for (i, put) in places.into_iter().enumerate() {
+            for value in [f32::NAN, f32::INFINITY] {
+                let mut space = space.clone();
+                put(&mut space, value);
+                let error = font.set_designspace(Some(space)).unwrap_err();
+                assert!(
+                    matches!(error, ModelError::InvalidValue { .. }),
+                    "{i}: {error}"
+                );
+            }
+        }
+        let mut instance = space.clone();
+        instance.instances[0].location = at(f32::NAN);
+        assert!(font.set_designspace(Some(instance)).is_err());
+        assert_eq!(font.designspace().map(|d| &**d), Some(&space));
+    }
+
+    /// Texts that XML cannot hold and em sizes that are not above 0 do not stop a file from
+    /// opening: each gives one warning that says where it is.
+    #[test]
+    fn bad_texts_and_em_sizes_are_warnings() {
+        let text = || LibValue::String("a\u{1}b\u{2}".into());
+        let places = |font: &Font| -> Vec<String> {
+            let place = |warning| match warning {
+                Warning::ForbiddenCharacter { place, character } => {
+                    format!("{place}: {character:?}")
+                }
+                Warning::UnitsPerEm { place, value } => format!("{place}: {value}"),
+                Warning::DanglingComponent { .. } => panic!("no components here"),
+            };
+            font.warnings().into_iter().map(place).collect()
+        };
+        for value in [
+            LibValue::Integer(0),
+            LibValue::Integer(-1),
+            LibValue::Real(-0.5),
+        ] {
+            let mut source = (**font().source(SourceId(0)).unwrap()).clone();
+            source.font_info = info("unitsPerEm", value.clone());
+            let font = Font::new(SourceId(0), source).unwrap();
+            let number = value.as_f64().unwrap();
+            assert_eq!(
+                places(&font),
+                [format!("fontinfo.plist, unitsPerEm: {number}")]
+            );
+        }
+
+        let mut source = (**font().source(SourceId(0)).unwrap()).clone();
+        source.font_info = info("familyName", text());
+        source.lib = Arc::new(LibDict::from_iter([(
+            "list".to_owned(),
+            LibValue::Array(vec![text()]),
+        )]));
+        source.groups.insert(name("g\u{fffe}"), vec![name("A")]);
+        source.features = Arc::from("# \0");
+        source.layers[1].lib = Arc::new(LibDict::from_iter([("k\u{ffff}".to_owned(), text())]));
+        let mut font = Font::new(SourceId(0), source).unwrap();
+        let noted = GlyphLayer {
+            note: Some("a\u{b}".into()),
+            ..square()
+        };
+        font.insert_glyph(glyph("A", &[(0, noted), (1, square())]))
+            .unwrap();
+        assert_eq!(
+            places(&font),
+            [
+                "fontinfo.plist, familyName: '\\u{1}'",
+                "lib.plist: '\\u{1}'",
+                "the name of a group: '\\u{fffe}'",
+                "features.fea: '\\0'",
+                "the lib of layer \"public.background\": '\\u{ffff}'",
+                "the lib of layer \"public.background\": '\\u{1}'",
+                "glyph \"A\", layer \"public.default\", the note: '\\u{b}'",
+            ]
+        );
+
+        // With several sources, the file is named too.
+        let mut second = second_source();
+        second.font_info = info("unitsPerEm", LibValue::Integer(0));
+        let mut font = self::font();
+        font.add_source(SourceId(1), second).unwrap();
+        assert_eq!(places(&font), ["SourceId#1, fontinfo.plist, unitsPerEm: 0"]);
+        font.set_designspace(Some(Designspace {
+            masters: vec![Master {
+                filename: "masters/Bold.ufo".into(),
+                ..master(1, None)
+            }],
+            ..Designspace::default()
+        }))
+        .unwrap();
+        assert_eq!(
+            places(&font),
+            ["masters/Bold.ufo, fontinfo.plist, unitsPerEm: 0"]
+        );
     }
 }

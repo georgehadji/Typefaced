@@ -1,7 +1,7 @@
 //! Loading and saving a designspace project: the `.designspace` file and every UFO it names,
 //! as one model [`Font`] (implementation plan §5.17, ADR-0005; M1 Step 10).
 //!
-//! Load: the file is read (16 MiB limit) and parsed by norad. Every `<source>` `filename`
+//! Load: the file is read (16 MiB and XML nesting limits) and parsed by norad. Every `<source>` `filename`
 //! is checked before anything is opened: a plain relative path ([`check_relative_path`]: no
 //! root, drive, UNC prefix or `..`) whose folders are not links, so it stays inside the
 //! project folder. Each UFO loads once ([`crate::ufo`]'s checks), even when several masters
@@ -9,6 +9,9 @@
 //! the previous source's. Glyphs merge by name across sources. The default source is the UFO
 //! of the master at the default location (axis defaults mapped to design space; a master
 //! without a `layer` first), or the first master's UFO if none is there.
+//!
+//! Two `filename`s are one UFO when they lead to the same folder, which depends on the file
+//! system: `Bold.ufo` and `bold.ufo` are two on Linux.
 //!
 //! Save: each UFO as [`save_ufo`](crate::save_ufo) saves one, with its own session. The
 //! designspace file keeps the bytes it was loaded with (M1 deviation 19): norad drops elements
@@ -20,16 +23,17 @@
 //! adds or removes a source.
 
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use norad::designspace::DesignSpaceDocument;
 use tf_model::{Designspace, Font, Glyph, Master, SourceId};
 
 use crate::IoError;
+use crate::atomic;
 use crate::error::chain;
 use crate::incremental::{self, Stamp};
-use crate::limits::{LIMITS, MAX_FILE_BYTES, check_relative_path};
+use crate::limits::{LIMITS, MAX_FILE_BYTES, check_relative_path, check_xml};
 
 /// The most `<source>` elements a designspace may have. Each UFO has its own limits, so this
 /// bounds the whole project (well above the 3 to 20 masters of real families).
@@ -57,9 +61,87 @@ impl DesignspaceSession {
             .get(&source)
             .map(|(filename, session)| (filename.as_str(), session))
     }
+
+    /// The session of each UFO and its path, as [`Self::ufo`] gives it.
+    pub(crate) fn ufos(&self) -> impl Iterator<Item = (&str, &UfoSession)> {
+        self.sources
+            .values()
+            .map(|(filename, session)| (filename.as_str(), session))
+    }
+
+    /// Pairs of UFOs whose paths differ only in case.
+    pub(crate) fn differ_in_case(&self) -> Vec<(&str, &str)> {
+        let mut seen: BTreeMap<String, &str> = BTreeMap::new();
+        let names = self.ufos().map(|(name, _)| name);
+        names
+            .filter_map(|name| Some((seen.insert(name.to_lowercase(), name)?, name)))
+            .collect()
+    }
+
+    /// The UFO folders a save to the designspace file `path` writes.
+    pub(crate) fn ufo_paths(&self, path: &Path) -> Vec<PathBuf> {
+        let root = path.parent().unwrap_or(Path::new(""));
+        self.sources
+            .values()
+            .filter_map(|(filename, _)| Some(root.join(check_relative_path(filename).ok()?)))
+            .collect()
+    }
 }
 
-/// Loads a designspace and every UFO it names.
+/// As [`ufo::adopt`], for a designspace and its UFOs. False when any of them holds something
+/// else than `font`; the session must then be dropped.
+pub(crate) fn adopt(
+    session: &mut DesignspaceSession,
+    font: &Font,
+    path: &Path,
+) -> Result<bool, IoError> {
+    let loaded = to_norad(&session.designspace, session, path)?;
+    if !font
+        .sources()
+        .map(|(id, _)| id)
+        .eq(session.sources.keys().copied())
+    {
+        return Ok(false);
+    }
+    for (&source, (_, ufo)) in &mut session.sources {
+        if !ufo::adopt(ufo, font, source, path)? {
+            return Ok(false);
+        }
+    }
+    let Some(designspace) = font.designspace() else {
+        return Ok(false);
+    };
+    if to_norad(designspace, session, path)? != loaded {
+        return Ok(false);
+    }
+    session.designspace = (**designspace).clone();
+    Ok(true)
+}
+
+/// The UFO folders a load of the designspace file `path` reads; none when the file is one
+/// [`load_designspace`] refuses (it then says why).
+pub(crate) fn ufo_paths(path: &Path) -> Vec<PathBuf> {
+    let root = path.parent().unwrap_or(Path::new(""));
+    let named = || {
+        read_limited(path).ok()?;
+        let doc = DesignSpaceDocument::load(path).ok()?;
+        if u64::try_from(doc.sources.len()).ok()? > MAX_SOURCES {
+            return None;
+        }
+        doc.sources
+            .iter()
+            .map(|master| {
+                let relative = check_relative_path(&master.filename).ok()?;
+                check_no_links(path, root, &relative).ok()?;
+                Some(root.join(relative))
+            })
+            .collect()
+    };
+    named().unwrap_or_default()
+}
+
+/// Loads a designspace and every UFO it names. Like [`load_ufo`](crate::load_ufo), it changes
+/// nothing on disk and takes no lock.
 pub fn load_designspace(path: &Path) -> Result<(Font, DesignspaceSession), IoError> {
     let bytes = read_limited(path)?;
     let doc = DesignSpaceDocument::load(path).map_err(|e| IoError::Malformed {
@@ -83,9 +165,9 @@ pub fn load_designspace(path: &Path) -> Result<(Font, DesignspaceSession), IoErr
     }
     let root = path.parent().unwrap_or(Path::new(""));
 
-    // One entry per UFO, in the order masters first name them. Windows paths ignore case, so
-    // two spellings of one folder are one UFO.
-    let mut files: Vec<(String, PathBuf)> = Vec::new();
+    // One entry per UFO, in the order masters first name them: its `filename`, its path and the
+    // folder that leads to (none when it does not exist; reading it then fails).
+    let mut files: Vec<(String, PathBuf, Option<PathBuf>)> = Vec::new();
     let mut file_of_master = Vec::with_capacity(doc.sources.len());
     for master in &doc.sources {
         let relative = check_relative_path(&master.filename).map_err(|reason| {
@@ -95,14 +177,14 @@ pub fn load_designspace(path: &Path) -> Result<(Font, DesignspaceSession), IoErr
             }
         })?;
         check_no_links(path, root, &relative)?;
-        let key = master.filename.to_lowercase();
-        let index = match files.iter().position(|(f, _)| f.to_lowercase() == key) {
-            Some(index) => index,
-            None => {
-                files.push((master.filename.clone(), relative));
-                files.len() - 1
-            }
-        };
+        let folder = std::fs::canonicalize(root.join(&relative)).ok();
+        let known = files.iter().position(|(_, path, known)| {
+            *path == relative || (folder.is_some() && *known == folder)
+        });
+        let index = known.unwrap_or_else(|| {
+            files.push((master.filename.clone(), relative, folder));
+            files.len() - 1
+        });
         file_of_master.push(index);
     }
     let default_file = file_of_master
@@ -114,7 +196,7 @@ pub fn load_designspace(path: &Path) -> Result<(Font, DesignspaceSession), IoErr
     let mut model_sources = BTreeMap::new();
     let mut glyphs: BTreeMap<String, Glyph> = BTreeMap::new();
     let mut next_layer = 0u32;
-    for (index, (filename, relative)) in files.into_iter().enumerate() {
+    for (index, (filename, relative, _)) in files.into_iter().enumerate() {
         let id = source_id(path, index)?;
         let ufo_path = root.join(&relative);
         let mut session = ufo::read_ufo(&ufo_path, LIMITS)?;
@@ -196,7 +278,8 @@ pub fn load_designspace(path: &Path) -> Result<(Font, DesignspaceSession), IoErr
 /// `filename`. On error the designspace file is unchanged; UFOs saved before the error stay
 /// saved (each is replaced as a whole, never half-written).
 ///
-/// It blocks (file I/O): async callers run it on a blocking thread.
+/// It takes no lock (see [`save_ufo`](crate::save_ufo)) and blocks (file I/O): async callers
+/// run it on a blocking thread.
 pub fn save_designspace(
     font: &Font,
     session: &mut DesignspaceSession,
@@ -219,10 +302,13 @@ pub fn save_designspace(
                 .into(),
         ));
     }
-    // Each UFO is saved at its loaded `filename`, so a master may not point elsewhere.
+    // Each UFO is saved at its loaded `filename`, so a master may not point elsewhere. The file
+    // may have named the UFO in more than one spelling.
     for master in &designspace.masters {
         let loaded = session.sources.get(&master.source).map(|(f, _)| f);
-        if loaded.is_none_or(|f| f.to_lowercase() != master.filename.to_lowercase()) {
+        let spelled =
+            |known: &Master| known.source == master.source && known.filename == master.filename;
+        if loaded != Some(&master.filename) && !session.designspace.masters.iter().any(spelled) {
             return Err(failed(format!(
                 "master {:?} names {:?}, but its UFO was loaded from {:?}; M1 cannot move a UFO",
                 master.name.as_deref().unwrap_or(""),
@@ -256,6 +342,7 @@ pub fn save_designspace(
             ufo::check_source(font, id, ufo_session, &root.join(relative))?;
         }
     }
+    let mut written: Vec<PathBuf> = Vec::new();
     for (&id, (filename, ufo_session)) in &mut session.sources {
         let relative = check_relative_path(filename)
             .map_err(|reason| failed(format!("source filename {filename:?}: {reason}")))?;
@@ -265,15 +352,29 @@ pub fn save_designspace(
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(|e| failed(chain(&e)))?;
         }
+        if is_one_of(&written, &target) {
+            return Err(failed(format!(
+                "{filename:?} is the folder of another master on this disk; save elsewhere, or \
+                 rename one of them"
+            )));
+        }
         ufo::save_source(font, id, ufo_session, &target, force)?;
+        written.extend(std::fs::canonicalize(&target).ok());
     }
     if write {
-        write_replacing(path, &bytes).map_err(failed)?;
+        atomic::remove_leftovers(path, SystemTime::now());
+        atomic::write_file(path, &bytes).map_err(failed)?;
     }
     session.stamp = (path.to_path_buf(), incremental::stamp_file(path)?);
     session.bytes = bytes;
     session.designspace = (**designspace).clone();
     Ok(())
+}
+
+/// Whether `path` leads to one of `folders` (resolved paths): a file system that ignores case
+/// takes `Bold.ufo` and `bold.ufo` for one folder, and the second save would replace the first.
+fn is_one_of(folders: &[PathBuf], path: &Path) -> bool {
+    std::fs::canonicalize(path).is_ok_and(|folder| folders.contains(&folder))
 }
 
 /// The bytes norad writes for a designspace that changed (lossy: see the module docs).
@@ -282,7 +383,27 @@ fn changed_bytes(
     session: &DesignspaceSession,
     path: &Path,
 ) -> Result<Vec<u8>, IoError> {
-    let doc = mapping::designspace_to_norad(designspace, |master| {
+    let doc = to_norad(designspace, session, path)?;
+    let tmp = atomic::unique_sibling(path, "tf-render")?;
+    let result = doc
+        .save(&tmp)
+        .map_err(|e| chain(&e))
+        // Checked as a load checks it, so that the file can be opened again.
+        .and_then(|()| read_limited(&tmp).map_err(|e| ufo::cannot_reopen(&e, &tmp, path)));
+    let _ = std::fs::remove_file(&tmp);
+    result.map_err(|message| IoError::SaveFailed {
+        path: path.to_path_buf(),
+        message,
+    })
+}
+
+/// The designspace as norad's document, its layers by the names they have in the session's UFOs.
+fn to_norad(
+    designspace: &Designspace,
+    session: &DesignspaceSession,
+    path: &Path,
+) -> Result<DesignSpaceDocument, IoError> {
+    mapping::designspace_to_norad(designspace, |master| {
         let Some(layer) = master.layer else {
             return Ok(None);
         };
@@ -293,45 +414,10 @@ fn changed_bytes(
             .map(|name| Some(name.to_string()))
             .ok_or_else(|| MappingError(format!("master layer {} has no name", layer.0)))
     })
-    .map_err(|e| mapping_error(path, e))?;
-    let tmp = sibling(path, "tf-render")?;
-    let result = doc
-        .save(&tmp)
-        .map_err(|e| chain(&e))
-        .and_then(|()| std::fs::read(&tmp).map_err(|e| chain(&e)));
-    let _ = std::fs::remove_file(&tmp);
-    result.map_err(|message| IoError::SaveFailed {
-        path: path.to_path_buf(),
-        message,
-    })
+    .map_err(|e| mapping_error(path, e))
 }
 
-/// Writes `bytes` to a temporary sibling, syncs it, then renames it over `path`.
-fn write_replacing(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let tmp = sibling(path, "tf-tmp").map_err(|e| e.to_string())?;
-    let written = std::fs::File::create(&tmp)
-        .and_then(|mut file| {
-            file.write_all(bytes)?;
-            file.sync_all()
-        })
-        .and_then(|()| std::fs::rename(&tmp, path));
-    written.map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        chain(&e)
-    })
-}
-
-fn sibling(path: &Path, suffix: &str) -> Result<PathBuf, IoError> {
-    let name = path.file_name().ok_or_else(|| IoError::SaveFailed {
-        path: path.to_path_buf(),
-        message: "the path has no file name".into(),
-    })?;
-    let mut name = name.to_os_string();
-    name.push(format!(".{suffix}"));
-    Ok(path.with_file_name(name))
-}
-
-/// Reads a file of at most [`MAX_FILE_BYTES`].
+/// Reads a designspace file of at most [`MAX_FILE_BYTES`] and checks it with [`check_xml`].
 fn read_limited(path: &Path) -> Result<Vec<u8>, IoError> {
     let meta = std::fs::metadata(path).map_err(|e| IoError::io(path, &e))?;
     if meta.len() > MAX_FILE_BYTES {
@@ -342,7 +428,9 @@ fn read_limited(path: &Path) -> Result<Vec<u8>, IoError> {
             limit: MAX_FILE_BYTES,
         });
     }
-    std::fs::read(path).map_err(|e| IoError::io(path, &e))
+    let bytes = std::fs::read(path).map_err(|e| IoError::io(path, &e))?;
+    check_xml(path, &bytes)?;
+    Ok(bytes)
 }
 
 /// Refuses a source path that passes through a link (a symlink or a junction), which could
@@ -470,6 +558,18 @@ mod tests {
         // A vertical step: the first output at the step.
         let step = axis(0.0, &[(0.0, 0.0), (5.0, 1.0), (5.0, 2.0), (10.0, 3.0)]);
         assert_eq!(to_design(&step, 5.0), 1.0);
+    }
+
+    #[test]
+    fn a_folder_is_known_by_where_its_path_leads() {
+        let dir = std::env::temp_dir().join(format!("tf-io-ds-folders-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("a")).unwrap();
+        std::fs::create_dir_all(dir.join("b")).unwrap();
+        let folders = [std::fs::canonicalize(dir.join("a")).unwrap()];
+        assert!(is_one_of(&folders, &dir.join("b/../a")));
+        assert!(!is_one_of(&folders, &dir.join("b")));
+        assert!(!is_one_of(&folders, &dir.join("missing")));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn master(

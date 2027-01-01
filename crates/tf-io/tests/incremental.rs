@@ -32,6 +32,16 @@ fn times(root: &Path) -> BTreeMap<String, SystemTime> {
         .collect()
 }
 
+/// [`times`] after giving every file an old time: a file written within one tick of the clock
+/// would else have the time of the file it replaces.
+fn old_times(root: &Path) -> BTreeMap<String, SystemTime> {
+    for file in files(root).keys() {
+        let file = std::fs::File::options().write(true).open(root.join(file));
+        file.unwrap().set_modified(SystemTime::UNIX_EPOCH).unwrap();
+    }
+    times(root)
+}
+
 /// The glyph names of the UFO at `path` and, per name, its first layer's width.
 fn glyphs_of(path: &Path) -> BTreeMap<String, f64> {
     glyphs_in(&load_ufo(path).unwrap().0)
@@ -86,7 +96,7 @@ fn a_one_glyph_edit_rewrites_one_glif_with_the_bytes_of_a_full_save() {
     let target = dir.join("font.ufo");
     copy_dir(&min_ufo(), &target);
     let (font, mut session) = load_ufo(&target).unwrap();
-    let before = (files(&target), times(&target));
+    let before = (files(&target), old_times(&target));
     let edited = widen(&font, "A", font.default_layer(), 777.0);
     save_ufo(&edited, &mut session, &target, false).unwrap();
     let after = files(&target);
@@ -111,7 +121,7 @@ fn other_changes_save_the_whole_ufo() {
     let target = dir.join("font.ufo");
     copy_dir(&min_ufo(), &target);
     let (font, mut session) = load_ufo(&target).unwrap();
-    let before = times(&target);
+    let before = old_times(&target);
     let renamed = needs_full_save(&font);
     save_ufo(&renamed, &mut session, &target, false).unwrap();
     // The folder was replaced: every file is new.
@@ -122,6 +132,7 @@ fn other_changes_save_the_whole_ufo() {
     );
     assert_eq!(glyphs_of(&target), glyphs_in(&renamed));
     // The next glyph edit is incremental again.
+    let after = old_times(&target);
     let edited = widen(&renamed, "Renamed", renamed.default_layer(), 640.0);
     save_ufo(&edited, &mut session, &target, false).unwrap();
     assert_eq!(touched(&after, &times(&target)), ["glyphs/R_enamed.glif"]);

@@ -80,13 +80,7 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::specta_builder;
-    use serde_json::{Value, json};
     use specta_typescript::Typescript;
-    use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponseBody};
-    use tauri::test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder};
-    use tauri::webview::InvokeRequest;
-    use tauri::{Manager, WebviewWindow, WebviewWindowBuilder};
-    use tf_ai_host::{CredentialVault, EgressHost, EgressPolicy, UsageLedger};
 
     /// Regenerates `packages/bindings/src/index.ts`. CI fails when the committed
     /// file differs from the output, so the bindings can never drift from Rust.
@@ -102,6 +96,19 @@ mod tests {
             )
             .expect("failed to export the TypeScript bindings");
     }
+}
+
+/// The app's permissions on Tauri's mock runtime. Windows only, like the shipped app: the
+/// host needs the OS keychain.
+#[cfg(test)]
+#[cfg(windows)]
+mod acl_tests {
+    use serde_json::{Value, json};
+    use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponseBody};
+    use tauri::test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder};
+    use tauri::webview::InvokeRequest;
+    use tauri::{Manager, WebviewWindow, WebviewWindowBuilder};
+    use tf_ai_host::{CredentialVault, EgressHost, EgressPolicy, UsageLedger};
 
     fn window(app: &tauri::App<MockRuntime>, label: &str) -> WebviewWindow<MockRuntime> {
         app.get_webview_window(label).unwrap_or_else(|| {
@@ -132,7 +139,6 @@ mod tests {
 
     /// The real capabilities (`generate_context!`) grant the app commands to the `main`
     /// window only; any other window is refused before a command runs.
-    #[cfg(windows)]
     #[test]
     fn only_the_main_window_may_call_the_app_commands() {
         // A test-only keychain entry that this test never writes.

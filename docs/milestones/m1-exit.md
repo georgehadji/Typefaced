@@ -1,6 +1,6 @@
 # M1 exit review: headless engine
 
-Date: 2026-10-21 · Plan: [M1 blueprint](../../plans/typefaced-m1-headless-engine.md), Step 14 · Exit criteria: [implementation plan](../implementation-plan.md) §14, row M1.
+Date: 2026-10-21 · Bug audit added 2027-01-01 · Plan: [M1 blueprint](../../plans/typefaced-m1-headless-engine.md), Step 14 · Exit criteria: [implementation plan](../implementation-plan.md) §14, row M1.
 
 **Verdict.** Each of the three M1 exit criteria has evidence:
 - the byte-stable UFO round trip on the corpus (gate G1);
@@ -177,7 +177,7 @@ The lowest files are in `tf-io`: `repository.rs` 82%, `designspace.rs` 86%, `pac
 - **External changes.** `doc.save` has no `force` field in the catalog yet, so a file changed by another program blocks the save until the user saves elsewhere.
   - Before a full save, the folder scan compares length and modified time first, so a same-length edit within one Windows tick (about 16 ms) can go unnoticed there.
   - The files a save overwrites are always hashed.
-- **Recovery.** A document recovered from a journal has no repository session, so it can only be saved with `doc.saveAs`. If the journal restart after a save fails, journaling stops for that document.
+- ~~**Recovery.** A document recovered from a journal has no repository session, so it can only be saved with `doc.saveAs`. If the journal restart after a save fails, journaling stops for that document.~~ Closed by [#35](https://github.com/georgehadji/Typefaced/pull/35): the journal goes on across saves, and a recovered document saves to its own file.
 - **One repository lock.** Saves are serialised across documents. That is fine for the CLI; the desktop app (M4) needs per-session locks.
 - **quick-xml advisories** stay ignored until the norad upgrade (R16).
 - **One machine.** Every budget except the CI gates was measured on one laptop.
@@ -192,10 +192,10 @@ The lowest files are in `tf-io`: `repository.rs` 82%, `designspace.rs` 86%, `pac
 **M3 / M4:**
 - `doc.save` with `force` in the catalog;
 - per-session repository locks;
-- reopening a recovered document's source in the repository;
-- a journal restart through a temporary journal and a swap;
+- ~~reopening a recovered document's source in the repository;~~ done (#35)
+- ~~a journal restart through a temporary journal and a swap;~~ no longer needed: a save does not restart the journal (#35)
 - the recovery folder under `%LOCALAPPDATA%`;
-- unique temp names for concurrent saves;
+- ~~unique temp names for concurrent saves;~~ done (#33)
 - a Unicode-normalised name check for packages.
 
 **M7 (designspace editing):**
@@ -210,6 +210,61 @@ The lowest files are in `tf-io`: `repository.rs` 82%, `designspace.rs` 86%, `pac
 - `glyph.rename` updating `skipExportGlyphs` and `openTypeCategories` (#22);
 - parsing the designspace once from bytes (#26);
 - a rename retry for `.glif` writes (#28).
+
+## Bug audit after M1 (added 2027-01-01)
+
+An audit on 2026-12-31 attacked the M1 code (`0d0a52c`) with crafted files, random edits, simulated crashes and programs working on one file at once. It found 19 bugs; one more was found while planning the fixes and one by a random test while they went in. All 21 are fixed. Plan and decisions: [M1 fixes](../../plans/typefaced-m1-fixes.md).
+
+| # | Severity | Bug | Fixed in |
+|---|---|---|---|
+| 1 | Critical | Opening a UFO while another program saves it could destroy it | [#33](https://github.com/georgehadji/Typefaced/pull/33) |
+| 2 | Critical | A crash after a save could not be recovered, or came back wrong | [#35](https://github.com/georgehadji/Typefaced/pull/35) |
+| 3 | High | Overlap removal and the other shape operations could return a wrong shape | [#40](https://github.com/georgehadji/Typefaced/pull/40) |
+| 4 | High | A glyph that uses itself as a component ended the process on export | [#37](https://github.com/georgehadji/Typefaced/pull/37) |
+| 5 | High | Deeply nested XML ended the process on load | [#34](https://github.com/georgehadji/Typefaced/pull/34) |
+| 6 | High | A small package could use gigabytes of memory | #34 |
+| 7 | High | Numbers a TTF cannot hold were changed on export without a word | #37 |
+| 8 | High | The AI proxy refused the six commands with a `source` parameter | [#41](https://github.com/georgehadji/Typefaced/pull/41) |
+| 9 | Medium | A conversion left things out without a word | [#38](https://github.com/georgehadji/Typefaced/pull/38), [#39](https://github.com/georgehadji/Typefaced/pull/39) |
+| 10 | Medium | A save could write a file that did not open again | #38 |
+| 11 | Medium | Two masters whose names differ only in case became one | #38 |
+| 12 | Medium | Control characters in names and texts made unreadable XML | [#36](https://github.com/georgehadji/Typefaced/pull/36) |
+| 13 | Medium | A UFO save was not flushed to disk | #33 |
+| 14 | Medium | Feature code could include any file on the computer | #37 |
+| 15 | Medium | An AI answer that was cut off counted as done | [#42](https://github.com/georgehadji/Typefaced/pull/42) |
+| 16 | Low | Numbers changed slightly when a journal was replayed | #35 |
+| 17 | Low | A save followed a link planted at its temporary file | #33 |
+| 18 | Low | The command line tool panicked on a closed pipe or a full disk | #39 |
+| 19 | Low | `unitsPerEm` of 0 was accepted | #36, #37 |
+| 20 | High | A shape operation could run without end | #40 |
+| 21 | Medium | Feature code with Windows line ends could not be saved again after a crash | #40 |
+
+**The audit run again** on the fixes together (Linux, release build, 2027-01-01; all but the fix for bug 21, which came last and has its own tests):
+
+- The audit's programs for files, export, shapes, the AI proxy and two programs on one file find none of the first 20.
+- 1,000 random editing sessions with 60,000 calls and 5,703 saves, crashed at 10,977 points: every recovery gave the same font.
+- 20,000 random outlines that cross themselves, 2,314 random pairs of outlines joined, intersected and subtracted, and the 581 regression cases: no wrong shape and no panic.
+- On Windows, CI runs the save-lock tests and every other test of the workspace. The audit's own programs ran on Linux only.
+
+**Checks and numbers.** CI is green on all three jobs ([#42](https://github.com/georgehadji/Typefaced/pull/42)), which includes every test on Windows. Coverage there: domain and application 98.82% of 13,435 lines (gate 90%), adapters 95.87% of 9,053 lines (gate 80%). The times below come from the same build as the attacks. The machine is a cloud Linux container, not the laptop of the tables above, so the times show that the budgets hold, not a gain.
+
+| Budget | Now |
+|---|---|
+| Commit p95 < 8 ms | 0.184 ms (1 point), 0.220 ms (100), 0.386 ms (1,000), 0.968 ms (5,000) |
+| Memory, 1,000 glyphs with 200 undo steps, < 500 MB | 8.6 MB; 30,000 glyphs: 203.7 → 205.8 MB, as before |
+| Glyph table, middle replace at 30,000 glyphs, < 50 µs p95 | 2.28 µs; rename 3.98 µs |
+| Full load of InriaSans-Regular (591 glyphs) < 2 s | 21.7 ms |
+| Journal append and sync, p95 < 8 ms | 0.181 ms |
+| G1 corpus | 80 UFOs (77 accepted) and 39 designspaces (34 accepted), as before |
+| Overlap removal on the corpus | 548 cases, 0 failing, worst area error 0.00126% |
+
+**What M2 inherits:**
+
+- The export checks in `tf-compile` (component loops, number ranges, includes) move to `tf-qa` as checks over the engine's `Font`.
+- Callers of the shape operations use `Checked<Linesweeper>`, never the bare engine, and show `BooleanError::Unreliable` to the user.
+- `vendor/linesweeper` goes away once a release has the four fixes. Upstream is archived on GitHub and moved to Radicle; the faults are not reported there yet.
+- Export refuses feature files outside the font's folder unless the caller names one shared folder, so the export window needs a way to pick it.
+- The first command that changes a designspace must name what norad drops from it: comments, copy and mute flags, `<variable-fonts>`.
 
 ## Agent instructions (applied 2026-10-21)
 

@@ -13,7 +13,8 @@
 //!
 //! File commands (M1 Step 13): [`Engine::create`] runs `doc.new` and `doc.open`; the actor
 //! runs `doc.save`, `doc.saveAs` and `doc.close` itself ([`crate::files`]), through the
-//! engine's [`FontRepository`], without a journal record: a save starts a new journal.
+//! engine's [`FontRepository`]. The journal goes on across saves ([`crate::journal`]), and
+//! [`Engine::recover`] opens the document it describes.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -23,16 +24,17 @@ use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use arc_swap::ArcSwap;
+use tf_commands::command::DocTemplate;
 use tf_commands::query::SandboxId;
 use tf_commands::sandbox::{ChangeSelection, ChangeSet, MergeReport};
 use tf_commands::{Command, CommandError, ErrorCode, Patch};
 use tf_model::Font;
-use tf_ports::{FontRepository, JournalStore, SessionId};
+use tf_ports::{FontRepository, JournalStore, PortError, SessionId};
 
 use crate::ctx::{ExecCtx, Revision, TxnId};
 use crate::document::{DocState, Document, Outcome};
 use crate::files::{self, Files};
-use crate::journal::{self, FORMAT, Header, JournalError, Op, Record, Reply};
+use crate::journal::{self, Header, Initial, JournalError, Op, Record, Replayed, Reply};
 use crate::patch;
 use crate::reduce::Event;
 
@@ -49,8 +51,9 @@ pub enum EngineEvent {
         events: Vec<Event>,
         patch: Patch,
     },
-    /// Appending to the journal failed. The change stands and the document goes on, but
-    /// without a journal: a later record would leave a gap that replay cannot cross.
+    /// Appending to the journal failed, or keeping a copy of the font before its first save.
+    /// The change or the save stands and the document goes on, but without a journal: a later
+    /// record would leave a gap that replay cannot cross.
     JournalFailed { message: String },
 }
 
@@ -60,7 +63,7 @@ pub struct Engine {
     repository: Option<Arc<dyn FontRepository>>,
 }
 
-/// A document [`Engine::create`] made.
+/// A document [`Engine::create`] or [`Engine::recover`] opened.
 #[derive(Debug)]
 pub struct Created {
     pub handle: DocHandle,
@@ -143,7 +146,8 @@ impl Engine {
     }
 
     /// Opens `font` at revision 0 and starts a journal in `store` whose header names
-    /// `source` (`None` for a new document). The store must be empty
+    /// `source`, the file it came from (`None`: the template of a new document):
+    /// [`recover`](Self::recover) loads it from there. The store must be empty
     /// ([`JournalError::NotEmpty`]): a second header would break replay.
     pub fn open(
         &self,
@@ -166,54 +170,132 @@ impl Engine {
             return Err(JournalError::NotEmpty);
         }
         let document = Document::new(font);
-        let header = Header {
-            format: FORMAT,
-            source: source.clone(),
-            revision: document.state().revision,
-        };
+        let state = document.state();
+        let header = Header::new(&state.font, state.revision, source.clone(), read_only);
         journal::write(store.as_mut(), &header)?;
         let files = Files {
             repository: self.repository.clone(),
             session,
+            detached: None,
+            based: source.is_none(),
             path: source,
             read_only,
-            saved: document.state().font.clone(),
+            saved: state.font.clone(),
             closed: false,
         };
         self.spawn(document, store, files)
     }
 
-    /// Replays the journal in `store` on `initial` (the font as loaded from the header's
-    /// source) and opens the result; new calls go on in the same journal. A transaction
-    /// left open at the end is rolled back, and the rollback is recorded.
-    pub fn recover(
+    /// Opens the document whose journal is in `store`, as it was after the last record: with
+    /// its revision, undo steps, sandboxes and IDs. New calls go on in the same journal. A
+    /// transaction left open at the end is rolled back, and the rollback is recorded.
+    ///
+    /// `doc.save` then writes to the file the document was last saved to or opened from. When
+    /// that file no longer holds what the document left there, it is refused
+    /// (`E_EXTERNAL_CHANGE`) until a `doc.saveAs`.
+    pub fn recover(&self, store: Box<dyn JournalStore>) -> Result<Created, JournalError> {
+        let lines = store.read_all()?;
+        let refused =
+            |e: CommandError| JournalError::Load(PortError::new(e.code.as_str(), e.message));
+        let (font, session, warnings) = match journal::initial(&lines)? {
+            Initial::Template => {
+                let font = files::template(DocTemplate::Blank).map_err(refused)?;
+                (font, None, Vec::new())
+            }
+            Initial::File(path) => {
+                let repository = self
+                    .repository
+                    .as_ref()
+                    .ok_or_else(|| refused(files::no_repository()))?;
+                let loaded = repository.load(&path).map_err(JournalError::Load)?;
+                (loaded.font, Some(loaded.session), loaded.warnings)
+            }
+        };
+        let recovered = self.recover_on(font, session, &lines, store);
+        if recovered.is_err()
+            && let (Some(repository), Some(session)) = (&self.repository, session)
+        {
+            repository.close(session);
+        }
+        let (handle, read_only) = recovered?;
+        Ok(Created {
+            handle,
+            warnings,
+            read_only,
+        })
+    }
+
+    /// Replays `lines`, the content of `store`, on `initial`, which `session` loaded. Also
+    /// returns whether the document is read-only.
+    fn recover_on(
         &self,
         initial: Font,
+        session: Option<SessionId>,
+        lines: &[Vec<u8>],
         mut store: Box<dyn JournalStore>,
-    ) -> Result<DocHandle, JournalError> {
-        let lines = store.read_all()?;
-        let files = Files {
+    ) -> Result<(DocHandle, bool), JournalError> {
+        let Replayed {
+            header,
+            document,
+            saved,
+            based,
+            rolled_back,
+        } = journal::replay(initial.clone(), lines)?;
+        let state = Arc::clone(document.state());
+        let mut note = |op: Op| {
+            let record = Record {
+                revision: state.revision,
+                at_ms: (self.clock)(),
+                op,
+            };
+            journal::write(store.as_mut(), &record)
+        };
+        if let Some((txn, _)) = rolled_back {
+            note(Op::Rollback { txn })?;
+        }
+        let mut files = Files {
             repository: self.repository.clone(),
-            session: None,
-            path: None,
-            read_only: false,
-            saved: initial.clone(),
+            session,
+            detached: None,
+            // A save elsewhere ends it.
+            read_only: header.read_only && saved.is_none(),
+            based: based || header.source.is_none(),
+            path: header.source,
+            saved: initial,
             closed: false,
         };
-        let replayed = journal::replay(initial, &lines)?;
-        if let Some((txn, _)) = replayed.rolled_back {
-            let record = Record {
-                revision: replayed.document.state().revision,
-                at_ms: (self.clock)(),
-                op: Op::Rollback { txn },
-            };
-            journal::write(store.as_mut(), &record)?;
+        // Without a base or a save, `session` already is the one of `path`.
+        let moved = based || saved.is_some();
+        if let Some((path, font)) = saved {
+            files.path = Some(path);
+            files.saved = font;
         }
-        let files = Files {
-            path: replayed.header.source.clone(),
-            ..files
-        };
-        self.spawn(replayed.document, store, files)
+        if let (true, Some(repository), Some(path)) = (moved, &self.repository, files.path.clone())
+        {
+            let mut resumed = repository.resume(&path, &files.saved);
+            if resumed.is_err()
+                && state.font != files.saved
+                && let Ok(session) = repository.resume(&path, &state.font)
+            {
+                // The crash came right after a save, before its record.
+                if let Err(error) = note(Op::Saved { path }) {
+                    repository.close(session);
+                    return Err(error.into());
+                }
+                files.saved = state.font.clone();
+                resumed = Ok(session);
+            }
+            match resumed {
+                Ok(session) => {
+                    if let Some(old) = files.session.replace(session) {
+                        repository.close(old);
+                    }
+                }
+                Err(error) => files.detached = Some(files::port_error(error)),
+            }
+        }
+        let read_only = files.read_only;
+        Ok((self.spawn(document, store, files)?, read_only))
     }
 
     fn spawn(
@@ -228,7 +310,7 @@ impl Engine {
         let (mailbox, inbox) = mpsc::channel();
         let actor = Actor {
             document,
-            journal: Some(store),
+            journal: store,
             journaled: Arc::clone(&journaled),
             clock: Arc::clone(&self.clock),
             current: Arc::clone(&current),
@@ -267,9 +349,9 @@ impl DocHandle {
         self.current.load_full()
     }
 
-    /// Whether every successful call so far is in the journal. After a failed append it
-    /// stays `false` ([`EngineEvent::JournalFailed`]): later calls still succeed, but a
-    /// crash loses them.
+    /// Whether every successful call so far is in the journal. After a failed append, or a
+    /// save without a base, it stays `false` ([`EngineEvent::JournalFailed`]): later calls
+    /// still succeed, but a crash loses them.
     pub fn is_journaled(&self) -> bool {
         self.journaled.load(Ordering::Acquire)
     }
@@ -355,13 +437,27 @@ impl DocHandle {
     /// [`Document::discard`].
     pub fn discard(&self, sandbox: SandboxId) -> Result<(), CommandError> {
         match self.call(Op::Discard { sandbox })? {
-            Reply::Discarded => Ok(()),
+            Reply::Done => Ok(()),
             _ => Err(unexpected()),
         }
     }
 
-    fn call(&self, op: Op) -> Result<Reply, CommandError> {
+    pub(crate) fn call(&self, op: Op) -> Result<Reply, CommandError> {
         self.ask(|reply| Message::Call { op, reply })?
+    }
+
+    /// What `read` finds in the actor: undo steps and sandboxes have no call of their own.
+    #[cfg(test)]
+    pub(crate) fn inspect<T: Send + 'static>(
+        &self,
+        read: impl FnOnce(&Document, &Files) -> T + Send + 'static,
+    ) -> T {
+        let (reply, answer) = mpsc::channel();
+        let read = Box::new(move |document: &Document, files: &Files| {
+            let _ = reply.send(read(document, files));
+        });
+        self.mailbox.send(Message::Inspect(read)).unwrap();
+        answer.recv().unwrap()
     }
 
     fn ask<T>(&self, message: impl FnOnce(Sender<T>) -> Message) -> Result<T, CommandError> {
@@ -395,13 +491,17 @@ enum Message {
     Subscribe {
         reply: Sender<Receiver<EngineEvent>>,
     },
+    #[cfg(test)]
+    Inspect(Inspect),
 }
+
+#[cfg(test)]
+type Inspect = Box<dyn FnOnce(&Document, &Files) + Send>;
 
 struct Actor {
     document: Document,
-    /// `None` after an append failed.
-    journal: Option<Box<dyn JournalStore>>,
-    /// Shared with the handles: `false` after an append failed.
+    journal: Box<dyn JournalStore>,
+    /// Shared with the handles. Once `false`, nothing more is appended.
     journaled: Arc<AtomicBool>,
     clock: Clock,
     current: Arc<ArcSwap<DocState>>,
@@ -432,6 +532,8 @@ impl Actor {
                     self.subscribers.push(events);
                     let _ = reply.send(receiver);
                 }
+                #[cfg(test)]
+                Message::Inspect(read) => read(&self.document, &self.files),
             }
         }
         // Every handle is gone without `doc.close`: free the session (a package's work
@@ -488,7 +590,8 @@ impl Actor {
         Ok(reply)
     }
 
-    /// `doc.save`, `doc.saveAs` and `doc.close` ([`crate::files`]).
+    /// `doc.save`, `doc.saveAs` and `doc.close` ([`crate::files`]). What the saved file does not
+    /// hold comes back as [`Event::Warning`]s.
     fn file_command(&mut self, command: &Command) -> Result<Outcome, CommandError> {
         let state = Arc::clone(self.document.state());
         let repository = self
@@ -496,6 +599,7 @@ impl Actor {
             .repository
             .clone()
             .ok_or_else(files::no_repository);
+        let mut warnings = Vec::new();
         match command {
             Command::DocSave(_) => {
                 if self.files.read_only {
@@ -506,17 +610,22 @@ impl Actor {
                 }
                 let session = self.files.session.ok_or_else(|| {
                     let message = if self.files.path.is_some() {
-                        // A recovered document: its file was never opened in the repository.
+                        // Opened with `Engine::open`, from a font the caller loaded.
                         "the document's file is not open in the repository; use doc.saveAs"
                     } else {
                         "the document has no file yet; use doc.saveAs"
                     };
                     CommandError::new(ErrorCode::InvalidField, message)
                 })?;
-                repository?
+                if let Some(error) = &self.files.detached {
+                    return Err(error.clone());
+                }
+                let repository = repository?;
+                let base = self.keep_base(repository.as_ref());
+                warnings = repository
                     .save(session, &state.font, false)
                     .map_err(files::port_error)?;
-                self.saved(&state);
+                self.saved(&state, base);
             }
             Command::DocSaveAs(p) => {
                 // A newer format's file is never rewritten in this build's format.
@@ -533,7 +642,8 @@ impl Actor {
                     ));
                 }
                 let repository = repository?;
-                let session = repository
+                let base = self.keep_base(repository.as_ref());
+                let saved = repository
                     .save_as(
                         self.files.session,
                         &state.font,
@@ -542,14 +652,16 @@ impl Actor {
                         p.overwrite,
                     )
                     .map_err(files::port_error)?;
-                if let Some(old) = self.files.session.replace(session)
-                    && old != session
+                if let Some(old) = self.files.session.replace(saved.session)
+                    && old != saved.session
                 {
                     repository.close(old);
                 }
+                warnings = saved.warnings;
                 self.files.path = Some(p.path.clone());
                 self.files.read_only = false;
-                self.saved(&state);
+                self.files.detached = None;
+                self.saved(&state, base);
             }
             Command::DocClose(p) => {
                 if !p.discard && state.font != self.files.saved {
@@ -563,9 +675,7 @@ impl Actor {
                 }
                 // Nothing in the journal is worth recovering any more: the document is
                 // saved, or its changes were discarded.
-                if let Some(store) = self.journal.as_mut() {
-                    let _ = store.clear();
-                }
+                let _ = self.journal.clear();
                 self.files.closed = true;
             }
             other => {
@@ -580,45 +690,83 @@ impl Actor {
         }
         Ok(Outcome {
             revision: state.revision,
-            events: Vec::new(),
+            events: warnings
+                .into_iter()
+                .map(|message| Event::Warning { message })
+                .collect(),
             touched: BTreeSet::new(),
         })
     }
 
-    /// After a successful save: `state` is the new saved state, and the journal starts over
-    /// from it, naming the saved file.
-    fn saved(&mut self, state: &Arc<DocState>) {
+    /// Before the first save, which may replace the file the journal starts from: puts a copy
+    /// of the font as it was opened next to the journal and records it. An error says why the
+    /// journal cannot be replayed once the save is done; the save goes on all the same.
+    fn keep_base(&mut self, repository: &dyn FontRepository) -> Result<(), String> {
+        if self.files.based {
+            return Ok(());
+        }
+        if !self.journaled.load(Ordering::Acquire) {
+            return Err("the journal has stopped".to_owned());
+        }
+        let source = self.files.path.as_deref().unwrap_or_default();
+        let format = files::format_of(source).ok_or("the source has no known format")?;
+        let mut path = self.journal.new_base_folder().map_err(|e| e.to_string())?;
+        path.push("font");
+        path.set_extension(files::extension(format));
+        let path = path
+            .to_str()
+            .ok_or("the path of the journal is not Unicode")?
+            .to_owned();
+        // Its warnings are not the user's: they are about the copy.
+        let copy = repository
+            .save_as(self.files.session, &self.files.saved, format, &path, false)
+            .map_err(|e| e.to_string())?;
+        repository.close(copy.session);
+        self.note(Op::Base { path });
+        self.files.based = true;
+        Ok(())
+    }
+
+    /// After a successful save of `state`. `base` is what [`keep_base`] returned before it.
+    ///
+    /// [`keep_base`]: Self::keep_base
+    fn saved(&mut self, state: &Arc<DocState>, base: Result<(), String>) {
         self.files.saved = state.font.clone();
-        let Some(store) = self.journal.as_mut() else {
-            return;
-        };
-        let header = Header {
-            format: FORMAT,
-            source: self.files.path.clone(),
-            revision: state.revision,
-        };
-        let restarted = store
-            .clear()
-            .and_then(|()| journal::write(store.as_mut(), &header));
-        if let Err(error) = restarted {
-            self.journal = None;
-            self.journaled.store(false, Ordering::Release);
-            self.broadcast(EngineEvent::JournalFailed {
-                message: error.to_string(),
-            });
+        if let Err(message) = base {
+            self.stop_journal(message);
+        }
+        if self.journaled.load(Ordering::Acquire) {
+            let path = self.files.path.clone().unwrap_or_default();
+            self.note(Op::Saved { path });
+        } else {
+            // The file now holds every edit. The journal has a gap, or starts from a file
+            // that already holds its edits: a replay would be older, or make them twice.
+            let _ = self.journal.clear();
         }
     }
 
+    /// Records something about the document's files, at the current revision.
+    fn note(&mut self, op: Op) {
+        self.record(&Record {
+            revision: self.document.state().revision,
+            at_ms: (self.clock)(),
+            op,
+        });
+    }
+
     fn record(&mut self, record: &Record) {
-        let Some(store) = self.journal.as_mut() else {
+        if !self.journaled.load(Ordering::Acquire) {
             return;
-        };
-        if let Err(error) = journal::write(store.as_mut(), record) {
-            self.journal = None;
-            self.journaled.store(false, Ordering::Release);
-            self.broadcast(EngineEvent::JournalFailed {
-                message: error.to_string(),
-            });
+        }
+        if let Err(error) = journal::write(self.journal.as_mut(), record) {
+            self.stop_journal(error.to_string());
+        }
+    }
+
+    /// Stops the journal and tells the subscribers, once.
+    fn stop_journal(&mut self, message: String) {
+        if self.journaled.swap(false, Ordering::AcqRel) {
+            self.broadcast(EngineEvent::JournalFailed { message });
         }
     }
 
@@ -631,6 +779,7 @@ impl Actor {
 #[cfg(test)]
 mod tests {
     use std::io;
+    use std::path::PathBuf;
     use std::sync::atomic::AtomicU64;
 
     use tf_commands::command::{DocUndo, GlyphId, GlyphSetWidth, LayerId};
@@ -691,13 +840,10 @@ mod tests {
         let engine = ticking();
         let (doc, journal) = open(&engine);
         let header: Header = serde_json::from_slice(&journal.read_all().unwrap()[0]).unwrap();
+        let source = Some("a.ufo".to_owned());
         assert_eq!(
             header,
-            Header {
-                format: FORMAT,
-                source: Some("a.ufo".to_owned()),
-                revision: Revision(0),
-            }
+            Header::new(&fixture::font(), Revision(0), source, false)
         );
 
         let outcome = doc.execute(&cli(), &width(0, 700.0)).unwrap();
@@ -844,6 +990,10 @@ mod tests {
             Ok(Vec::new())
         }
 
+        fn new_base_folder(&mut self) -> io::Result<PathBuf> {
+            Err(io::ErrorKind::Unsupported.into())
+        }
+
         fn clear(&mut self) -> io::Result<()> {
             Ok(())
         }
@@ -872,6 +1022,10 @@ mod tests {
 
         fn read_all(&self) -> io::Result<Vec<Vec<u8>>> {
             Ok(Vec::new())
+        }
+
+        fn new_base_folder(&mut self) -> io::Result<PathBuf> {
+            Err(io::ErrorKind::Unsupported.into())
         }
 
         fn clear(&mut self) -> io::Result<()> {
@@ -921,7 +1075,7 @@ mod tests {
             Err(JournalError::Io(_))
         ));
         assert!(matches!(
-            engine.recover(fixture::font(), Box::new(Failing { ok: 0 })),
+            engine.recover(Box::new(Failing { ok: 0 })),
             Err(JournalError::NoHeader)
         ));
 
@@ -960,9 +1114,15 @@ mod tests {
         let before_crash = doc.snapshot();
         drop(doc);
 
-        let doc = engine
-            .recover(fixture::font(), Box::new(journal.clone()))
-            .unwrap();
+        // The fixture is not a file, so the font is given instead of loaded.
+        let recover = |journal: &MemoryJournal| {
+            let lines = journal.read_all().unwrap();
+            engine
+                .recover_on(fixture::font(), None, &lines, Box::new(journal.clone()))
+                .unwrap()
+                .0
+        };
+        let doc = recover(&journal);
         let state = doc.snapshot();
         assert_eq!(state.revision, before_crash.revision.next());
         assert_eq!(state.font, committed.font);
@@ -974,7 +1134,7 @@ mod tests {
         doc.execute(&cli(), &width(0, 720.0)).unwrap();
         let expected = doc.snapshot();
         drop(doc);
-        let again = engine.recover(fixture::font(), Box::new(journal)).unwrap();
+        let again = recover(&journal);
         assert_eq!(again.snapshot().as_ref(), expected.as_ref());
     }
 

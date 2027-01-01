@@ -34,7 +34,7 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | Full architecture and roadmap | `docs/implementation-plan.md` |
 | Current work and what is left | `plans/` (status table) |
 | IPC command types | `crates/tf-commands/src/lib.rs` (`AppInfo`) → `packages/bindings/src/index.ts`; the command catalog (not exported in M1): `crates/tf-commands/src/command.rs`, `query.rs`, `registry.rs` |
-| Compiling a UFO or designspace to TTF, or a UFO to OTF | `crates/tf-compile/src/lib.rs` |
+| Compiling a UFO or designspace to TTF, or a UFO to OTF | `crates/tf-compile/src/lib.rs` (checks first: `preflight/`) |
 | Writing a `CFF ` table from cubic outlines | `crates/tf-cff/src/lib.rs` |
 | Tauri command registration | `apps/desktop/src-tauri/src/lib.rs` |
 | AI egress: API key storage, request policy, streaming proxy | `crates/tf-ai-host/src/` → `apps/desktop/src-tauri/src/ai.rs` |
@@ -47,7 +47,7 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | Loading and saving a designspace project (masters, sparse layers, kept file bytes) | `crates/tf-io/src/designspace.rs` → `ufo.rs`; conversions in `mapping.rs` |
 | Opening and saving documents (`doc.new`, `doc.open`, `doc.save`, `doc.saveAs`, `doc.close`) | `crates/tf-engine/src/engine.rs` (`Engine::create`, the actor) → `files.rs`; the port in `crates/tf-ports/src/repository.rs`; the adapter in `crates/tf-io/src/repository.rs` |
 | The command line (`typefaced info`, `convert`) | `crates/tf-cli/src/main.rs` |
-| Boolean operations (remove overlap, union, intersection, difference) | `crates/tf-geometry/src/boolean.rs` (port) → `crates/tf-boolean/src/lib.rs` (linesweeper) |
+| Boolean operations (remove overlap, union, intersection, difference) | `crates/tf-geometry/src/boolean.rs` (port) → `crates/tf-boolean/src/checked.rs` (checks every result) → `lib.rs` (linesweeper, a changed copy in `vendor/linesweeper/`) |
 | Geometry kernel (hit testing, point edits) | `crates/tf-geometry/src/lib.rs` → `crates/tf-wasm/src/lib.rs` → `packages/geometry-wasm` |
 | UI code | `apps/desktop/src/` |
 | Repository gates (layering, licenses, coverage, corpus) | `xtask/src/` |
@@ -90,8 +90,9 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `crates/tf-commands/src/snapshots/` | [CONTEXT.md](crates/tf-commands/src/snapshots/CONTEXT.md) | insta snapshots of the command and query schemas |
 | `crates/tf-compile/` | [CONTEXT.md](crates/tf-compile/CONTEXT.md) | Font compiler crate (adapter layer): UFO and designspace to TTF through fontc; TTF to OTF |
 | `crates/tf-compile/src/` | [CONTEXT.md](crates/tf-compile/src/CONTEXT.md) | Compile functions, OTF transplant, source outline reader, error type |
+| `crates/tf-compile/src/preflight/` | [CONTEXT.md](crates/tf-compile/src/preflight/CONTEXT.md) | Checks before a compile: components, numbers, includes |
 | `crates/tf-compile/examples/` | [CONTEXT.md](crates/tf-compile/examples/CONTEXT.md) | Timing programs for Spikes 1 and 2 |
-| `crates/tf-compile/tests/` | [CONTEXT.md](crates/tf-compile/tests/CONTEXT.md) | Fixture, corpus, designspace 5 and OTF tests |
+| `crates/tf-compile/tests/` | [CONTEXT.md](crates/tf-compile/tests/CONTEXT.md) | Fixture, preflight, corpus, designspace 5 and OTF tests |
 | `crates/tf-compile/tests/data/` | [CONTEXT.md](crates/tf-compile/tests/data/CONTEXT.md) | Input files for the tests |
 | `crates/tf-engine/` | [CONTEXT.md](crates/tf-engine/CONTEXT.md) | Document engine crate (application layer): reducers, history, transactions, sandboxes, the document actor and its journal |
 | `crates/tf-engine/benches/` | [CONTEXT.md](crates/tf-engine/benches/CONTEXT.md) | Commit gate and memory budgets |
@@ -99,6 +100,7 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `crates/tf-engine/proptest-regressions/` | [CONTEXT.md](crates/tf-engine/proptest-regressions/CONTEXT.md) | Failure seeds that proptest replays |
 | `crates/tf-engine/src/` | [CONTEXT.md](crates/tf-engine/src/CONTEXT.md) | Document, actor, journal, history, execution context, DTO mapping, patches, sandbox merge |
 | `crates/tf-engine/src/reduce/` | [CONTEXT.md](crates/tf-engine/src/reduce/CONTEXT.md) | Reducer dispatch, one file per command family |
+| `crates/tf-engine/tests/` | [CONTEXT.md](crates/tf-engine/tests/CONTEXT.md) | Engine tests on saved files |
 | `crates/tf-geometry/` | [CONTEXT.md](crates/tf-geometry/CONTEXT.md) | Geometry kernel crate on packed outlines (domain layer) |
 | `crates/tf-geometry/benches/` | [CONTEXT.md](crates/tf-geometry/benches/CONTEXT.md) | Headless timing of the hit test |
 | `crates/tf-geometry/src/` | [CONTEXT.md](crates/tf-geometry/src/CONTEXT.md) | Hit testing and point edits |
@@ -135,6 +137,11 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `tests/` | [CONTEXT.md](tests/CONTEXT.md) | Shared test data |
 | `tests/corpus/` | [CONTEXT.md](tests/corpus/CONTEXT.md) | Pinned, downloaded font corpus |
 | `tests/fixtures/` | [CONTEXT.md](tests/fixtures/CONTEXT.md) | Small committed fonts; also covers `min.ufo/` |
+| `vendor/` | [CONTEXT.md](vendor/CONTEXT.md) | Changed copies of third-party crates, outside the workspace |
+| `vendor/linesweeper/` | [CONTEXT.md](vendor/linesweeper/CONTEXT.md) | linesweeper 0.4.0 with four fixes: what changed and why |
+| `vendor/linesweeper/src/` | [CONTEXT.md](vendor/linesweeper/src/CONTEXT.md) | The library: entry points, topology, output positions |
+| `vendor/linesweeper/src/curve/` | [CONTEXT.md](vendor/linesweeper/src/curve/CONTEXT.md) | Order of two curves |
+| `vendor/linesweeper/src/sweep/` | [CONTEXT.md](vendor/linesweeper/src/sweep/CONTEXT.md) | The sweep line |
 | `xtask/` | [CONTEXT.md](xtask/CONTEXT.md) | Repository task runner crate (tool layer) |
 | `xtask/src/` | [CONTEXT.md](xtask/src/CONTEXT.md) | Gate implementations |
 
@@ -251,12 +258,15 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   └── Cargo.toml
 │   ├── tf-boolean/
 │   │   ├── benches/ops.rs
-│   │   ├── src/lib.rs
+│   │   ├── src/
+│   │   │   ├── checked.rs
+│   │   │   └── lib.rs
 │   │   ├── tests/
 │   │   │   ├── common/
 │   │   │   │   ├── cases.rs
 │   │   │   │   ├── mod.rs
 │   │   │   │   └── oracle.rs
+│   │   │   ├── checked.rs
 │   │   │   ├── properties.proptest-regressions
 │   │   │   ├── properties.rs
 │   │   │   └── regression.rs
@@ -326,6 +336,13 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── baseline.rs
 │   │   │   └── compile.rs
 │   │   ├── src/
+│   │   │   ├── preflight/
+│   │   │   │   ├── components.rs
+│   │   │   │   ├── graph.rs
+│   │   │   │   ├── includes.rs
+│   │   │   │   ├── mod.rs
+│   │   │   │   ├── numbers.rs
+│   │   │   │   └── project.rs
 │   │   │   ├── lib.rs
 │   │   │   ├── otf.rs
 │   │   │   └── source.rs
@@ -334,7 +351,8 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── compile_fixture.rs
 │   │   │   ├── corpus.rs
 │   │   │   ├── designspace_v5.rs
-│   │   │   └── otf.rs
+│   │   │   ├── otf.rs
+│   │   │   └── preflight.rs
 │   │   └── Cargo.toml
 │   ├── tf-engine/
 │   │   ├── benches/
@@ -359,24 +377,31 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── map.rs
 │   │   │   ├── patch.rs
 │   │   │   ├── query.rs
+│   │   │   ├── recovery.rs
 │   │   │   └── sandbox.rs
+│   │   ├── tests/saved_files.rs
 │   │   └── Cargo.toml
 │   ├── tf-geometry/
 │   │   ├── benches/hit_test.rs
 │   │   ├── src/
 │   │   │   ├── boolean.rs
+│   │   │   ├── deviation.rs
 │   │   │   └── lib.rs
 │   │   └── Cargo.toml
 │   ├── tf-io/
 │   │   ├── benches/journal.rs
 │   │   ├── src/
+│   │   │   ├── atomic.rs
 │   │   │   ├── designspace.rs
 │   │   │   ├── error.rs
 │   │   │   ├── incremental.rs
 │   │   │   ├── journal.rs
 │   │   │   ├── lib.rs
 │   │   │   ├── limits.rs
+│   │   │   ├── lock.rs
+│   │   │   ├── losses.rs
 │   │   │   ├── mapping.rs
+│   │   │   ├── names.rs
 │   │   │   ├── package.rs
 │   │   │   ├── repository.rs
 │   │   │   └── ufo.rs
@@ -384,12 +409,15 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── common/
 │   │   │   │   ├── mod.rs
 │   │   │   │   └── rich.rs
+│   │   │   ├── concurrent.rs
 │   │   │   ├── corpus.rs
 │   │   │   ├── designspace.rs
 │   │   │   ├── edits.rs
 │   │   │   ├── incremental.rs
+│   │   │   ├── nesting.rs
 │   │   │   ├── package.rs
 │   │   │   ├── repository.rs
+│   │   │   ├── saves.rs
 │   │   │   └── ufo.rs
 │   │   └── Cargo.toml
 │   ├── tf-model/
@@ -464,6 +492,8 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── fontTools.test.ts
 │   │   │   ├── fontTools.ts
 │   │   │   ├── index.ts
+│   │   │   ├── outcome.test.ts
+│   │   │   ├── outcome.ts
 │   │   │   ├── tauriFetch.test.ts
 │   │   │   └── tauriFetch.ts
 │   │   ├── package.json
@@ -478,6 +508,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │       └── package.json
 ├── plans/
 │   ├── typefaced-m0-foundations-and-spikes.md
+│   ├── typefaced-m1-fixes.md
 │   ├── typefaced-m1-headless-engine.md
 │   └── typefaced-m2-build-pipeline.md
 ├── spikes/
@@ -515,6 +546,34 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │       ├── fontinfo.plist
 │       ├── layercontents.plist
 │       └── metainfo.plist
+├── vendor/linesweeper/
+│   ├── src/
+│   │   ├── curve/
+│   │   │   ├── line.rs
+│   │   │   ├── mod.rs
+│   │   │   ├── split_quad.rs
+│   │   │   └── transverse.rs
+│   │   ├── sweep/
+│   │   │   ├── mod.rs
+│   │   │   ├── output_event.rs
+│   │   │   ├── range.rs
+│   │   │   └── sweep_line.rs
+│   │   ├── arbitrary.rs
+│   │   ├── generators.rs
+│   │   ├── geom.rs
+│   │   ├── lib.rs
+│   │   ├── num.rs
+│   │   ├── order.rs
+│   │   ├── perturbation.rs
+│   │   ├── position.rs
+│   │   ├── segments.rs
+│   │   ├── topology.rs
+│   │   ├── treevec.rs
+│   │   └── typed_vec.rs
+│   ├── Cargo.toml
+│   ├── LICENSE-APACHE
+│   ├── LICENSE-MIT
+│   └── README.md
 ├── xtask/
 │   ├── src/
 │   │   ├── context.rs

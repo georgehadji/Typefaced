@@ -3,13 +3,16 @@
 //! the engine writes and parses the entries. Every flush is a `File::sync_data`. A crash
 //! during an append leaves a torn last line: reading drops it, and opening cuts it off so
 //! the next append starts a line of its own. The caller gives the path (the recovery folder
-//! under `%LOCALAPPDATA%` is `tf-platform`'s job, M4).
+//! under `%LOCALAPPDATA%` is `tf-platform`'s job, M4). The copy of the document as it was first
+//! opened lies next to the file, in `<file>.base/`.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use tf_ports::JournalStore;
+
+use crate::atomic::{folder_of, sync_folder};
 
 /// A journal file.
 #[derive(Debug)]
@@ -42,10 +45,11 @@ impl FileJournal {
         })
     }
 
-    /// Starts a new, empty journal at `path`, replacing the one there.
+    /// Starts a new, empty journal at `path`, replacing the one there and its base.
     pub fn create(path: &Path) -> io::Result<Self> {
         let file = File::create(path)?;
         file.sync_data()?;
+        remove_folder(&base_of(path))?;
         Ok(Self {
             path: path.to_owned(),
             file,
@@ -58,11 +62,34 @@ impl FileJournal {
     }
 }
 
+fn base_of(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".base");
+    name.into()
+}
+
+fn remove_folder(path: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
 impl JournalStore for FileJournal {
+    fn new_base_folder(&mut self) -> io::Result<PathBuf> {
+        let folder = base_of(&self.path);
+        remove_folder(&folder)?;
+        fs::create_dir(&folder)?;
+        sync_folder(folder_of(&folder))?;
+        Ok(folder)
+    }
+
     fn clear(&mut self) -> io::Result<()> {
+        // The lines first: without their base they could be replayed on the wrong font.
         self.file.set_len(0)?;
         self.file.seek(SeekFrom::Start(0))?;
-        self.file.sync_data()
+        self.file.sync_data()?;
+        remove_folder(&base_of(&self.path))
     }
 
     fn append(&mut self, line: &[u8]) -> io::Result<()> {
@@ -167,6 +194,26 @@ mod tests {
         journal.append(b"new").unwrap();
         journal.flush().unwrap();
         assert_eq!(lines(&journal), [b"new".to_vec()]);
+    }
+
+    #[test]
+    fn the_base_folder_goes_with_the_lines() {
+        let temp = TempFile::new();
+        let mut journal = FileJournal::create(&temp.0).unwrap();
+        let base = journal.new_base_folder().unwrap();
+        fs::write(base.join("old"), "x").unwrap();
+        // A second call empties it.
+        assert_eq!(journal.new_base_folder().unwrap(), base);
+        assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
+        journal.append(b"a").unwrap();
+        journal.clear().unwrap();
+        assert!(lines(&journal).is_empty());
+        assert!(!base.exists());
+        // No base: nothing to delete.
+        journal.clear().unwrap();
+        journal.new_base_folder().unwrap();
+        FileJournal::create(&temp.0).unwrap();
+        assert!(!base.exists());
     }
 
     #[test]

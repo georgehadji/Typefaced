@@ -562,15 +562,15 @@ fn touched(entity: &DataEntity) -> Touched {
 fn pick(entity: &Entity) -> Result<Pick, CommandError> {
     Ok(match entity {
         Entity::Glyph { glyph } => Pick::Glyph(map::glyph_id(*glyph)),
-        Entity::NewGlyph { name } => Pick::NewGlyph(map::name(name)?),
+        Entity::NewGlyph { name } => Pick::NewGlyph(map::known_name(name)?),
         Entity::FontData { source, entity } => {
             let s = SourceId(source.0);
             Pick::Data(match entity {
                 FontEntity::Info { key } => DataEntity::FontInfo(s, key.clone()),
                 FontEntity::KerningPair { left, right } => {
-                    DataEntity::KerningPair(s, map::name(left)?, map::name(right)?)
+                    DataEntity::KerningPair(s, map::known_name(left)?, map::known_name(right)?)
                 }
-                FontEntity::Group { name } => DataEntity::Group(s, map::name(name)?),
+                FontEntity::Group { name } => DataEntity::Group(s, map::known_name(name)?),
                 FontEntity::Features => DataEntity::Features(s),
                 FontEntity::Lib { key } => DataEntity::SourceLib(s, key.clone()),
                 FontEntity::Layers => DataEntity::Layers(s),

@@ -129,7 +129,7 @@ pub struct Source {
     pub lib: Arc<LibDict>,
     pub groups: Groups,
     pub kerning: Kerning,
-    /// `features.fea`, verbatim.
+    /// `features.fea`, with line feeds as line ends ([`line_feeds`](crate::line_feeds)).
     pub features: Arc<str>,
     /// In `layercontents.plist` order; the first is the default layer. Never empty.
     pub layers: Vec<SourceLayer>,

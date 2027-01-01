@@ -24,6 +24,8 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
+# Real files for the recovery tests; a development dependency is not a layer dependency.
+tf-io = { path = "../tf-io" }
 # The model's proptest generators (`tf_model::testing`).
 tf-model = { path = "../tf-model", features = ["testing"] }
 

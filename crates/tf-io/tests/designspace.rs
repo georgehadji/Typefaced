@@ -278,6 +278,13 @@ fn broken_projects_are_refused_with_their_code() {
     .unwrap();
     assert_code(load_designspace(&path), "E_INVALID_FIELD", "nope");
 
+    for value in ["nan", "inf"] {
+        let to = format!("xvalue=\"{value}\"");
+        std::fs::write(&path, DESIGNSPACE.replace("xvalue=\"200\"", &to)).unwrap();
+        let finite = "must be a finite number";
+        assert_code(load_designspace(&path), "E_INVALID_FIELD", finite);
+    }
+
     std::fs::write(&path, "<designspace format=\"5.0\"/>").unwrap();
     assert_code(load_designspace(&path), "E_UFO_MALFORMED", "no sources");
 
@@ -292,7 +299,7 @@ fn broken_projects_are_refused_with_their_code() {
 }
 
 #[test]
-fn two_spellings_of_one_ufo_load_it_once() {
+fn two_spellings_are_one_ufo_where_the_file_system_says_so() {
     let dir = TempDir::new("ds-case");
     let path = project(
         dir.path(),
@@ -301,8 +308,16 @@ fn two_spellings_of_one_ufo_load_it_once() {
             r#"filename="masters/light.UFO" name="Light support""#,
         ),
     );
-    let (font, _) = load_designspace(&path).unwrap();
-    assert_eq!(font.sources().count(), 2);
+    let result = load_designspace(&path);
+    if cfg!(any(windows, target_os = "macos")) {
+        let (font, mut session) = result.unwrap();
+        assert_eq!(font.sources().count(), 2);
+        // Both spellings are still the UFO they were loaded from.
+        save_designspace(&font, &mut session, &path, false).unwrap();
+    } else {
+        // `light.UFO` is another name, and no such folder exists.
+        assert_code(result, "E_IO", "light.UFO");
+    }
 }
 
 #[test]

@@ -9,7 +9,7 @@ use tf_commands::{CommandError, ErrorCode, PackedOutline};
 use tf_geometry::flags;
 use tf_model::{
     Contour, Font, Glyph, GlyphId, GlyphLayer, LayerId, ModelError, Name, Point, PointKind, Source,
-    SourceId, Transform,
+    SourceId, Transform, check_finite, check_text,
 };
 
 pub(crate) fn glyph_id(id: dto::GlyphId) -> GlyphId {
@@ -172,9 +172,27 @@ pub(crate) fn count(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
-/// A glyph name; `E_INVALID_NAME` when it breaks the UFO name rules.
+/// A name a command writes; `E_INVALID_NAME` when it breaks the UFO name rules or holds a
+/// character that XML cannot.
 pub(crate) fn name(name: &str) -> Result<Name, CommandError> {
+    check_text(name).map_err(|reason| {
+        let message = format!("the name {name:?} {reason}");
+        CommandError::new(ErrorCode::InvalidName, message)
+    })?;
+    known_name(name)
+}
+
+/// A name that only looks something up. A loaded file may hold names that [`name`] refuses,
+/// and a command must still be able to remove them.
+pub(crate) fn known_name(name: &str) -> Result<Name, CommandError> {
     Name::new(name).map_err(model_error)
+}
+
+/// A text a command writes; `E_INVALID_FIELD` when it holds a character that XML cannot.
+pub(crate) fn text<'a>(field: &str, text: &'a str) -> Result<&'a str, CommandError> {
+    check_text(text)
+        .map(|()| text)
+        .map_err(|reason| CommandError::new(ErrorCode::InvalidField, format!("{field} {reason}")))
 }
 
 /// A Unicode scalar value; `E_INVALID_FIELD` for a surrogate or a value above U+10FFFF.
@@ -190,14 +208,10 @@ pub(crate) fn codepoint(value: u32) -> Result<char, CommandError> {
 /// A finite number of font units; `E_INVALID_FIELD` for NaN or an infinity (a NaN would
 /// also make two equal fonts compare unequal).
 pub(crate) fn units(field: &str, value: f64) -> Result<f64, CommandError> {
-    if value.is_finite() {
-        Ok(value)
-    } else {
-        Err(CommandError::new(
-            ErrorCode::InvalidField,
-            format!("{field} must be a finite number, not {value}"),
-        ))
-    }
+    check_finite(value).map(|()| value).map_err(|reason| {
+        let message = format!("{field} {reason}, not {value}");
+        CommandError::new(ErrorCode::InvalidField, message)
+    })
 }
 
 /// The stable code of a model error; the message is the model's.
@@ -222,14 +236,15 @@ pub(crate) fn model_error(error: ModelError) -> CommandError {
         | M::DuplicateIdentifier { .. }
         | M::ObjectLibWithoutIdentifier { .. }
         | M::NoGlyphLayers(_)
-        | M::ReservedKey(_) => ErrorCode::InvalidField,
+        | M::ReservedKey(_)
+        | M::InvalidValue { .. } => ErrorCode::InvalidField,
     };
     CommandError::new(code, error.to_string())
 }
 
 #[cfg(test)]
 mod tests {
-    use tf_model::{ContourError, Identifier, ObjectOwner, SourceId};
+    use tf_model::{ContourError, Identifier, ObjectOwner, SourceId, ValueError};
 
     use super::*;
 
@@ -250,6 +265,17 @@ mod tests {
         assert_eq!(
             codepoint(0x11_0000).unwrap_err().code,
             ErrorCode::InvalidField
+        );
+        // A name from a loaded file can be looked up, but not written again.
+        let bad = "a\u{fffe}";
+        assert_eq!(name(bad).unwrap_err().code, ErrorCode::InvalidName);
+        assert_eq!(known_name(bad).unwrap().as_str(), bad);
+        assert_eq!(text("note", "a\n\tb\r"), Ok("a\n\tb\r"));
+        let refused = text("note", "a\u{1}").unwrap_err();
+        assert_eq!(refused.code, ErrorCode::InvalidField);
+        assert_eq!(
+            refused.message,
+            "note holds the character U+0001, which XML files cannot store"
         );
         assert_eq!(units("width", -5.5), Ok(-5.5));
         for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
@@ -388,6 +414,13 @@ mod tests {
             ),
             (M::NoGlyphLayers(n("A")), ErrorCode::InvalidField),
             (M::ReservedKey("k".into()), ErrorCode::InvalidField),
+            (
+                M::InvalidValue {
+                    place: "width".into(),
+                    reason: ValueError::NotFinite,
+                },
+                ErrorCode::InvalidField,
+            ),
         ];
         for (error, code) in cases {
             let message = error.to_string();

@@ -22,6 +22,18 @@ pub enum ContourError {
     SmoothOffCurve { index: usize },
 }
 
+/// Why a text or a number cannot be stored in a font file. Reads after the name of the value:
+/// "width must be a finite number".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ValueError {
+    #[error("holds the character U+{:04X}, which XML files cannot store", u32::from(*.0))]
+    ForbiddenCharacter(char),
+    #[error("must be a finite number")]
+    NotFinite,
+    #[error("must be greater than 0")]
+    NotPositive,
+}
+
 /// What holds a set of identified objects. Identifiers are unique within one owner, as
 /// norad requires when it reads a `.glif` and when it saves `fontinfo.plist`.
 #[derive(Clone, Debug, PartialEq)]
@@ -97,6 +109,8 @@ pub enum ModelError {
     /// [`FontInfo::guidelines`](crate::FontInfo::guidelines)).
     #[error("the key {0:?} is reserved")]
     ReservedKey(String),
+    #[error("{place} {reason}")]
+    InvalidValue { place: String, reason: ValueError },
     #[error("the glyph table is full")]
     TableFull,
 }

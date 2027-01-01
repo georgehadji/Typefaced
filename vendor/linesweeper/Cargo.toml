@@ -1,0 +1,30 @@
+# linesweeper 0.4.0 with local changes: see CONTEXT.md in this folder. Against the published
+# manifest, the benches, examples, tests and dev-dependencies are left out.
+[package]
+name = "linesweeper"
+version = "0.4.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+authors = ["Joe Neeman <joe@neeman.me>"]
+description = "Robust sweep-line algorithm and two-dimensional boolean ops"
+repository = "https://github.com/jneem/linesweeper"
+
+[features]
+arbitrary = ["dep:arbitrary"]
+debug-svg = ["dep:svg"]
+slow-asserts = []
+generators = []
+
+[dependencies]
+arbitrary = { version = "1.4.1", features = ["derive"], optional = true }
+arrayvec = { version = "0.7.6", features = ["serde"] }
+kurbo = { version = "0.13.0", features = ["serde"] }
+polycool = "0.4.0"
+rustc-hash = "2.1.1"
+smallvec = "1.15.1"
+svg = { version = "0.18", default-features = false, optional = true }
+
+[lib]
+bench = false
+doctest = false
+test = false

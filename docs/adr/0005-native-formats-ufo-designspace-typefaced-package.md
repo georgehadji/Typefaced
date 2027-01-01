@@ -57,8 +57,8 @@ Decisions taken with it:
 - **Shadow norad font (gate G10).** `tf-io` keeps the loaded `norad::Font` in a `UfoSession` and saves from a copy of it, so existing glyphs and layers keep their `.glif` file names and folder names; new ones get norad's default names.
 - **Plist keys keep norad's order**, not a sort of our own (M1 deviation 12).
 - **`public.objectLibs` that no object owns** (in `lib.plist` with no `fontinfo.plist`, or in a UFO 1/2) is dropped on load and listed by (d). norad already drops unmatched entries when `fontinfo.plist` exists, and it cannot save a font that still holds the key.
-- **Refused input:** XML comments inside `<glyph>` (`E_UFO_UNSUPPORTED_XML`, gate G3), binary-plist `Uid` values (`E_INVALID_FIELD`), links (symlinks, junctions) anywhere inside a UFO and names in `layercontents.plist`/`contents.plist` that are not plain single file names (`E_PATH_OUTSIDE_PROJECT`), and files over 16 MiB, UFOs over 512 MiB or layers over 100,000 glyphs (`E_LIMIT_EXCEEDED`). All of these are checked before norad parses anything.
-- **Atomic write, for folders:** norad writes `<target>.tf-tmp`, which replaces the target through `<target>.tf-old` (each rename retried 3 times, 100 ms apart, then undone). A load finishes or rolls back an interrupted swap. After the swap the old copy is renamed to `<target>.tf-done` and then deleted; a `.tf-old` is never deleted: a load restores it only when the target is missing, and a save refuses while it exists, so the user decides which copy to keep.
+- **Refused input:** XML comments inside `<glyph>` (`E_UFO_UNSUPPORTED_XML`, gate G3), property lists that are not XML (`E_UFO_MALFORMED`; changed by the second amendment of 2027-01-01 below), links (symlinks, junctions) anywhere inside a UFO and names in `layercontents.plist`/`contents.plist` that are not plain single file names (`E_PATH_OUTSIDE_PROJECT`), and files over 16 MiB, UFOs over 512 MiB or layers over 100,000 glyphs (`E_LIMIT_EXCEEDED`). All of these are checked before norad parses anything.
+- **Atomic write, for folders** (changed by the amendment of 2027-01-01 below)**:** norad writes `<target>.tf-tmp`, which replaces the target through `<target>.tf-old` (each rename retried 3 times, 100 ms apart, then undone). A load finishes or rolls back an interrupted swap. After the swap the old copy is renamed to `<target>.tf-done` and then deleted; a `.tf-old` is never deleted: a load restores it only when the target is missing, and a save refuses while it exists, so the user decides which copy to keep.
 - **Files a layer folder does not list** in its `contents.plist` (user decision, 2026-10-17): norad ignores them, so a save drops them. The load lists each one (`UfoSession::unlisted_files`) and (d) reports it.
 - **A UFO norad cannot parse** (broken plist or `.glif`, missing required file, unsupported format version), and not one of the refused cases above, fails with `E_UFO_MALFORMED` (user decision, 2026-10-17). A folder or `features.fea` norad cannot read stays `E_IO`.
 
@@ -84,3 +84,55 @@ Decisions taken with it:
 
 - **Saving where a project was loaded is incremental.** Per UFO, `tf-io` diffs the font it last loaded or saved against the current one (`tf_model::diff`): nothing changed → nothing is written; only existing glyph layers changed → only their `.glif` files are rewritten (temp file, sync, rename), with the bytes a full save writes; anything else → the whole UFO is saved as before. Saving to another path is a full save.
 - **External changes.** Every file `tf-io` reads or writes gets an in-memory stamp (length, modified time, hash). Before overwriting, the files are compared with their stamps; a file changed, added or removed by another program fails the save with `E_EXTERNAL_CHANGE`, unless the caller passes `force`. This covers UFO files, the designspace file and the package file.
+
+## Amendment (2027-01-01): saves next to other programs, and after a crash
+
+Two programs may use one font at the same time, and a computer may stop during a save. These rules replace "Atomic write, for folders" above.
+
+- **A load changes nothing on disk.** It no longer deletes `.tf-tmp` and `.tf-done`: they may belong to a save that is still running. `tf_io::load_ufo`, `load_designspace` and `load_package` only read.
+- **Save lock.** `tf_io::Repository`, the way programs reach files, shares a lock while it loads a target and holds it alone while it saves one. A designspace is locked first, then the UFOs it names in one fixed order.
+  - It uses the operating system's file locks, which end with the process, on empty files in one folder per user: `%LOCALAPPDATA%\Typefaced\locks`, `~/Library/Application Support/Typefaced/locks` or `$XDG_STATE_HOME/typefaced/locks`. The program that builds the repository passes the folder in. A file is named after an FNV-1a hash of the target's real path and is never deleted.
+  - A waiting save goes before new loads. Waiting ends after 10 seconds with an error.
+  - Without a usable lock folder, a load goes on and a save is refused (`E_SAVE_FAILED`).
+  - The lock covers one user on one computer. A save from another computer on a shared folder is only noticed through the stamps of Step 12.
+- **Order of a folder save.** norad writes `<target>.<uuid>.tf-tmp`. Every file in it, then every folder, is synced. Then `<target>` becomes `<target>.tf-old`, the new folder becomes `<target>`, its parent folder is synced, and `.tf-old` becomes `<target>.<uuid>.tf-done` and is deleted. Each rename is retried 3 times, 100 ms apart, then undone. Windows has no folder sync.
+- **Order of a file save** (`.glif`, designspace, package): a new file `<name>.<uuid>.tf-tmp`, never an existing one or a link, is written, synced and renamed over the target. An incremental save syncs all new `.glif` files before it renames the first.
+- **After an interrupted save.** When the target is missing and a `.tf-old` UFO is there, `Repository` renames it back under the exclusive lock, then loads. A `.tf-old` next to a target is still kept and blocks the next save. A save deletes its target's own leftovers: replaced copies, and unfinished ones after 24 hours, because a younger one may belong to a save on another computer.
+- **Cost** of syncing a full save, measured 2027-01-01 (medians). Saves that change only glyphs already synced each file.
+
+  | Machine | Glyphs | Without | With |
+  |---|---|---|---|
+  | GitHub `windows-latest` | 200 | 0.2 s | 0.9 s |
+  | GitHub `windows-latest` | 1,500 | 1.4 s | 2.3 s |
+  | Linux cloud machine, through the CLI | 1,500 | 0.04 s | 0.31 s |
+
+  Files are synced one after the other. On Windows, 8 threads made the save of 1,500 glyphs 0.3 s faster and that of 200 glyphs 0.5 s slower.
+
+## Amendment (2027-01-01): nesting, property list formats and entry names
+
+Three more load rules. Each is checked before the parser it protects runs.
+
+- **Nesting.** XML elements in a property list, a `.glif` or a designspace nest at most 128 deep, the root element included (`E_LIMIT_EXCEEDED`). The corpus stays far below it. norad and plist call themselves once per level; `tf-io` reads each file first with quick-xml 0.42, in a loop.
+- **Property lists are XML,** as the UFO specification says. Binary and old text property lists, which plist would also read, are refused (`E_UFO_MALFORMED`). So is a file whose `DOCTYPE` holds its own declarations. Files norad does not parse (`data/`, `images/`, files it does not know) stay plain bytes.
+- **Entry names of a `.typefaced` package** are at most 1,024 bytes long and 34 parts deep: the 32 levels a UFO may have, in `masters/<name>.ufo/` (`E_LIMIT_EXCEEDED`; a save that would write a longer one fails). Names are compared through a tree of their parts, so memory grows with the length of the names.
+
+Cost: a full load of InriaSans-Regular (591 glyphs) takes 14.7 ms instead of 12.4 ms (medians of 9, release build, Linux, 2027-01-01).
+
+## Amendment (2027-01-01): values no font file can hold
+
+- **Numbers are finite.** NaN and the infinities are refused on load and in every command (`E_INVALID_FIELD`), in every number of a UFO or designspace, libs included. A NaN also makes a font differ from itself.
+- **Texts hold only what XML 1.0 can:** no control characters except tab, line feed and carriage return, and neither U+FFFE nor U+FFFF. Other programs cannot read a file with them. A command refuses such a text (`E_INVALID_FIELD`; a name: `E_INVALID_NAME`). A file with one still opens, with a warning that names the place, and keeps it. Commands that only look a name up, to remove it, still accept it. `features.fea` is not XML, but follows the same rule. The texts of a designspace are not checked.
+- **The em size is above 0.** A command refuses any other value; a file with one opens with a warning, so that it can be corrected. The OpenType range, 16 to 16,384, is a rule for exported fonts.
+- **Whole numbers in `fontinfo.plist` and `kerning.plist` fit in 32 bits.** norad writes them that way, so a command refuses a larger one.
+
+The rules are functions in `tf-model/src/validate.rs`; the last one, a limit of the file writer, is in `tf-engine/src/reduce/font.rs`.
+
+## Amendment (2027-01-01): what a save leaves out, and what it refuses
+
+- **A save says what the file does not hold.** `FontRepository::save` and `save_as` return one line for each kind of loss, with names; the engine passes them on as `Event::Warning`. A `.ufo` has no place for axes, sparse masters, instances, rules, a designspace lib or the files of a package; a `.designspace` has none for the files of a package. The save goes on: the source file keeps everything. What the format can hold is kept: a designspace with one master, saved as a UFO, keeps the unknown files and glyph file names of that UFO, and a copy of a package keeps manifest fields this build does not know. Files that no `contents.plist` lists are named when the font opens and again when a save drops them.
+- **A save writes nothing that a load refuses.** Before a full save replaces a UFO, the new folder passes the checks a load makes; an incremental save checks each `.glif` the same way. A failure is `E_SAVE_FAILED`, and the target is unchanged. The names of new `.glif` files are checked first, so that the message names the glyph: norad makes `com0.glif`, a Windows device name, and panics when over 99 glyphs need one file name. Choosing another name would mean patching `contents.plist` behind norad's back (gate G10), so the save asks for a rename.
+- **Numbers beyond 32 bits** in `fontinfo.plist` and `kerning.plist` are read as the number norad writes for them, 2,147,483,647 at most, with a warning at load. The document and a saved file then never differ.
+- **Windows line ends in `features.fea`** are read as line feeds, and `features.setCode` stores them so, for the same reason: norad writes line feeds. Nothing is lost, so there is no warning. A `\r` that stands alone stays.
+- **Two masters are one UFO when their paths lead to the same folder,** not when their names match ignoring case. `Bold.ufo` and `bold.ufo` are two masters on Linux; a load there warns that the project cannot be used on Windows and macOS.
+
+Cost: none that shows. 277 conversions of the corpus take 30 to 32 s before and after, and the files they write are byte-identical (release build, Linux, 2027-01-01).

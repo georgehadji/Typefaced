@@ -4,7 +4,8 @@
 //!
 //! The checks follow what norad 0.18.4 refuses when it loads or saves a UFO, so a value
 //! the engine accepts never makes a later save fail: the `fontinfo.plist` value types,
-//! ranges and enumerations, and one kerning group per glyph and side.
+//! ranges and enumerations, and one kerning group per glyph and side. Two rules go further
+//! than norad: no text holds a character that XML cannot, and the em size is above 0.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -15,7 +16,7 @@ use tf_commands::command::{
 };
 use tf_commands::registry::{FONT_INFO_KEYS, InfoValueType};
 use tf_commands::{CommandError, ErrorCode};
-use tf_model::{FontInfo, LibValue, Name, Source, SourceId, keys};
+use tf_model::{FontInfo, LibValue, Name, Source, SourceId, check_units_per_em, keys};
 
 use super::{Reduced, Touched};
 use crate::document::DocState;
@@ -125,7 +126,7 @@ pub(super) fn set_vertical_metrics(
             (keys::CAP_HEIGHT, p.cap_height),
         ] {
             if let Some(value) = value {
-                let value = number(map::units(key, value)?);
+                let value = number(plist_number(key, value)?);
                 put(&mut info, id, key, Some(value), touched);
             }
         }
@@ -137,12 +138,29 @@ pub(super) fn set_vertical_metrics(
 /// Below 2^53 every whole `f64` converts to an integer exactly.
 const EXACT: f64 = 9_007_199_254_740_992.0;
 
+/// A whole number that converts exactly, as an integer.
+fn whole(value: f64) -> Option<i128> {
+    (value.fract() == 0.0 && value.abs() < EXACT).then_some(value as i128)
+}
+
 /// A whole number as a plist integer, anything else as a real.
 fn number(value: f64) -> LibValue {
-    if value.fract() == 0.0 && value.abs() < EXACT {
-        LibValue::Integer(value as i128)
+    whole(value).map_or(LibValue::Real(value), LibValue::Integer)
+}
+
+/// A number of `fontinfo.plist` or `kerning.plist` as the file will hold it. norad writes a
+/// whole number there as a 32-bit integer and drops a fraction below `f64::EPSILON`; a whole
+/// number that does not fit would be saved as another one, so it is refused.
+fn plist_number(field: &str, value: f64) -> Result<f64, CommandError> {
+    let value = map::units(field, value)?;
+    let whole = value.round();
+    if (value - whole).abs() >= f64::EPSILON {
+        return Ok(value);
+    }
+    if (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&whole) {
+        Ok(whole)
     } else {
-        LibValue::Real(value)
+        Err(invalid(format!("{field} must fit in 32 bits, not {value}")))
     }
 }
 
@@ -154,17 +172,15 @@ fn info_value(key: &str, ty: InfoValueType, value: &InfoValue) -> Result<LibValu
     let wrong = || invalid(format!("{key} takes {}", type_name(ty)));
     // JSON `400` arrives as `Integer`, `400.5` as `Number`; an integral `Number` is
     // accepted where an integer is expected.
-    let whole = |f: f64| (f.fract() == 0.0 && f.abs() < EXACT).then_some(f as i128);
     let integer = |v: &V| match v {
         V::Integer(i) => Some(i128::from(*i)),
         V::Number(f) => whole(*f),
         _ => None,
     };
-    let finite = |f: f64| f.is_finite().then_some(f);
     let ints =
         |list: &[i32]| LibValue::Array(list.iter().map(|&i| LibValue::Integer(i.into())).collect());
     let value = match (ty, value) {
-        (T::String, V::String(s)) => LibValue::String(s.clone()),
+        (T::String, V::String(s)) => LibValue::String(map::text(key, s)?.to_owned()),
         (T::Boolean, V::Boolean(b)) => LibValue::Boolean(*b),
         (T::Integer, v) => match integer(v) {
             Some(i) if i32::try_from(i).is_ok() => LibValue::Integer(i),
@@ -174,8 +190,8 @@ fn info_value(key: &str, ty: InfoValueType, value: &InfoValue) -> Result<LibValu
             Some(i) if u32::try_from(i).is_ok() => LibValue::Integer(i),
             _ => return Err(wrong()),
         },
-        (T::Number | T::NonNegativeNumber, V::Integer(i)) => LibValue::Integer(i128::from(*i)),
-        (T::Number | T::NonNegativeNumber, V::Number(f)) => number(finite(*f).ok_or_else(wrong)?),
+        (T::Number | T::NonNegativeNumber, V::Integer(i)) => number(plist_number(key, *i as f64)?),
+        (T::Number | T::NonNegativeNumber, V::Number(f)) => number(plist_number(key, *f)?),
         (T::IntegerList | T::NumberList, V::IntegerList(list)) => ints(list),
         (T::IntegerList, V::NumberList(list)) => LibValue::Array(
             list.iter()
@@ -184,13 +200,18 @@ fn info_value(key: &str, ty: InfoValueType, value: &InfoValue) -> Result<LibValu
         ),
         (T::NumberList, V::NumberList(list)) => LibValue::Array(
             list.iter()
-                .map(|&f| finite(f).map(LibValue::Real).ok_or_else(wrong))
+                .map(|&f| plist_number(key, f).map(number))
                 .collect::<Result<_, _>>()?,
         ),
         _ => return Err(wrong()),
     };
     if ty == T::NonNegativeNumber && value.as_f64().is_some_and(|f| f < 0.0) {
         return Err(wrong());
+    }
+    if key == keys::UNITS_PER_EM
+        && let Some(Err(reason)) = value.as_f64().map(check_units_per_em)
+    {
+        return Err(invalid(format!("{key} {reason}")));
     }
     check_rule(key, &value)?;
     Ok(value)
@@ -324,7 +345,7 @@ pub(super) fn set_kerning_pairs(
                 side(&pair.left, SECOND_PREFIX)?,
                 side(&pair.right, FIRST_PREFIX)?,
             );
-            let value = map::units("kerning value", pair.value)?;
+            let value = plist_number("kerning value", pair.value)?;
             if source.kerning.get(&key) != Some(&value) {
                 source.kerning.insert(key.clone(), value);
                 touched.insert(Touched::KerningPair(id, key.0, key.1));
@@ -341,7 +362,7 @@ pub(super) fn remove_kerning_pairs(
 ) -> Result<Reduced, CommandError> {
     edit_source(state, p.source, |id, source, touched| {
         for pair in &p.pairs {
-            let key = (map::name(&pair.left)?, map::name(&pair.right)?);
+            let key = (map::known_name(&pair.left)?, map::known_name(&pair.right)?);
             if source.kerning.remove(&key).is_some() {
                 touched.insert(Touched::KerningPair(id, key.0, key.1));
             }
@@ -368,7 +389,12 @@ pub(super) fn set_kerning_group(
                 "a kerning group needs a name after its prefix",
             ));
         }
-        let group = map::name(&format!("{prefix}{}", p.name))?;
+        let group = format!("{prefix}{}", p.name);
+        let group = if p.members.is_empty() {
+            map::known_name(&group)?
+        } else {
+            map::name(&group)?
+        };
         let members = p
             .members
             .iter()
@@ -401,11 +427,14 @@ pub(super) fn set_kerning_group(
     })
 }
 
-/// `features.setCode`: the source's `features.fea` text, verbatim.
+/// `features.setCode`: the source's `features.fea` text, with line feeds as line ends, as the
+/// saved file will hold it. Control characters are refused as in the XML files: no feature
+/// syntax has them.
 pub(super) fn set_features(state: &DocState, p: &FeaturesSetCode) -> Result<Reduced, CommandError> {
     edit_source(state, p.source, |id, source, touched| {
-        if *source.features != *p.text {
-            source.features = Arc::from(p.text.as_str());
+        let text = tf_model::line_feeds(&p.text);
+        if *source.features != *text {
+            source.features = Arc::from(map::text("the feature code", &text)?);
             touched.insert(Touched::Features(id));
         }
         Ok(())
@@ -528,7 +557,7 @@ mod tests {
 
     use super::*;
     use crate::Revision;
-    use crate::reduce::fixture::{self, name};
+    use crate::reduce::fixture::{self, FORBIDDEN, name};
 
     fn state() -> DocState {
         let mut font = fixture::font();
@@ -623,6 +652,18 @@ mod tests {
             ok("postscriptStemSnapH", V::NumberList(vec![80.5])),
             LibValue::Array(vec![LibValue::Real(80.5)])
         );
+        // Whole numbers of a list come back from the file as integers, so they go in as such.
+        assert_eq!(
+            ok("postscriptStemSnapH", V::NumberList(vec![80.5, 90.0])),
+            LibValue::Array(vec![LibValue::Real(80.5), LibValue::Integer(90)])
+        );
+        assert_eq!(ok("unitsPerEm", V::Number(0.5)), LibValue::Real(0.5));
+        assert_eq!(
+            ok("ascender", V::Number(-2_147_483_648.0)),
+            LibValue::Integer(-2_147_483_648)
+        );
+        // Too small a fraction for the file.
+        assert_eq!(ok("descender", V::Number(1e-17)), LibValue::Integer(0));
         assert_eq!(
             ok("openTypeOS2Type", V::NumberList(vec![2.0])),
             LibValue::Array(vec![LibValue::Integer(2)])
@@ -654,6 +695,17 @@ mod tests {
         bad("versionMinor", V::Integer(-1));
         bad("unitsPerEm", V::Integer(-1000));
         bad("unitsPerEm", V::Number(-0.5));
+        bad("unitsPerEm", V::Integer(0));
+        bad("unitsPerEm", V::Number(0.0));
+        bad("unitsPerEm", V::Number(-0.0));
+        bad("unitsPerEm", V::Number(f64::INFINITY));
+        // As a whole number above 32 bits it would be saved as another number.
+        bad("ascender", V::Number(2_147_483_648.0));
+        bad("ascender", V::Number(-2_147_483_649.0));
+        bad("postscriptStemSnapV", V::NumberList(vec![1e300]));
+        for character in FORBIDDEN {
+            bad("familyName", V::String(format!("A{character}B")));
+        }
         bad("ascender", V::Number(f64::NAN));
         bad("ascender", V::String("700".into()));
         bad("postscriptForceBold", V::Integer(1));
@@ -833,6 +885,12 @@ mod tests {
         );
         assert_eq!(set(pair("", "A", 1.0)), ErrorCode::InvalidName);
         assert_eq!(set(pair("A", "A", f64::INFINITY)), ErrorCode::InvalidField);
+        assert_eq!(set(pair("A", "A", 1e10)), ErrorCode::InvalidField);
+        for character in FORBIDDEN {
+            let bad = format!("A{character}");
+            assert_eq!(set(pair(&bad, "A", 1.0)), ErrorCode::InvalidName);
+            assert_eq!(set(pair("A", &bad, 1.0)), ErrorCode::InvalidName);
+        }
         let remove = KerningRemovePairs {
             source: None,
             pairs: vec![key("A", "")],
@@ -903,6 +961,38 @@ mod tests {
             code(set(group(KerningSide::First, "B", &[""]))),
             ErrorCode::InvalidName
         );
+        for character in FORBIDDEN {
+            let bad = format!("B{character}");
+            let named = set(group(KerningSide::First, &bad, &["B"]));
+            assert_eq!(code(named), ErrorCode::InvalidName);
+            let listed = set(group(KerningSide::First, "B", &[&bad]));
+            assert_eq!(code(listed), ErrorCode::InvalidName);
+        }
+    }
+
+    /// The characters that norad lets through on load but that no command writes.
+    #[test]
+    fn names_that_a_loaded_file_brought_can_be_removed() {
+        let mut font = state().font;
+        let bad = name("public.kern1.B\u{fffe}");
+        fixture::edit_source(&mut font, 0, |s| {
+            s.groups.insert(bad.clone(), vec![name("B")]);
+            s.kerning.insert((bad.clone(), name("A")), 5.0);
+        });
+        let state = DocState::new(font, Revision(0));
+        let pairs = KerningRemovePairs {
+            source: None,
+            pairs: vec![key(&bad, "A")],
+        };
+        let removed = remove_kerning_pairs(&state, &pairs).unwrap();
+        assert!(
+            !source(&removed, 0)
+                .kerning
+                .contains_key(&(bad.clone(), name("A")))
+        );
+        let p = group(KerningSide::First, "B\u{fffe}", &[]);
+        let removed = set_kerning_group(&state, &p).unwrap();
+        assert!(!source(&removed, 0).groups.contains_key(&bad));
     }
 
     #[test]
@@ -920,6 +1010,20 @@ mod tests {
         );
         let next = DocState::new(reduced.state.font.clone(), Revision(0));
         assert!(set_features(&next, &p).unwrap().touched.is_empty());
+        // As the saved file will hold it, and so no change the second time.
+        let windows = FeaturesSetCode {
+            source: Some(Sid(1)),
+            text: "# a\r\n# b\r\n".into(),
+        };
+        let reduced = set_features(&next, &windows).unwrap();
+        assert_eq!(&*source(&reduced, 1).features, "# a\n# b\n");
+        let next = DocState::new(reduced.state.font.clone(), Revision(0));
+        assert!(set_features(&next, &windows).unwrap().touched.is_empty());
+        for character in FORBIDDEN {
+            let text = format!("# {character}");
+            let p = FeaturesSetCode { source: None, text };
+            assert_eq!(code(set_features(&state, &p)), ErrorCode::InvalidField);
+        }
     }
 
     #[test]
