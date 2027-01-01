@@ -2,9 +2,9 @@
 //! table and evaluates each charstring, skrifa draws the glyphs from a minimal sfnt.
 
 use kurbo::{BezPath, PathEl};
+use read_fonts::ps::Sid;
 use read_fonts::ps::cff::CffFontRef;
-use read_fonts::ps::cs::CommandSink;
-use read_fonts::ps::string::Sid;
+use read_fonts::ps::charstring::CommandSink;
 use read_fonts::tables::cff::Cff;
 use read_fonts::types::{Fixed, GlyphId};
 use read_fonts::{FontData, FontRead};
@@ -163,7 +163,8 @@ fn glyph_name(cff: &[u8], gid: u32) -> Res<String> {
     let sid = font
         .charset()
         .ok_or("no charset")?
-        .string_id(GlyphId::new(gid))?;
+        .string_id(GlyphId::new(gid))
+        .ok_or("no name")?;
     Ok(String::from_utf8(
         font.string(sid).ok_or("no string")?.to_vec(),
     )?)

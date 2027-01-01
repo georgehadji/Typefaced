@@ -1,9 +1,10 @@
 //! Preflight: checks a source before fontc compiles it, for TTF and OTF alike.
 //!
-//! fontc 1.0.0 trusts its input. A component loop or a very long chain of components overflows
-//! its stack, which ends the process; numbers a font file cannot hold are changed without a
-//! word; and an `include` in the feature code may name any file on the computer. Each [`Rule`]
-//! looks for one of these. Every rule runs, so the user sees all problems at once.
+//! fontc 3.0.0 trusts its input. A very long chain of components overflows its stack, which
+//! ends the process; numbers a font file cannot hold are changed without a word; and an
+//! `include` in the feature code may name any file on the computer. Each [`Rule`] looks for one
+//! of these. Every rule runs, so the user sees all problems at once, also those fontc reports
+//! itself, one at a time (a component loop, an em size out of range).
 //!
 //! The rules are pure functions of a [`Project`], which reads the files once.
 //!

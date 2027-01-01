@@ -19,7 +19,7 @@ const EM_SIZE: RangeInclusive<f64> = 16.0..=16_384.0;
 const BYTE: RangeInclusive<f64> = 0.0..=255.0;
 
 /// The widest and highest an outline may be: TTF and CFF store the step from one point to the
-/// next, in a signed 16-bit number. fontc 1.0.0 wraps a longer step around.
+/// next, in a signed 16-bit number. fontc wraps a longer step around.
 const MAX_SPAN: f64 = 32_767.0;
 
 /// The UFO 3 lib key with the y of a glyph's vertical origin.

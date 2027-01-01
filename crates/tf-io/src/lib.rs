@@ -1,4 +1,4 @@
-//! `tf-io`: the anti-corruption layer between norad 0.18.4 and `tf-model` (implementation
+//! `tf-io`: the anti-corruption layer between norad 0.19.2 and `tf-model` (implementation
 //! plan §5.17, ADR-0005). norad types never leave this crate.
 //!
 //! - [`load_ufo`] checks an untrusted UFO folder before norad parses it (size and count

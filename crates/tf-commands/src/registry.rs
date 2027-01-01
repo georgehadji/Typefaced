@@ -439,7 +439,7 @@ pub fn query(id: QueryId) -> Descriptor {
     }
 }
 
-/// The value type of a `fontinfo.plist` key, as norad 0.18.4's `FontInfo` holds it.
+/// The value type of a `fontinfo.plist` key, as norad 0.19.2's `FontInfo` holds it.
 /// Step 5 converts an `InfoValue` by it (see `InfoValue` for why the serde variant is
 /// not enough) and checks the ranges and enumerations of the UFO spec.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -462,7 +462,7 @@ pub enum InfoValueType {
     NumberList,
 }
 
-/// The `fontinfo.plist` keys `font.setInfo` accepts: every key of norad 0.18.4's
+/// The `fontinfo.plist` keys `font.setInfo` accepts: every key of norad 0.19.2's
 /// `FontInfo` whose value is a scalar or a list of numbers. Structured keys
 /// (`guidelines`, `openTypeGaspRangeRecords`, `openTypeNameRecords` and the nine
 /// `woffMetadata*` records) are refused with `E_INVALID_FIELD`; they stay as loaded.
@@ -900,7 +900,7 @@ mod tests {
     fn the_info_keys_cover_every_scalar_key_of_norad_fontinfo_once() {
         let keys: HashSet<&str> = FONT_INFO_KEYS.iter().map(|(k, _)| *k).collect();
 
-        // norad 0.18.4's FontInfo has 108 keys; 12 are structured and refused.
+        // norad 0.19.2's FontInfo has 108 keys; 12 are structured and refused.
         assert_eq!(FONT_INFO_KEYS.len(), 96);
         assert_eq!(keys.len(), FONT_INFO_KEYS.len());
         assert!(!keys.contains("guidelines") && !keys.contains("openTypeNameRecords"));

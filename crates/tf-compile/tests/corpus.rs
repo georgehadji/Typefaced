@@ -86,11 +86,11 @@ fn the_source_sans_family_needs_the_shared_folder_for_its_feature_files() {
         shared_features: Some(corpus("source-sans-upright")),
     };
     let err = compile_to_ttf_with(&designspace, &options).unwrap_err();
-    // The checks pass now; fontc 1.0.0 refuses masters with different feature files (M2 Step 2).
+    // The checks pass now; fontc 3.0.0 cannot merge the masters' feature code (ADR-0006).
     let CompileError::Fontc(err) = err else {
         panic!("{err}");
     };
-    assert!(format!("{err:?}").contains("NonIdenticalFea"), "{err:?}");
+    assert!(format!("{err:?}").contains("FeaMergeError"), "{err:?}");
 }
 
 #[test]

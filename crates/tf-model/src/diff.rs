@@ -469,6 +469,7 @@ mod tests {
             filename: "a.ufo".into(),
             source: SourceId(0),
             layer: None,
+            localised_family_names: Vec::new(),
             location: Vec::new(),
         };
         let designspace = Designspace {

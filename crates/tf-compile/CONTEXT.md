@@ -11,6 +11,6 @@ with a `CFF ` table from `tf-cff` (ADR-0007). It checks a source before fontc se
 | Subfolder | Context |
 |---|---|
 | `src/` | [CONTEXT.md](src/CONTEXT.md): the compile functions, the checks before a compile, the OTF transplant, the source outline reader and the error type |
-| `benches/` | [CONTEXT.md](benches/CONTEXT.md): compile timing of one static style. Baseline of 2027-01-01 (fontc 1.0.0, quiet 24-core Core Ultra 9 275HX, p50 per 1,000 glyphs): TTF 122 ms, OTF 150 ms |
+| `benches/` | [CONTEXT.md](benches/CONTEXT.md): compile timing of one static style. Baseline of 2027-01-02 (fontc 3.0.0, quiet 24-core Core Ultra 9 275HX, p50 per 1,000 glyphs): TTF 110 ms, OTF 137 ms |
 | `examples/` | [CONTEXT.md](examples/CONTEXT.md): timing programs for Spikes 1 and 2 |
 | `tests/` | [CONTEXT.md](tests/CONTEXT.md): fixture, preflight, corpus, designspace 5 and OTF tests |

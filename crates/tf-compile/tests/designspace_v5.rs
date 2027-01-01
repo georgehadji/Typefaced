@@ -1,7 +1,7 @@
-//! Spike 1: which designspace 5 features does fontc 1.0.0 compile? Each case writes a
-//! small designspace into a temporary directory, pointing at the two `WghtVar` UFOs of
-//! the corpus, and pins what fontc makes of it. A changed outcome after a fontc upgrade
-//! fails this test on purpose: update the table and the spike report together.
+//! Which designspace 5 features does fontc 3.0.0 compile? Each case writes a small
+//! designspace into a temporary directory, pointing at the two `WghtVar` UFOs of the corpus,
+//! and pins what fontc makes of it. A changed outcome after a fontc upgrade fails this test
+//! on purpose: update the cases and the table in ADR-0006 together.
 
 use std::path::Path;
 
@@ -83,11 +83,11 @@ fn cases() -> Vec<(&'static str, String, String)> {
             ignored.clone(),
         ),
         (
-            "instance located by user values",
+            "instance located by user values (fontc 1.0.0 panicked)",
             format!(
                 r#"<axes>{WEIGHT_AXIS}</axes><sources>{sources}</sources><instances><instance familyname="Wght Var" stylename="Semibold"><location><dimension name="Weight" uservalue="600"/></location></instance></instances>"#
             ),
-            format!("error: A task panicked: '{PANIC}'"),
+            ignored.clone(),
         ),
     ]
 }
@@ -120,7 +120,7 @@ fn compile_case(dir: &Path, index: usize, body: &str) -> String {
 
 #[test]
 #[ignore = "needs corpus: cargo xtask corpus fetch"]
-fn designspace_5_feature_support_is_as_recorded_in_the_spike_report() {
+fn designspace_5_feature_support_is_as_recorded_in_adr_0006() {
     let dir = std::env::temp_dir().join(format!("tf-compile-ds5-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let outcomes: Vec<String> = cases()

@@ -412,10 +412,10 @@ fn check_source(
 mod tests {
     use super::*;
     use crate::{
-        Axis, AxisMapping, Component, Condition, ConditionSet, Contour, Dimension, FontInfo,
-        GlyphLayer, Guideline, Identifier, Instance, LibDict, LibValue, Line, Master, Name,
-        OBJECT_LIBS_KEY, ObjectOwner, Point, PointKind, Rule, SourceLayer, Transform, ValueError,
-        keys,
+        Axis, AxisLabel, AxisMapping, AxisSubset, Component, Condition, ConditionSet, Contour,
+        Dimension, FontInfo, GlyphLayer, Guideline, Identifier, Instance, LibDict, LibValue, Line,
+        LocationLabel, Master, Name, OBJECT_LIBS_KEY, ObjectOwner, Point, PointKind, Rule,
+        SourceLayer, SubsetValue, Transform, ValueError, VariableFont, keys,
     };
 
     fn name(s: &str) -> Name {
@@ -683,6 +683,7 @@ mod tests {
             filename: "a.ufo".into(),
             source: SourceId(source),
             layer: layer.map(LayerId),
+            localised_family_names: Vec::new(),
             location: Vec::new(),
         }
     }
@@ -881,15 +882,15 @@ mod tests {
 
     #[test]
     fn designspaces_hold_finite_numbers_only() {
-        type Put = fn(&mut Designspace, f32);
+        type Put = fn(&mut Designspace, f64);
         let at = |v| {
             vec![Dimension {
                 xvalue: Some(v),
                 ..Dimension::default()
             }]
         };
-        let places: [Put; 8] = [
-            |d, v| d.format = v,
+        let places: [Put; 14] = [
+            |d, v| d.format = v as f32,
             |d, v| d.axes[0].default = v,
             |d, v| d.axes[0].maximum = Some(v),
             |d, v| d.axes[0].values = Some(vec![0.0, v]),
@@ -912,15 +913,41 @@ mod tests {
                 });
             },
             |d, v| d.masters[0].location[0].xvalue = Some(v),
+            |d, v| d.axes[0].axis_labels[0].user_value = v,
+            |d, v| d.axes[0].axis_labels[0].linked_user_value = Some(v),
+            |d, v| d.location_labels[0].location[0].uservalue = Some(v),
+            |d, v| d.variable_fonts[0].axis_subsets[0].value = SubsetValue::Discrete(v),
             |d, v| {
-                let lib = [("a".to_owned(), LibValue::Real(v.into()))];
+                d.variable_fonts[0].axis_subsets[0].value = SubsetValue::Range {
+                    minimum: None,
+                    default: None,
+                    maximum: Some(v),
+                };
+            },
+            |d, v| {
+                let lib = [("a".to_owned(), LibValue::Real(v))];
+                d.variable_fonts[0].lib = LibDict::from_iter(lib);
+            },
+            |d, v| {
+                let lib = [("a".to_owned(), LibValue::Real(v))];
                 d.lib = LibDict::from_iter(lib);
             },
         ];
         let mut font = font();
         let space = Designspace {
             format: 5.0,
-            axes: vec![Axis::default()],
+            axes: vec![Axis {
+                axis_labels: vec![AxisLabel::default()],
+                ..Axis::default()
+            }],
+            location_labels: vec![LocationLabel {
+                location: at(400.0),
+                ..LocationLabel::default()
+            }],
+            variable_fonts: vec![VariableFont {
+                axis_subsets: vec![AxisSubset::default()],
+                ..VariableFont::default()
+            }],
             masters: vec![Master {
                 location: at(400.0),
                 ..master(0, None)
@@ -933,7 +960,7 @@ mod tests {
         };
         font.set_designspace(Some(space.clone())).unwrap();
         for (i, put) in places.into_iter().enumerate() {
-            for value in [f32::NAN, f32::INFINITY] {
+            for value in [f64::NAN, f64::INFINITY] {
                 let mut space = space.clone();
                 put(&mut space, value);
                 let error = font.set_designspace(Some(space)).unwrap_err();
@@ -944,7 +971,7 @@ mod tests {
             }
         }
         let mut instance = space.clone();
-        instance.instances[0].location = at(f32::NAN);
+        instance.instances[0].location = at(f64::NAN);
         assert!(font.set_designspace(Some(instance)).is_err());
         assert_eq!(font.designspace().map(|d| &**d), Some(&space));
     }

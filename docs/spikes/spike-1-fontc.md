@@ -96,6 +96,8 @@ The build time is dominated by the release profile, not by fontc as such: with f
 
 ### Designspace features
 
+*fontc 1.0.0. What fontc 3.0.0 makes of them is in [ADR-0006](../adr/0006-compiler-fontc-in-process.md), amendment M2 Step 2.*
+
 Each case is a format 5.0 designspace over the two `WghtVar` UFOs of `fontc-testdata` (`tests/designspace_v5.rs` pins the outcomes).
 
 | Feature | fontc 1.0.0 |

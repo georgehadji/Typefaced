@@ -2,7 +2,7 @@
 
 use crate::{GlyphId, Identifier, LayerId, Name, SourceId};
 
-/// Why a contour's point sequence breaks the UFO rules (the checks norad 0.18.4's
+/// Why a contour's point sequence breaks the UFO rules (the checks norad 0.19.2's
 /// outline builder makes when it parses a `.glif`, plus two it enforces by dropping data).
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ContourError {

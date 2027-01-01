@@ -313,8 +313,9 @@ fn too_big(path: PathBuf, size: u64, limits: Limits) -> IoError {
 /// than [`MAX_XML_DEPTH`]. Returns the name of the root element, without a namespace prefix.
 ///
 /// `path` is for the error. What this function cannot read is refused too: the parsers after it
-/// must not find nesting it did not see. For the same reason a `DOCTYPE` may not hold
-/// declarations, because norad's quick-xml 0.38 can end one at another place than 0.42 does.
+/// must not find nesting it did not see. A `DOCTYPE` may not hold declarations: no file of a
+/// font needs them, and none of the parsers here reads them, so a text that uses one would
+/// lose it without a word.
 pub(crate) fn check_xml(path: &Path, bytes: &[u8]) -> Result<String, IoError> {
     let malformed = |message: String| IoError::Malformed {
         path: path.to_path_buf(),
@@ -562,7 +563,7 @@ mod tests {
             "</a>",
             "<a",
             "<a>&</a>",
-            // norad's quick-xml can read the last ones as more elements than 0.42 does.
+            // Parsers can disagree on where the last ones end.
             "<!DOCTYPE a [<!ENTITY e \"x\">]><a/>",
             "<!DOCTYPE \"?><a>\"><a/>",
             "<!DOCTYPE '<a>->'<a/>",

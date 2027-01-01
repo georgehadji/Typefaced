@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- A designspace 5 discrete axis (no minimum or maximum): fontc 1.0.0 panics on it. -->
+<!-- A designspace 5 discrete axis (no minimum or maximum): fontc 3.0.0 panics on it. -->
 <designspace format="5.0">
   <axes>
     <axis tag="ital" name="Italic" values="0 1" default="0"/>

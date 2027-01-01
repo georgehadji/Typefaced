@@ -27,7 +27,7 @@ pub struct SourceOutlines {
 
 impl SourceOutlines {
     /// Reads every glyph of the UFO's default layer. Glyphs are keyed by the names
-    /// fontc 1.0.0 gives them with its default options: the `public.postscriptNames`
+    /// fontc gives them with its default options: the `public.postscriptNames`
     /// production names (characters other than `A–Z a–z 0–9 . _` removed), unless the
     /// lib sets `com.github.googlei18n.ufo2ft.useProductionNames` to false.
     pub fn from_ufo(ufo: &Path) -> Result<Self, CompileError> {

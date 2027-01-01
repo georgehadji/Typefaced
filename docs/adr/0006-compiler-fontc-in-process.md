@@ -61,3 +61,36 @@ Not covered: files that change between the check and the compile; XML nested too
 `fea-rs` 1.0.0, already part of fontc, is now a direct dependency: the check must read feature code as fontc does.
 
 Cost: InriaSans-Regular (591 glyphs) compiles in 47 ms instead of 39 ms, and Source Sans 3 upright (3 masters, 2,496 glyphs, without feature code) in 347 ms instead of 276 ms (medians, release build, Linux). In the M2 pipeline these rules move to the preflight stage (implementation plan §5.13).
+
+## Amendment (M2 Step 2, 2027-01-01): fontc 3.0.0
+
+`fontc` and `fea-rs` move from 1.0.0 to 3.0.0 in one upgrade with write-fonts 0.56.0, read-fonts 0.47.0, skrifa 0.50.0 and norad 0.19.2. quick-xml 0.42 is the only version left, so `deny.toml` no longer ignores RUSTSEC-2026-0194 and RUSTSEC-2026-0195.
+
+What fontc 3.0.0 makes of a designspace (`tf-compile/tests/designspace_v5.rs` and `preflight.rs` pin it):
+
+| Feature | fontc 1.0.0 | fontc 3.0.0 |
+|---|---|---|
+| Discrete axis | Panics | Panics |
+| Instance location in user coordinates | Panics | Compiles |
+| Masters with different `features.fea` files | `NonIdenticalFea` | Each is compiled, then merged: a kerning value that differs varies along the axis. `FeaMergeError` when they differ in more than positions |
+| avar2 `<mappings>` | Ignored | Ignored: no `avar` table. fontc can write one, but its designspace reader does not pass the mappings on |
+| `<variable-fonts>`, location labels, axis labels, `elidedfallbackname` | Ignored | Ignored: one font from all axes, no `STAT` axis values |
+
+So the condition "one shared `features.fea` for all masters" above no longer holds. Source Sans 3 upright still does not build as a variable font, even with the shared feature files the corpus lacks: its masters declare different language systems (`FeaMergeError(LanguageSystems)`). Its masters build one by one, and the family builds without feature code.
+
+**The checks before a compile stay, all of them.** Each rule's source was compiled with the checks off:
+
+| Rule | fontc 3.0.0 without it |
+|---|---|
+| Component loop | New: an error, `ComponentCycle`. It names one loop and stops; the check lists every problem at once |
+| 6,000 nested components | The stack overflows and the process ends |
+| Components that double 24 times | A font whose `maxp` counts are wrong (the sums wrap around) |
+| Component without a base glyph | Left out without a word |
+| Coordinates, metrics, widths, kerning out of range; NaN | The nearest number that fits, the low 16 bits, or 0, without a word |
+| `openTypeOS2Type`, `openTypeOS2UnicodeRanges` with a bit that does not exist | Panics, or a wrong font in a release build |
+| Em size below 16 or above 16,384 | An error, `InvalidUpem`, as before |
+| Outline wider than 32,767 | The step between two points wraps around: other coordinates |
+| `include` outside the folder | The file is read, and its text appears in the error |
+| Includes that double | No end after 60 seconds |
+
+**New baseline**, release build, Linux. Of the corpus's 119 UFOs and designspaces, 103 build, the same as with fontc 1.0.0. The other 16: 12 of Source Sans 3 need feature files the corpus lacks, 2 are refused by norad, 1 needs its family's folder named as the shared folder, and 1 uses a `wght` value in its feature code but has no such axis. In the 103 fonts every table is the same except the version in `name` IDs 3 and 5, and `achVendID` in `OS/2`: four spaces instead of `NONE` when the source names no vendor. `GSUB` of `CustomFeatures.designspace` is now the same on every run; fontc 1.0.0 gave 6 different ones in 12 runs. InriaSans-Regular (591 glyphs) takes 50 to 55 ms instead of 51 to 60 ms.

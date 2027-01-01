@@ -64,14 +64,14 @@ pub fn font_summary(state: &DocState) -> FontSummary {
         .map(|axis| {
             // A discrete axis lists its values instead of a range.
             let values = axis.values.as_deref().unwrap_or_default();
-            let low = values.iter().copied().reduce(f32::min);
-            let high = values.iter().copied().reduce(f32::max);
+            let low = values.iter().copied().reduce(f64::min);
+            let high = values.iter().copied().reduce(f64::max);
             AxisSummary {
                 name: axis.name.clone(),
                 tag: axis.tag.clone(),
-                minimum: f64::from(axis.minimum.or(low).unwrap_or(axis.default)),
-                default: f64::from(axis.default),
-                maximum: f64::from(axis.maximum.or(high).unwrap_or(axis.default)),
+                minimum: axis.minimum.or(low).unwrap_or(axis.default),
+                default: axis.default,
+                maximum: axis.maximum.or(high).unwrap_or(axis.default),
             }
         })
         .collect();
@@ -318,6 +318,7 @@ mod tests {
             filename: "a.ufo".into(),
             source: Sid(source),
             layer: layer.map(tf_model::LayerId),
+            localised_family_names: Vec::new(),
             location: Vec::new(),
         };
         font.set_designspace(Some(Designspace {

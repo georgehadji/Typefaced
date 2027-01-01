@@ -30,7 +30,7 @@ pub enum CompileError {
     /// fontc could not read or compile the source.
     #[error(transparent)]
     Fontc(#[from] fontc::Error),
-    /// fontc panicked. fontc 1.0.0 does this on some inputs it does not support,
+    /// fontc panicked. fontc 3.0.0 does this on some inputs it does not support,
     /// such as a designspace 5 discrete axis.
     #[error("fontc panicked: {0}")]
     Panicked(String),
@@ -146,7 +146,7 @@ fn compile(source: &Path, options: &CompileOptions) -> Result<Vec<u8>, CompileEr
     if !findings.is_empty() {
         return Err(CompileError::Preflight(findings));
     }
-    let source = input.create_source()?;
+    let source = input.create_source(&fontc::SourceOptions::default())?;
     Ok(fontc::generate_font(source, Options::default())?)
 }
 

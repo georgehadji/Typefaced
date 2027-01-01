@@ -4,7 +4,7 @@ Up: [tf-model/CONTEXT.md](../CONTEXT.md).
 
 | File | What it does |
 |---|---|
-| `lib.rs` | Crate docs with the norad 0.18.4 inventory table (typed, opaque, G10 shadow or no home for every field); module list and re-exports |
+| `lib.rs` | Crate docs with the norad 0.19.2 inventory table (typed, opaque, G10 shadow or no home for every field); module list and re-exports |
 | `font.rs` | `Font`, the aggregate root: sources, glyph table, default layer, optional designspace, `ProjectFiles`. Every change method checks the invariants first and leaves the font unchanged on error; `set_glyphs` sets several glyph slots at once; `try_update` runs several changes as one (on a copy); `compact` (load only) and `warnings` (em sizes not above 0, texts XML cannot hold, each with its place, and dangling components). Every number in it is finite; a replaced source is checked only where it differs |
 | `diff.rs` | The entity diff between two fonts (`ChangeSet`: changed and removed glyphs with their changed layers, created glyphs by name, `DataEntity` changes per source and the designspace), with `Arc` pointer compares and `imbl` diffs; `same_data` and `take_data` read and copy one data entity. Sandboxes and incremental saves use it |
 | `table.rs` | `GlyphTable`: `imbl::Vector<Option<Arc<Glyph>>>` indexed by `GlyphId` with tombstones, plus an `imbl::OrdMap` name index; insert, replace (rename), remove, `set_all` (several slots at once: names may swap, tombstones may come back), `slots`, `reserve` (tombstone padding, so the engine never reuses an ID after undo), `compact`. Model-based property test |

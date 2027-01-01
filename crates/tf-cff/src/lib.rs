@@ -10,7 +10,7 @@ mod outline;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use kurbo::BezPath;
-use read_fonts::ps::string::Sid;
+use read_fonts::ps::Sid;
 
 use encode::{dict_int, dict_int32, dict_real, index};
 

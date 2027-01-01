@@ -136,3 +136,13 @@ The rules are functions in `tf-model/src/validate.rs`; the last one, a limit of 
 - **Two masters are one UFO when their paths lead to the same folder,** not when their names match ignoring case. `Bold.ufo` and `bold.ufo` are two masters on Linux; a load there warns that the project cannot be used on Windows and macOS.
 
 Cost: none that shows. 277 conversions of the corpus take 30 to 32 s before and after, and the files they write are byte-identical (release build, Linux, 2027-01-01).
+
+## Amendment (M2 Step 2, 2027-01-01): norad 0.19.2
+
+- **The model holds designspace numbers as `f64`**, as norad 0.19 does, so a value like 0.1 survives a save of a changed designspace. Only the format version stays `f32`.
+- **Designspace 5 data is in the model.** norad 0.19 reads `<variable-fonts>`, location labels, axis labels, axis ordering, `elidedfallbackname` and the localised names of sources and instances. `tf-model` mirrors all of them, `tf-io` maps them both ways, and they pass the same checks as other numbers and libs. Saving a designspace as a `.ufo` now names the location labels and variable fonts it leaves out.
+- **norad still drops** designspace 4 copy flags, glyph and kerning mutes, instance flags and comments. So the designspace file still keeps its bytes until something changes it, and M7 still needs a lossless writer.
+- **A changed designspace** is written with the lowest `format` that holds its data.
+- **Newly refused on load** (`E_UFO_MALFORMED`), because norad refuses them: an instance with both `location` and `<location>`, and an axis subset with both `uservalue` and a range.
+- **The round trip (gate G1) is unchanged.** 77 of 80 UFOs and 34 of 39 designspaces pass, and the loss report (d) is the same line by line as with norad 0.18.4. Loading InriaSans-Regular takes the same time (17 to 23 ms, both versions, same machine).
+- **A `DOCTYPE` with declarations stays refused.** The reason is no longer that two quick-xml versions read it differently: no file of a font needs one, and no parser here reads the declarations, so their text would be lost without a word.

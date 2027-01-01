@@ -47,7 +47,7 @@ The AI agent runs in the webview on the **official Anthropic TypeScript SDK**. T
 | Document state | Rust engine; persistent immutable snapshots; a single-writer actor; lock-free readers |
 | Programming interface | One command catalog → UI, AI, MCP, CLI (generated TypeScript types + JSON Schemas) |
 | Source format | UFO 3 + designspace 5; `.typefaced` single-file package for beginners |
-| TTF / variable TTF | fontc 1.0, linked in-process |
+| TTF / variable TTF | fontc 3.0, linked in-process |
 | CFF-based OTF | fontc TTF → "CFF transplant" using the in-house `tf-cff` writer |
 | UI | React + Zustand replica store + imperative Canvas2D engine + WASM geometry kernel |
 | AI | `@anthropic-ai/sdk` tool runner in TypeScript, against OpenRouter's Anthropic-compatible Messages API; Rust egress proxy + OS keychain; sandbox proposals; app-side model routes with OpenRouter fallbacks (ADR-0011) |
@@ -799,9 +799,9 @@ flowchart LR
 5. **Compile with fontc (in-process).**
    - Start by writing a temporary UFO + designspace (norad) and calling fontc's library entry point (`fontc::generate_font`; confirmed in Spike 1).
    - Later, implement fontc's `Source` trait on the snapshot for builds without temporary files.
-   - Stay within designspace v4 features until fontc supports v5. Spike 1 found that fontc 1.0.0 panics on discrete axes and on instance locations in user coordinates. It also ignores `<variable-fonts>`, avar2 `<mappings>` and axis labels (no `STAT` axis values).
-   - Write **one shared `features.fea`** for all masters: fontc stops with `NonIdenticalFea` when masters differ.
-   - Write **no XML comments inside `<glyph>`**: norad 0.18.4 rejects them.
+   - Stay within designspace v4 features until fontc supports v5. fontc 3.0.0 panics on discrete axes. It also ignores `<variable-fonts>`, avar2 `<mappings>` and axis labels (no `STAT` axis values). The list is in ADR-006, amendment M2 Step 2.
+   - Masters may have different `features.fea` files: fontc 3.0.0 compiles each one and merges them, and stops with `FeaMergeError` when they differ in more than positions.
+   - Write **no XML comments inside `<glyph>`**: norad rejects them.
    - Call fontc through one adapter that catches panics (`catch_unwind`) and returns them as errors. This works only while the release profile keeps `panic = "unwind"`; with `abort`, compiles need a worker process.
    - Spike 1 measured about 1.7 s per 1,000 glyphs for a static TTF, on a machine saturated by other builds. That is within the 2 s budget with about 15% margin; re-time it on an idle machine before the CI budget is set.
 6. **CFF transplant, for OTF.** Take fontc's TTF for everything that doesn't depend on outlines (cmap, name, OS/2, hhea, hmtx advances, GSUB, GPOS, GDEF, STAT), then:
@@ -1640,7 +1640,7 @@ gantt
 | R13 | Claude API or OpenRouter API changes | Medium / Medium | Official SDK; app-side model routes in one place; eval regression suite; re-verify with the `claude-api` skill and OpenRouter's API reference each quarter; the egress allowlists make every new API feature a deliberate change |
 | R14 | Legal status of AI-generated designs; OFL rules | Low / High | Provenance; own recipes; Reserved Font Name checks; legal review before launch |
 | R15 | OpenRouter as a second party (added after Spike 4) | Medium / Medium | Prompts and font data go to whichever upstream provider OpenRouter selects; its availability and pricing also matter (it reserves credit for the full `max_tokens`). Controls: the user's OpenRouter privacy settings, now; whether to send `provider` data-collection or ZDR preferences is an open user decision; the `LlmClient` port keeps the provider swappable (ADR-009, accepted risk 3) |
-| R16 | Untrusted UFO input through norad (added after Spikes 1 and 5) | Medium / Medium | Two quick-xml advisories (RUSTSEC-2026-0194 and RUSTSEC-2026-0195) reach us through norad 0.18.4; they are ignored in `deny.toml` because the impact is denial of service on a crafted file. Remove the ignores when norad moves to quick-xml ≥ 0.41. Add limits on file size and parse time in `tf-io`. norad also rejects XML comments inside `<glyph>`, so the M1 UFO reader must decide how to handle them. **M1 (2026-10-21):** `tf-io` checks size, count, depth, links and plist names before norad parses; there is no parse-time limit (M1 deviation 8); XML comments in `<glyph>` refuse the UFO (gate G3). norad 0.19.2 (2026-10-12) depends on quick-xml 0.42: moving to it in M2 lets `deny.toml` drop both ignores, after a G1 corpus re-run |
+| R16 | Untrusted UFO input through norad (added after Spikes 1 and 5) | Medium / Medium | Two quick-xml advisories (RUSTSEC-2026-0194 and RUSTSEC-2026-0195) reach us through norad 0.18.4; they are ignored in `deny.toml` because the impact is denial of service on a crafted file. Remove the ignores when norad moves to quick-xml ≥ 0.41. Add limits on file size and parse time in `tf-io`. norad also rejects XML comments inside `<glyph>`, so the M1 UFO reader must decide how to handle them. **M1 (2026-10-21):** `tf-io` checks size, count, depth, links and plist names before norad parses; there is no parse-time limit (M1 deviation 8); XML comments in `<glyph>` refuse the UFO (gate G3). norad 0.19.2 (2026-10-12) depends on quick-xml 0.42: moving to it in M2 lets `deny.toml` drop both ignores, after a G1 corpus re-run. **M2 Step 2 (2027-01-01):** done: norad 0.19.2 is in, both ignores are gone, G1 is unchanged |
 
 ---
 
@@ -1868,3 +1868,4 @@ Use these for every change, especially when an AI assistant writes the code. The
 | 2026-10-21 | §15 | R16: the M1 limits and gate G3; norad 0.19.2 with quick-xml 0.42 | M1 Steps 9 and 14 |
 | 2026-10-21 | Appendix B | M1 added no licence | M1 Step 14 |
 | 2027-01-01 | §5.2, §15 | A changed copy of linesweeper, and a check of every boolean result; R10 | ADR-008 amendment |
+| 2027-01-01 | §0, §5.13, §15 | fontc 3.0.0 and norad 0.19.2: what fontc builds and ignores now; masters with their own feature files; R16 closed for quick-xml | M2 Step 2; amendments to ADR-005 and ADR-006 |
