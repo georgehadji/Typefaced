@@ -1,5 +1,5 @@
 //! Checks on an untrusted UFO folder **before** norad parses it (R16, §11.1, M1 deviation 8):
-//! size and count limits, and paths that could leave the folder.
+//! size, count and nesting limits, and paths that could leave the folder.
 //!
 //! norad joins the names in `layercontents.plist` and `contents.plist` to the UFO folder and
 //! reads them without checks; on Windows an absolute or UNC name opens an SMB connection. So
@@ -11,9 +11,16 @@
 //! Links (symlinks, junctions) anywhere inside the UFO, and a UFO folder that is itself a
 //! link, are refused rather than resolved: resolving one could itself reach the network (a
 //! link to a link to a UNC share), and the UFO spec forbids them in `data/` and `images/`.
+//!
+//! norad and plist call themselves once per level of nested XML, so a small file could overflow
+//! the stack, which stops the whole program. [`check_xml`] therefore reads every XML file first,
+//! in a loop, and refuses deep nesting. Property lists must be XML, as the UFO spec says: plist
+//! would also read its binary and its old text format, which nothing here checks.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+
+use quick_xml::events::Event;
 
 use crate::IoError;
 
@@ -29,6 +36,9 @@ pub const MAX_LAYERS: u64 = 1_000;
 pub const MAX_ENTRIES: u64 = 1_000_000;
 /// Maximum folder depth inside a UFO (`glyphs/` is depth 1).
 pub const MAX_DEPTH: u64 = 32;
+/// Maximum nesting of XML elements in a property list, a `.glif` or a designspace (the root
+/// element is level 1).
+pub const MAX_XML_DEPTH: u64 = 128;
 
 /// The limits [`check_ufo`] applies; tests use smaller ones.
 #[derive(Clone, Copy, Debug)]
@@ -84,6 +94,14 @@ pub(crate) fn check_ufo(root: &Path, limits: Limits) -> Result<Vec<String>, IoEr
     let mut count = Count::default();
     walk(root, 1, false, limits, &mut count)?;
     let top = entries(root)?;
+    for name in NORAD_ENTRIES
+        .iter()
+        .filter(|n| n.ends_with(".plist") && **n != LAYER_CONTENTS)
+    {
+        if top.contains(*name) {
+            read_plist(&root.join(name))?;
+        }
+    }
     let layers_file = root.join(LAYER_CONTENTS);
     // UFO 1 and 2 have no `layercontents.plist`: norad reads `glyphs/` only.
     let layer_dirs: Vec<String> = if top.contains(LAYER_CONTENTS) {
@@ -141,6 +159,11 @@ pub(crate) fn check_ufo(root: &Path, limits: Limits) -> Result<Vec<String>, IoEr
         let mut files = BTreeSet::new();
         for (_, file) in &glyphs {
             checked_entry(&contents, file, &names, &mut files)?;
+            let glif = folder.join(file);
+            check_xml(&glif, &read(&glif)?)?;
+        }
+        if names.contains(LAYER_INFO) {
+            read_plist(&folder.join(LAYER_INFO))?;
         }
         let listed: BTreeSet<&str> = glyphs.iter().map(|(_, file)| file.as_str()).collect();
         unlisted.extend(
@@ -254,6 +277,77 @@ fn entries(dir: &Path) -> Result<BTreeSet<String>, IoError> {
     Ok(out)
 }
 
+fn read(path: &Path) -> Result<Vec<u8>, IoError> {
+    std::fs::read(path).map_err(|e| IoError::io(path, &e))
+}
+
+/// Reads a property list and checks it as [`check_xml`] does.
+fn read_plist(path: &Path) -> Result<Vec<u8>, IoError> {
+    let bytes = read(path)?;
+    let root = check_xml(path, &bytes)?;
+    // With any other root element plist would go on to read the file as its old text format.
+    if !["plist", "dict", "array"].contains(&root.as_str()) {
+        return Err(IoError::Malformed {
+            path: path.to_path_buf(),
+            message: "not an XML property list: the root element is not <plist>".into(),
+        });
+    }
+    Ok(bytes)
+}
+
+/// Reads `bytes` as XML in a loop, keeping only a counter, and refuses elements nested deeper
+/// than [`MAX_XML_DEPTH`]. Returns the name of the root element, without a namespace prefix.
+///
+/// `path` is for the error. What this function cannot read is refused too: the parsers after it
+/// must not find nesting it did not see. For the same reason a `DOCTYPE` may not hold
+/// declarations, because norad's quick-xml 0.38 can end one at another place than 0.42 does.
+pub(crate) fn check_xml(path: &Path, bytes: &[u8]) -> Result<String, IoError> {
+    let malformed = |message: String| IoError::Malformed {
+        path: path.to_path_buf(),
+        message,
+    };
+    let mut reader = quick_xml::Reader::from_reader(bytes);
+    let mut root = None;
+    let mut depth = 0_u64;
+    loop {
+        let event = reader
+            .read_event()
+            .map_err(|e| malformed(format!("not valid XML: {}", crate::error::chain(&e))))?;
+        let level = match &event {
+            Event::Start(_) => {
+                depth += 1;
+                depth
+            }
+            Event::Empty(_) => depth + 1,
+            Event::End(_) => {
+                depth = depth.saturating_sub(1);
+                continue;
+            }
+            Event::DocType(text) if text.contains(['[', '<', '>']) => {
+                return Err(malformed(
+                    "a DOCTYPE that holds declarations is not supported".into(),
+                ));
+            }
+            Event::Text(text) if root.is_none() && !text.trim_ascii().is_empty() => break,
+            Event::CData(_) | Event::GeneralRef(_) if root.is_none() => break,
+            Event::Eof => break,
+            _ => continue,
+        };
+        if level > MAX_XML_DEPTH {
+            return Err(IoError::LimitExceeded {
+                path: path.to_path_buf(),
+                what: "the nesting of XML elements",
+                actual: level,
+                limit: MAX_XML_DEPTH,
+            });
+        }
+        if let (None, Event::Start(element) | Event::Empty(element)) = (&root, &event) {
+            root = Some(element.local_name().as_ref().to_owned());
+        }
+    }
+    root.ok_or_else(|| malformed("not an XML file".into()))
+}
+
 /// The `(key, string)` pairs of a plist that must be a dictionary of strings
 /// (`contents.plist`) or an array of two-string arrays (`layercontents.plist`).
 fn string_pairs(path: &Path) -> Result<Vec<(String, String)>, IoError> {
@@ -261,10 +355,12 @@ fn string_pairs(path: &Path) -> Result<Vec<(String, String)>, IoError> {
         path: path.to_path_buf(),
         message: message.to_owned(),
     };
-    let value = plist::Value::from_file(path).map_err(|e| IoError::Malformed {
-        path: path.to_path_buf(),
-        message: crate::error::chain(&e),
-    })?;
+    let bytes = read_plist(path)?;
+    let value =
+        plist::Value::from_reader_xml(bytes.as_slice()).map_err(|e| IoError::Malformed {
+            path: path.to_path_buf(),
+            message: crate::error::chain(&e),
+        })?;
     match value {
         plist::Value::Dictionary(dict) => dict
             .into_iter()
@@ -421,6 +517,59 @@ mod tests {
         ] {
             assert!(check_relative_path(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn check_xml_names_the_root_and_refuses_what_it_cannot_follow() {
+        let check = |text: &str| check_xml(Path::new("x.plist"), text.as_bytes());
+        for (text, root) in [
+            ("<plist/>", "plist"),
+            (
+                "\u{FEFF}<?xml version=\"1.0\"?>\n<a:glyph></a:glyph>",
+                "glyph",
+            ),
+            (
+                "<!DOCTYPE plist PUBLIC \"-//Apple//DTD\" \"http://x/y.dtd\">\n<plist>&#1;</plist>",
+                "plist",
+            ),
+            ("<!-- <b> --><a>x &amp; <![CDATA[<b>]]></a>", "a"),
+        ] {
+            assert_eq!(check(text).unwrap(), root, "{text}");
+        }
+        for text in [
+            "",
+            "  ",
+            "bplist00",
+            "{ a = b; }",
+            "x<a/>",
+            "&lt;<a/>",
+            "<![CDATA[x]]><a/>",
+            "<a><b></a>",
+            "</a>",
+            "<a",
+            "<a>&</a>",
+            // norad's quick-xml can read the last ones as more elements than 0.42 does.
+            "<!DOCTYPE a [<!ENTITY e \"x\">]><a/>",
+            "<!DOCTYPE \"?><a>\"><a/>",
+            "<!DOCTYPE '<a>->'<a/>",
+        ] {
+            let error = check(text).unwrap_err();
+            assert_eq!(error.code(), "E_UFO_MALFORMED", "{text}: {error}");
+        }
+        assert!(check_xml(Path::new("x"), b"<a>\xFF</a>").is_err());
+    }
+
+    #[test]
+    fn an_empty_element_counts_as_a_level() {
+        let limit = usize::try_from(MAX_XML_DEPTH).unwrap();
+        let nested = |n: usize| format!("{}<b/>{}", "<a>".repeat(n), "</a>".repeat(n));
+        let path = Path::new("x.glif");
+        check_xml(path, nested(limit - 1).as_bytes()).unwrap();
+        let error = check_xml(path, nested(limit).as_bytes()).unwrap_err();
+        assert_eq!(error.code(), "E_LIMIT_EXCEEDED", "{error}");
+        // Elements side by side do not add up.
+        let wide = format!("<a>{}</a>", "<b></b><c/>".repeat(limit));
+        check_xml(path, wide.as_bytes()).unwrap();
     }
 
     fn scratch(label: &str) -> PathBuf {

@@ -1,7 +1,7 @@
 //! Loading and saving a designspace project: the `.designspace` file and every UFO it names,
 //! as one model [`Font`] (implementation plan §5.17, ADR-0005; M1 Step 10).
 //!
-//! Load: the file is read (16 MiB limit) and parsed by norad. Every `<source>` `filename`
+//! Load: the file is read (16 MiB and XML nesting limits) and parsed by norad. Every `<source>` `filename`
 //! is checked before anything is opened: a plain relative path ([`check_relative_path`]: no
 //! root, drive, UNC prefix or `..`) whose folders are not links, so it stays inside the
 //! project folder. Each UFO loads once ([`crate::ufo`]'s checks), even when several masters
@@ -30,7 +30,7 @@ use crate::IoError;
 use crate::atomic;
 use crate::error::chain;
 use crate::incremental::{self, Stamp};
-use crate::limits::{LIMITS, MAX_FILE_BYTES, check_relative_path};
+use crate::limits::{LIMITS, MAX_FILE_BYTES, check_relative_path, check_xml};
 
 /// The most `<source>` elements a designspace may have. Each UFO has its own limits, so this
 /// bounds the whole project (well above the 3 to 20 masters of real families).
@@ -341,7 +341,7 @@ fn changed_bytes(
     })
 }
 
-/// Reads a file of at most [`MAX_FILE_BYTES`].
+/// Reads a designspace file of at most [`MAX_FILE_BYTES`] and checks it with [`check_xml`].
 fn read_limited(path: &Path) -> Result<Vec<u8>, IoError> {
     let meta = std::fs::metadata(path).map_err(|e| IoError::io(path, &e))?;
     if meta.len() > MAX_FILE_BYTES {
@@ -352,7 +352,9 @@ fn read_limited(path: &Path) -> Result<Vec<u8>, IoError> {
             limit: MAX_FILE_BYTES,
         });
     }
-    std::fs::read(path).map_err(|e| IoError::io(path, &e))
+    let bytes = std::fs::read(path).map_err(|e| IoError::io(path, &e))?;
+    check_xml(path, &bytes)?;
+    Ok(bytes)
 }
 
 /// Refuses a source path that passes through a link (a symlink or a junction), which could

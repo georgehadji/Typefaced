@@ -391,6 +391,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── designspace.rs
 │   │   │   ├── edits.rs
 │   │   │   ├── incremental.rs
+│   │   │   ├── nesting.rs
 │   │   │   ├── package.rs
 │   │   │   ├── repository.rs
 │   │   │   └── ufo.rs

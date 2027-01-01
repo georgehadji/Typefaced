@@ -57,7 +57,7 @@ Decisions taken with it:
 - **Shadow norad font (gate G10).** `tf-io` keeps the loaded `norad::Font` in a `UfoSession` and saves from a copy of it, so existing glyphs and layers keep their `.glif` file names and folder names; new ones get norad's default names.
 - **Plist keys keep norad's order**, not a sort of our own (M1 deviation 12).
 - **`public.objectLibs` that no object owns** (in `lib.plist` with no `fontinfo.plist`, or in a UFO 1/2) is dropped on load and listed by (d). norad already drops unmatched entries when `fontinfo.plist` exists, and it cannot save a font that still holds the key.
-- **Refused input:** XML comments inside `<glyph>` (`E_UFO_UNSUPPORTED_XML`, gate G3), binary-plist `Uid` values (`E_INVALID_FIELD`), links (symlinks, junctions) anywhere inside a UFO and names in `layercontents.plist`/`contents.plist` that are not plain single file names (`E_PATH_OUTSIDE_PROJECT`), and files over 16 MiB, UFOs over 512 MiB or layers over 100,000 glyphs (`E_LIMIT_EXCEEDED`). All of these are checked before norad parses anything.
+- **Refused input:** XML comments inside `<glyph>` (`E_UFO_UNSUPPORTED_XML`, gate G3), property lists that are not XML (`E_UFO_MALFORMED`; changed by the second amendment of 2027-01-01 below), links (symlinks, junctions) anywhere inside a UFO and names in `layercontents.plist`/`contents.plist` that are not plain single file names (`E_PATH_OUTSIDE_PROJECT`), and files over 16 MiB, UFOs over 512 MiB or layers over 100,000 glyphs (`E_LIMIT_EXCEEDED`). All of these are checked before norad parses anything.
 - **Atomic write, for folders** (changed by the amendment of 2027-01-01 below)**:** norad writes `<target>.tf-tmp`, which replaces the target through `<target>.tf-old` (each rename retried 3 times, 100 ms apart, then undone). A load finishes or rolls back an interrupted swap. After the swap the old copy is renamed to `<target>.tf-done` and then deleted; a `.tf-old` is never deleted: a load restores it only when the target is missing, and a save refuses while it exists, so the user decides which copy to keep.
 - **Files a layer folder does not list** in its `contents.plist` (user decision, 2026-10-17): norad ignores them, so a save drops them. The load lists each one (`UfoSession::unlisted_files`) and (d) reports it.
 - **A UFO norad cannot parse** (broken plist or `.glif`, missing required file, unsupported format version), and not one of the refused cases above, fails with `E_UFO_MALFORMED` (user decision, 2026-10-17). A folder or `features.fea` norad cannot read stays `E_IO`.
@@ -107,3 +107,13 @@ Two programs may use one font at the same time, and a computer may stop during a
   | Linux cloud machine, through the CLI | 1,500 | 0.04 s | 0.31 s |
 
   Files are synced one after the other. On Windows, 8 threads made the save of 1,500 glyphs 0.3 s faster and that of 200 glyphs 0.5 s slower.
+
+## Amendment (2027-01-01): nesting, property list formats and entry names
+
+Three more load rules. Each is checked before the parser it protects runs.
+
+- **Nesting.** XML elements in a property list, a `.glif` or a designspace nest at most 128 deep, the root element included (`E_LIMIT_EXCEEDED`). The corpus stays far below it. norad and plist call themselves once per level; `tf-io` reads each file first with quick-xml 0.42, in a loop.
+- **Property lists are XML,** as the UFO specification says. Binary and old text property lists, which plist would also read, are refused (`E_UFO_MALFORMED`). So is a file whose `DOCTYPE` holds its own declarations. Files norad does not parse (`data/`, `images/`, files it does not know) stay plain bytes.
+- **Entry names of a `.typefaced` package** are at most 1,024 bytes long and 34 parts deep: the 32 levels a UFO may have, in `masters/<name>.ufo/` (`E_LIMIT_EXCEEDED`; a save that would write a longer one fails). Names are compared through a tree of their parts, so memory grows with the length of the names.
+
+Cost: a full load of InriaSans-Regular (591 glyphs) takes 14.7 ms instead of 12.4 ms (medians of 9, release build, Linux, 2027-01-01).

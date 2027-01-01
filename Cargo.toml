@@ -27,6 +27,9 @@ norad = { version = "=0.18.4", default-features = false }
 # the version norad 0.18.4 already uses.
 plist = "1"
 proptest = "1"
+# tf-io checks the nesting of every XML file before norad or plist parses it. The version
+# plist already uses; norad still has 0.38, which two advisories cover (`deny.toml`).
+quick-xml = { version = "0.42", default-features = false }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
