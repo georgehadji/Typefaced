@@ -69,6 +69,36 @@ impl DesignspaceSession {
     }
 }
 
+/// As [`ufo::adopt`], for a designspace and its UFOs. False when any of them holds something
+/// else than `font`; the session must then be dropped.
+pub(crate) fn adopt(
+    session: &mut DesignspaceSession,
+    font: &Font,
+    path: &Path,
+) -> Result<bool, IoError> {
+    let loaded = to_norad(&session.designspace, session, path)?;
+    if !font
+        .sources()
+        .map(|(id, _)| id)
+        .eq(session.sources.keys().copied())
+    {
+        return Ok(false);
+    }
+    for (&source, (_, ufo)) in &mut session.sources {
+        if !ufo::adopt(ufo, font, source, path)? {
+            return Ok(false);
+        }
+    }
+    let Some(designspace) = font.designspace() else {
+        return Ok(false);
+    };
+    if to_norad(designspace, session, path)? != loaded {
+        return Ok(false);
+    }
+    session.designspace = (**designspace).clone();
+    Ok(true)
+}
+
 /// The UFO folders a load of the designspace file `path` reads; none when the file is one
 /// [`load_designspace`] refuses (it then says why).
 pub(crate) fn ufo_paths(path: &Path) -> Vec<PathBuf> {
@@ -317,18 +347,7 @@ fn changed_bytes(
     session: &DesignspaceSession,
     path: &Path,
 ) -> Result<Vec<u8>, IoError> {
-    let doc = mapping::designspace_to_norad(designspace, |master| {
-        let Some(layer) = master.layer else {
-            return Ok(None);
-        };
-        session
-            .sources
-            .get(&master.source)
-            .and_then(|(_, s)| ufo::layer_name(s, layer))
-            .map(|name| Some(name.to_string()))
-            .ok_or_else(|| MappingError(format!("master layer {} has no name", layer.0)))
-    })
-    .map_err(|e| mapping_error(path, e))?;
+    let doc = to_norad(designspace, session, path)?;
     let tmp = atomic::unique_sibling(path, "tf-render")?;
     let result = doc
         .save(&tmp)
@@ -339,6 +358,26 @@ fn changed_bytes(
         path: path.to_path_buf(),
         message,
     })
+}
+
+/// The designspace as norad's document, its layers by the names they have in the session's UFOs.
+fn to_norad(
+    designspace: &Designspace,
+    session: &DesignspaceSession,
+    path: &Path,
+) -> Result<DesignSpaceDocument, IoError> {
+    mapping::designspace_to_norad(designspace, |master| {
+        let Some(layer) = master.layer else {
+            return Ok(None);
+        };
+        session
+            .sources
+            .get(&master.source)
+            .and_then(|(_, s)| ufo::layer_name(s, layer))
+            .map(|name| Some(name.to_string()))
+            .ok_or_else(|| MappingError(format!("master layer {} has no name", layer.0)))
+    })
+    .map_err(|e| mapping_error(path, e))
 }
 
 /// Reads a designspace file of at most [`MAX_FILE_BYTES`] and checks it with [`check_xml`].

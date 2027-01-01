@@ -20,9 +20,10 @@ use tf_ports::{FontRepository, Format, Loaded, PortError, SessionId};
 use crate::IoError;
 use crate::atomic;
 use crate::designspace::{self, DesignspaceSession, load_designspace, save_designspace};
+use crate::incremental;
 use crate::lock::{LockError, SaveLock};
-use crate::package::{NewProject, PackageSession, load_package, new_package, save_package};
-use crate::ufo::{UfoSession, load_ufo, save_ufo};
+use crate::package::{self, NewProject, PackageSession, load_package, new_package, save_package};
+use crate::ufo::{self, UfoSession, load_ufo, save_ufo};
 
 /// The name of the UFO in a package made from a document that has none.
 const DEFAULT_UFO: &str = "font.ufo";
@@ -390,6 +391,37 @@ impl FontRepository for Repository {
         let (id, _) = self.allocate(&mut state)?;
         state.sessions.insert(id, entry);
         Ok(id)
+    }
+
+    fn resume(&self, path: &str, saved: &Font) -> Result<SessionId, PortError> {
+        let loaded = self.load(path)?;
+        let target = Path::new(path);
+        let same = {
+            let mut state = self.lock()?;
+            match state.sessions.get_mut(&loaded.session) {
+                // A UFO holds one source; the document must have no other.
+                Some(Entry::Ufo(_, s)) if saved.sources().count() == 1 => {
+                    ufo::adopt(s, saved, saved.default_source(), target)
+                }
+                Some(Entry::Designspace(_, s)) => designspace::adopt(s, saved, target),
+                Some(Entry::Package(_, s))
+                    if loaded.font.project().files == saved.project().files =>
+                {
+                    package::adopt(s, saved, target)
+                }
+                _ => Ok(false),
+            }
+        };
+        let error = match same {
+            Ok(true) => return Ok(loaded.session),
+            Ok(false) => {
+                let name = target.file_name().unwrap_or_default();
+                incremental::external(target, vec![name.to_string_lossy().into_owned()])
+            }
+            Err(error) => error,
+        };
+        self.close(loaded.session);
+        Err(port(&error))
     }
 
     fn close(&self, session: SessionId) {

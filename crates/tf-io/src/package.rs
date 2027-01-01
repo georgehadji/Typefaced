@@ -149,6 +149,19 @@ impl PackageSession {
     }
 }
 
+/// As [`ufo::adopt`](crate::ufo::adopt), for the project in a package. The files outside it
+/// (`assets/`, `ai/`) are the caller's to compare.
+pub(crate) fn adopt(
+    session: &mut PackageSession,
+    font: &Font,
+    path: &Path,
+) -> Result<bool, IoError> {
+    match &mut session.project {
+        Project::Ufo(ufo) => crate::ufo::adopt(ufo, font, font.default_source(), path),
+        Project::Designspace(designspace) => crate::designspace::adopt(designspace, font, path),
+    }
+}
+
 /// The project of a new package (`doc.saveAs` to `.typefaced`, M1 Step 13).
 #[derive(Debug)]
 pub(crate) enum NewProject {

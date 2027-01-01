@@ -4541,6 +4541,7 @@ dependencies = [
  "serde_json",
  "tf-commands",
  "tf-geometry",
+ "tf-io",
  "tf-model",
  "tf-ports",
  "thiserror 2.0.21",

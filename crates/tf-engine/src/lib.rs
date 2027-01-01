@@ -29,6 +29,8 @@ pub mod journal;
 mod map;
 pub mod patch;
 pub mod query;
+#[cfg(test)]
+mod recovery;
 pub mod reduce;
 mod sandbox;
 

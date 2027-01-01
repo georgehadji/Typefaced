@@ -341,7 +341,7 @@ pub(crate) fn remove_leftovers_in(folder: &Path, owner: Option<&OsStr>, now: Sys
 }
 
 /// The folder `path` is in; `.` for a bare name.
-fn folder_of(path: &Path) -> &Path {
+pub(crate) fn folder_of(path: &Path) -> &Path {
     match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),

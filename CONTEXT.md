@@ -359,6 +359,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── map.rs
 │   │   │   ├── patch.rs
 │   │   │   ├── query.rs
+│   │   │   ├── recovery.rs
 │   │   │   └── sandbox.rs
 │   │   └── Cargo.toml
 │   ├── tf-geometry/
