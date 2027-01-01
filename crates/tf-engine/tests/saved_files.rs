@@ -157,7 +157,13 @@ proptest! {
     #[test]
     fn every_accepted_value_is_saved_so_that_it_can_be_read(
         commands in prop::collection::vec(command(), 1..40),
+        windows_line_ends in any::<bool>(),
     ) {
+        // By chance alone, two special characters in this order are rare.
+        let text = "# a\r\n\r\r\n".to_owned();
+        let features = Command::FeaturesSetCode(FeaturesSetCode { source: None, text });
+        let commands = commands.into_iter().chain(windows_line_ends.then_some(features));
+        let commands: Vec<Command> = commands.collect();
         let dir = TempDir::new();
         let locks = Some(dir.0.join("locks"));
         let repository = Arc::new(Repository::new(dir.0.join("work"), locks, "0.1.0"));

@@ -268,6 +268,35 @@ fn a_conversion_that_loses_nothing_says_nothing() {
 }
 
 #[test]
+fn feature_code_with_windows_line_ends_is_the_same_document_before_and_after_a_save() {
+    let dir = TempDir::new("saves-line-ends");
+    let repo = repository(&dir);
+    let ufo = dir.join("in/Regular.ufo");
+    master(&ufo);
+    let fea = ufo.join("features.fea");
+    std::fs::write(&fea, "# a\r\n# b\r\r\n").unwrap();
+
+    let loaded = repo.load(text(&ufo)).unwrap();
+    assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+    let source = loaded.font.source(loaded.font.default_source()).unwrap();
+    assert_eq!(&*source.features, "# a\n# b\n");
+    // Nothing changed, so nothing is written, and the document is resumed on the file.
+    assert!(
+        repo.save(loaded.session, &loaded.font, false)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(std::fs::read(&fea).unwrap(), b"# a\r\n# b\r\r\n");
+    repo.close(repo.resume(text(&ufo), &loaded.font).unwrap());
+
+    // A full save writes the file again.
+    let edited = needs_full_save(&loaded.font);
+    repo.save(loaded.session, &edited, false).unwrap();
+    assert_eq!(std::fs::read(&fea).unwrap(), b"# a\n# b\n");
+    repo.close(repo.resume(text(&ufo), &edited).unwrap());
+}
+
+#[test]
 fn files_no_contents_plist_lists_are_named_when_they_open_and_when_they_go() {
     let dir = TempDir::new("saves-unlisted");
     let repo = repository(&dir);

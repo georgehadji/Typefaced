@@ -90,5 +90,5 @@ pub use source::{FileStore, FontInfo, Groups, Kerning, Source, SourceLayer, keys
 pub use table::GlyphTable;
 pub use validate::{
     Warning, check_contour, check_finite, check_font_info, check_glyph_layer, check_lib,
-    check_text, check_units_per_em,
+    check_text, check_units_per_em, line_feeds,
 };

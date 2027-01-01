@@ -1,4 +1,4 @@
-//! Headless timing of the linesweeper engine on the fixture and synthetic cases: remove
+//! Headless timing of the engine as the app uses it (linesweeper, every result checked) on the fixture and synthetic cases: remove
 //! overlap on each case, and intersection and difference of each case with a copy of
 //! itself shifted by a third of its size (the Spike 5 follow-up). Prints p50, p95 and max
 //! per operation and group; no budget. Run with `cargo bench -p tf-boolean`.
@@ -14,8 +14,10 @@ use std::time::Instant;
 
 use common::cases::{self, Case};
 use kurbo::{Affine, BezPath, Shape};
-use tf_boolean::Linesweeper;
+use tf_boolean::{Checked, Linesweeper};
 use tf_geometry::{BooleanEngine, BooleanError};
+
+const ENGINE: Checked<Linesweeper> = Checked(Linesweeper);
 
 /// Runs per case; the median of these is the case's time.
 const REPS: usize = 7;
@@ -49,13 +51,9 @@ fn bench(group: &str, cases: &[Case]) -> Result<(), String> {
         return Err(format!("{group}: no cases"));
     }
     let ops: [(&str, Op, bool); 3] = [
-        (
-            "remove overlap",
-            |a, _| Linesweeper.remove_overlap(a),
-            false,
-        ),
-        ("intersection", |a, b| Linesweeper.intersection(a, b), true),
-        ("difference", |a, b| Linesweeper.difference(a, b), true),
+        ("remove overlap", |a, _| ENGINE.remove_overlap(a), false),
+        ("intersection", |a, b| ENGINE.intersection(a, b), true),
+        ("difference", |a, b| ENGINE.difference(a, b), true),
     ];
     for (name, op, binary) in ops {
         let mut micros = Vec::with_capacity(cases.len());

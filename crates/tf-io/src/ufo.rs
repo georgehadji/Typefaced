@@ -8,6 +8,7 @@
 //! first. Neither the target nor a `.tf-old` copy next to it is followed through a link, and
 //! a `.tf-old` next to a target blocks the save: it may be the only copy of the original.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -113,6 +114,11 @@ pub(crate) fn read_ufo(path: &Path, limits: Limits) -> Result<UfoSession, IoErro
     // `fontinfo.plist`. Without one (or in a UFO 1/2) the key stays in the lib, owned by no
     // object, and norad cannot save the font. Drop it: G1(d) reports it as a loss.
     shadow.lib.remove(tf_model::OBJECT_LIBS_KEY);
+    // norad writes line feeds: the document has them from the start, so that it is the same
+    // before and after a save.
+    if let Cow::Owned(features) = tf_model::line_feeds(&shadow.features) {
+        shadow.features = features;
+    }
     let info = path.join("fontinfo.plist");
     let info = plist::Value::from_file(info).ok();
     let info = info.as_ref().and_then(plist::Value::as_dictionary);

@@ -1,6 +1,7 @@
 //! Invariant checks used at the [`Font`](crate::Font) boundary, and the warnings a valid font
 //! can still produce.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -21,6 +22,21 @@ pub fn check_text(text: &str) -> Result<(), ValueError> {
         Some(character) => Err(ValueError::ForbiddenCharacter(character)),
         None => Ok(()),
     }
+}
+
+/// `text` with Windows line ends (`\r\n`) as line feeds, which is how a UFO's `features.fea`
+/// is written. Every `\r` right before a line feed goes, so a second pass changes nothing;
+/// one that stands alone stays.
+pub fn line_feeds(text: &str) -> Cow<'_, str> {
+    if !text.contains("\r\n") {
+        return Cow::Borrowed(text);
+    }
+    let lines = text.split_inclusive('\n');
+    let line_feed = |line: &str| match line.strip_suffix('\n') {
+        Some(line) => format!("{}\n", line.trim_end_matches('\r')),
+        None => line.to_owned(),
+    };
+    Cow::Owned(lines.map(line_feed).collect())
 }
 
 /// Checks that a number is neither NaN nor infinite. A NaN also makes a font differ from
@@ -504,6 +520,22 @@ mod tests {
             check_contour(&smooth),
             Err(ContourError::SmoothOffCurve { index: 1 })
         );
+    }
+
+    #[test]
+    fn line_ends_are_line_feeds() {
+        for (text, expected) in [
+            ("", ""),
+            ("a\nb\n", "a\nb\n"),
+            ("a\r\nb\r\n", "a\nb\n"),
+            ("\r\r\na\r\r\r\n\n", "\na\n\n"),
+            // Alone it is part of the text: dropping it could join two lines.
+            ("# a\rb\r", "# a\rb\r"),
+            ("\r\n\r", "\n\r"),
+        ] {
+            assert_eq!(line_feeds(text), expected, "{text:?}");
+            assert_eq!(line_feeds(expected), expected, "{text:?}");
+        }
     }
 
     #[test]
