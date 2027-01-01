@@ -49,6 +49,7 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | The command line (`typefaced info`, `convert`) | `crates/tf-cli/src/main.rs` |
 | Boolean operations (remove overlap, union, intersection, difference) | `crates/tf-geometry/src/boolean.rs` (port) → `crates/tf-boolean/src/checked.rs` (checks every result) → `lib.rs` (linesweeper, a changed copy in `vendor/linesweeper/`) |
 | Geometry kernel (hit testing, point edits) | `crates/tf-geometry/src/lib.rs` → `crates/tf-wasm/src/lib.rs` → `packages/geometry-wasm` |
+| Instances of a designspace, master compatibility | `crates/tf-interp/src/glyphs.rs` (instances) → `model.rs` (master weights); `compat.rs` (what stops a glyph) |
 | UI code | `apps/desktop/src/` |
 | Repository gates (layering, licenses, coverage, corpus) | `xtask/src/` |
 | Test fonts | `tests/fixtures/` (committed), `tests/corpus/` (downloaded) |
@@ -105,6 +106,9 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `crates/tf-geometry/` | [CONTEXT.md](crates/tf-geometry/CONTEXT.md) | Geometry kernel crate on packed outlines (domain layer) |
 | `crates/tf-geometry/benches/` | [CONTEXT.md](crates/tf-geometry/benches/CONTEXT.md) | Headless timing of the hit test |
 | `crates/tf-geometry/src/` | [CONTEXT.md](crates/tf-geometry/src/CONTEXT.md) | Hit testing and point edits |
+| `crates/tf-interp/` | [CONTEXT.md](crates/tf-interp/CONTEXT.md) | Designspace instances (domain layer) |
+| `crates/tf-interp/src/` | [CONTEXT.md](crates/tf-interp/src/CONTEXT.md) | Locations, variation model, glyph instances, compatibility check |
+| `crates/tf-interp/tests/` | [CONTEXT.md](crates/tf-interp/tests/CONTEXT.md) | Instances of small designspaces and the master property |
 | `crates/tf-io/` | [CONTEXT.md](crates/tf-io/CONTEXT.md) | File adapter crate (adapter layer): norad ↔ `tf-model`, limits and path checks, shadow font, folder swap; the journal file |
 | `crates/tf-io/benches/` | [CONTEXT.md](crates/tf-io/benches/CONTEXT.md) | Journal append + sync timing |
 | `crates/tf-io/src/` | [CONTEXT.md](crates/tf-io/src/CONTEXT.md) | UFO and designspace load and save, mapping, limits, errors, the journal file |
@@ -389,6 +393,15 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── boolean.rs
 │   │   │   ├── deviation.rs
 │   │   │   └── lib.rs
+│   │   └── Cargo.toml
+│   ├── tf-interp/
+│   │   ├── src/
+│   │   │   ├── axes.rs
+│   │   │   ├── compat.rs
+│   │   │   ├── glyphs.rs
+│   │   │   ├── lib.rs
+│   │   │   └── model.rs
+│   │   ├── tests/instances.rs
 │   │   └── Cargo.toml
 │   ├── tf-io/
 │   │   ├── benches/journal.rs
