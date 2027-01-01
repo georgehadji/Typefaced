@@ -1,23 +1,13 @@
-//! Glyph outlines as CFF stores them (rounded, closed subpaths) and their Type 2
-//! charstrings (TN #5177): `rmoveto`, `rlineto`, `rrcurveto` and `endchar`, no hints.
+//! Glyph outlines as CFF stores them: rounded, closed subpaths, and their bounds.
 
 use kurbo::{BezPath, PathEl, Point, Shape};
 
-use crate::encode::charstring_int;
 use crate::{Bounds, OutlineError};
 
-const RLINETO: u8 = 5;
-const RRCURVETO: u8 = 8;
-const ENDCHAR: u8 = 14;
-const RMOVETO: u8 = 21;
-
-/// TN #5177 Appendix B: the longest charstring.
-const MAX_CHARSTRING_LEN: usize = 65_535;
-
-type IntPoint = (i64, i64);
+pub(crate) type IntPoint = (i64, i64);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Segment {
+pub(crate) enum Segment {
     Line(IntPoint),
     Curve(IntPoint, IntPoint, IntPoint),
 }
@@ -26,8 +16,8 @@ enum Segment {
 /// `endchar` draws a line back to `start` when the last point is elsewhere.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Subpath {
-    start: IntPoint,
-    segments: Vec<Segment>,
+    pub(crate) start: IntPoint,
+    pub(crate) segments: Vec<Segment>,
 }
 
 /// OpenType rounding, `floor(v + 0.5)`, as fontTools' `otRound` and fontc's `ot_round`.
@@ -147,54 +137,6 @@ pub(crate) fn bounds(subpaths: &[Subpath]) -> Option<Bounds> {
     })
 }
 
-/// The Type 2 charstring: the width delta (if any) first, then one operator per
-/// segment, relative to the current point, then `endchar`.
-pub(crate) fn charstring(
-    subpaths: &[Subpath],
-    width: Option<i64>,
-) -> Result<Vec<u8>, OutlineError> {
-    let mut out = Vec::new();
-    if let Some(width) = width {
-        number(&mut out, width)?;
-    }
-    let mut current = (0, 0);
-    for subpath in subpaths {
-        delta(&mut out, current, subpath.start)?;
-        out.push(RMOVETO);
-        current = subpath.start;
-        for segment in &subpath.segments {
-            match *segment {
-                Segment::Line(p) => {
-                    delta(&mut out, current, p)?;
-                    out.push(RLINETO);
-                    current = p;
-                }
-                Segment::Curve(a, b, c) => {
-                    delta(&mut out, current, a)?;
-                    delta(&mut out, a, b)?;
-                    delta(&mut out, b, c)?;
-                    out.push(RRCURVETO);
-                    current = c;
-                }
-            }
-        }
-    }
-    out.push(ENDCHAR);
-    if out.len() > MAX_CHARSTRING_LEN {
-        return Err(OutlineError::TooLong(out.len()));
-    }
-    Ok(out)
-}
-
-fn number(out: &mut Vec<u8>, value: i64) -> Result<(), OutlineError> {
-    charstring_int(out, value).map_err(OutlineError::OutOfRange)
-}
-
-fn delta(out: &mut Vec<u8>, from: IntPoint, to: IntPoint) -> Result<(), OutlineError> {
-    number(out, to.0 - from.0)?;
-    number(out, to.1 - from.1)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -212,38 +154,5 @@ mod tests {
     fn coordinates_beyond_32_bits_are_out_of_range() {
         assert_eq!(ot_round(3e9), Err(OutlineError::OutOfRange(3_000_000_000)));
         assert_eq!(ot_round(f64::INFINITY), Err(OutlineError::NonFinite));
-    }
-
-    #[test]
-    fn a_square_encodes_as_moveto_lineto_endchar() {
-        let mut path = BezPath::new();
-        path.move_to((10.0, 20.0));
-        path.line_to((110.0, 20.0));
-        path.line_to((110.0, 120.0));
-        path.close_path();
-
-        let bytes = charstring(&subpaths(&path).unwrap(), Some(-5)).unwrap();
-
-        // -5 | 10 20 rmoveto | 100 0 rlineto | 0 100 rlineto | endchar
-        assert_eq!(bytes, [134, 149, 159, 21, 239, 139, 5, 139, 239, 5, 14]);
-    }
-
-    #[test]
-    fn a_curve_encodes_three_deltas_and_the_next_subpath_moves_from_its_end() {
-        let mut path = BezPath::new();
-        path.move_to((0.0, 0.0));
-        path.curve_to((0.0, 10.0), (10.0, 20.0), (20.0, 20.0));
-        path.move_to((30.0, 20.0));
-        path.line_to((30.0, 0.0));
-
-        let bytes = charstring(&subpaths(&path).unwrap(), None).unwrap();
-
-        // 0 0 rmoveto | 0 10 10 10 10 0 rrcurveto | 10 0 rmoveto | 0 -20 rlineto | endchar
-        assert_eq!(
-            bytes,
-            [
-                139, 139, 21, 139, 149, 149, 149, 149, 139, 8, 149, 139, 21, 139, 119, 5, 14
-            ]
-        );
     }
 }
