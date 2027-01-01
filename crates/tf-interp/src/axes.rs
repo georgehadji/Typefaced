@@ -5,11 +5,20 @@ use tf_model::{Axis, Designspace, Dimension};
 
 use crate::InterpError;
 
-/// `location` in normalised coordinates. An axis it does not name is at its default.
-pub(crate) fn normalise(
+/// A place on one axis.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct AxisValue {
+    pub(crate) user: f64,
+    pub(crate) design: f64,
+    /// −1 to 1, with 0 at the default.
+    pub(crate) normal: f64,
+}
+
+/// `location` on every axis, in axis order. An axis it does not name is at its default.
+pub(crate) fn locate(
     designspace: &Designspace,
     location: &[Dimension],
-) -> Result<Vec<f64>, InterpError> {
+) -> Result<Vec<AxisValue>, InterpError> {
     if designspace
         .axis_mappings
         .as_ref()
@@ -28,61 +37,76 @@ pub(crate) fn normalise(
     designspace
         .axes
         .iter()
-        .map(|axis| normalise_axis(axis, location.iter().find(|d| d.name == axis.name)))
+        .map(|axis| locate_on(axis, location.iter().find(|d| d.name == axis.name)))
         .collect()
 }
 
-fn normalise_axis(axis: &Axis, value: Option<&Dimension>) -> Result<f64, InterpError> {
+fn locate_on(axis: &Axis, value: Option<&Dimension>) -> Result<AxisValue, InterpError> {
     let name = || axis.name.clone();
     if axis.values.is_some() {
         return Err(InterpError::DiscreteAxis { axis: name() });
     }
-    let default = to_design(axis, axis.default);
-    let minimum = to_design(axis, axis.minimum.unwrap_or(axis.default));
-    let maximum = to_design(axis, axis.maximum.unwrap_or(axis.default));
+    let map: Vec<(f64, f64)> = axis
+        .map
+        .iter()
+        .flatten()
+        .map(|m| (m.input, m.output))
+        .collect();
+    let default = through(&map, axis.default);
+    let minimum = through(&map, axis.minimum.unwrap_or(axis.default));
+    let maximum = through(&map, axis.maximum.unwrap_or(axis.default));
     if !(minimum <= default && default <= maximum) {
         return Err(InterpError::InvalidAxis { axis: name() });
     }
-    let Some(value) = value else { return Ok(0.0) };
+    let value = value.cloned().unwrap_or_default();
     if value.yvalue.is_some_and(|y| Some(y) != value.xvalue) {
         return Err(InterpError::Anisotropic { axis: name() });
     }
-    let design = value
-        .xvalue
-        .or_else(|| value.uservalue.map(|user| to_design(axis, user)))
-        .unwrap_or(default);
+    let (user, design) = match (value.xvalue, value.uservalue) {
+        (Some(design), _) => {
+            let back: Vec<(f64, f64)> = map.iter().map(|(user, design)| (*design, *user)).collect();
+            (through(&back, design), design)
+        }
+        (None, Some(user)) => (user, through(&map, user)),
+        (None, None) => (axis.default, default),
+    };
     if !(minimum..=maximum).contains(&design) {
         return Err(InterpError::OutOfRange { axis: name() });
     }
-    Ok(if design < default {
+    let normal = if design < default {
         (design - default) / (default - minimum)
     } else if design > default {
         (design - default) / (maximum - default)
     } else {
         0.0
+    };
+    Ok(AxisValue {
+        user,
+        design,
+        normal,
     })
 }
 
-/// The design value of a user value: piecewise linear between the `<map>` points. Beyond the
-/// first or last point it keeps that point's offset.
-fn to_design(axis: &Axis, user: f64) -> f64 {
-    let mut points = axis.map.clone().unwrap_or_default();
-    points.sort_by(|a, b| a.input.total_cmp(&b.input));
+/// `value` through a piecewise linear map. Beyond its first or last point the map keeps that
+/// point's offset.
+pub(crate) fn through(map: &[(f64, f64)], value: f64) -> f64 {
+    let mut points = map.to_vec();
+    points.sort_by(|a, b| a.0.total_cmp(&b.0));
     let (Some(first), Some(last)) = (points.first(), points.last()) else {
-        return user;
+        return value;
     };
-    if user <= first.input {
-        return user + (first.output - first.input);
+    if value <= first.0 {
+        return value + (first.1 - first.0);
     }
-    if user >= last.input {
-        return user + (last.output - last.input);
+    if value >= last.0 {
+        return value + (last.1 - last.0);
     }
     points
         .windows(2)
-        .find(|pair| user < pair[1].input)
-        .map_or(user, |pair| {
-            let t = (user - pair[0].input) / (pair[1].input - pair[0].input);
-            pair[0].output + t * (pair[1].output - pair[0].output)
+        .find(|pair| value < pair[1].0)
+        .map_or(value, |pair| {
+            let t = (value - pair[0].0) / (pair[1].0 - pair[0].0);
+            pair[0].1 + t * (pair[1].1 - pair[0].1)
         })
 }
 
@@ -90,6 +114,10 @@ fn to_design(axis: &Axis, user: f64) -> f64 {
 mod tests {
     use super::*;
     use tf_model::{AxisMapping, AxisMappingEntry, AxisMappings};
+
+    fn normalise(designspace: &Designspace, at: &[Dimension]) -> Result<Vec<f64>, InterpError> {
+        Ok(locate(designspace, at)?.iter().map(|v| v.normal).collect())
+    }
 
     fn axis() -> Axis {
         let map = [(100.0, 20.0), (400.0, 80.0), (700.0, 180.0)];
@@ -135,6 +163,21 @@ mod tests {
             assert_eq!(at(&axis(), None, Some(design)), Ok(expected));
         }
         assert_eq!(at(&axis(), None, None), Ok(0.0));
+    }
+
+    #[test]
+    fn design_values_go_back_through_the_map() {
+        let designspace = Designspace {
+            axes: vec![axis()],
+            ..Designspace::default()
+        };
+        let at = Dimension {
+            name: "Weight".into(),
+            xvalue: Some(130.0),
+            ..Dimension::default()
+        };
+        assert_eq!(locate(&designspace, &[at]).unwrap()[0].user, 550.0);
+        assert_eq!(locate(&designspace, &[]).unwrap()[0].user, 400.0);
     }
 
     #[test]

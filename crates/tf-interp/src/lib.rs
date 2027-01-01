@@ -1,15 +1,22 @@
-//! Instances of a designspace: glyph data at any location between the masters.
+//! Instances of a designspace: glyph data or a whole font at a location between the masters.
 //!
-//! [`instance_glyphs`] interpolates every glyph with the OpenType variation model, and
-//! [`check_compatibility`] lists what stops glyphs from interpolating. Pure: no I/O.
+//! [`instance`] makes a static font, [`instance_glyphs`] only its glyphs, both with the
+//! OpenType variation model. [`check_compatibility`] lists what stops glyphs from
+//! interpolating. Pure: no I/O.
 
 mod axes;
 mod compat;
 mod glyphs;
+mod info;
+mod instance;
+mod kerning;
+mod masters;
 mod model;
+mod rules;
 
 pub use compat::{Incompatibility, Mismatch, check_compatibility};
 pub use glyphs::instance_glyphs;
+pub use instance::instance;
 
 /// Why an instance cannot be made.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
@@ -32,6 +39,14 @@ pub enum InterpError {
     Anisotropic { axis: String },
     #[error("axis mappings (avar2) are not supported")]
     AxisMappings,
+    #[error("the instance names location label {label:?}, which the designspace does not have")]
+    UnknownLabel { label: String },
+    #[error("a designspace rule substitutes glyph {glyph:?}, which the default master lacks")]
+    MissingSubstitute { glyph: String },
+    #[error("designspace rules put glyph {glyph:?} in the place of two glyphs at this location")]
+    SharedSubstitute { glyph: String },
+    #[error(transparent)]
+    Model(#[from] tf_model::ModelError),
     #[error(transparent)]
     Incompatible(#[from] Incompatibility),
 }

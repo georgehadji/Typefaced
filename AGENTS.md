@@ -69,6 +69,7 @@ Build the WASM kernel, then the frontend, before any cargo command: the frontend
 | CLI: summary or conversion of a `.ufo`, `.designspace` or `.typefaced` (the output extension picks the format) | `cargo run -p tf-cli -- info <path> [--json]` · `cargo run -p tf-cli -- convert <input> <output> [--force]` |
 | Corpus-backed `tf-io` tests: G1 round trip of every corpus UFO and designspace, full-load timing (after `corpus fetch`) | `cargo test -p tf-io --release -- --ignored --nocapture` |
 | Corpus-backed boolean regression (after `corpus fetch`) | `cargo test -p tf-boolean -- --ignored --nocapture` |
+| Corpus-backed instancer tests (after `corpus fetch`) | `cargo test -p tf-interp --release -- --ignored` |
 | Model benchmarks (glyph table, kerning; 50 µs gates) | `cargo bench -p tf-model` |
 | Engine gates (commit p95 < 8 ms; memory) | `cargo bench -p tf-engine --bench commit` · `cargo bench -p tf-engine --bench memory` |
 | Boolean timings (no budget) | `cargo bench -p tf-boolean` |

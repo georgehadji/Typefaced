@@ -49,7 +49,7 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | The command line (`typefaced info`, `convert`) | `crates/tf-cli/src/main.rs` |
 | Boolean operations (remove overlap, union, intersection, difference) | `crates/tf-geometry/src/boolean.rs` (port) → `crates/tf-boolean/src/checked.rs` (checks every result) → `lib.rs` (linesweeper, a changed copy in `vendor/linesweeper/`) |
 | Geometry kernel (hit testing, point edits) | `crates/tf-geometry/src/lib.rs` → `crates/tf-wasm/src/lib.rs` → `packages/geometry-wasm` |
-| Instances of a designspace, master compatibility | `crates/tf-interp/src/glyphs.rs` (instances) → `model.rs` (master weights); `compat.rs` (what stops a glyph) |
+| Instances of a designspace, master compatibility | `crates/tf-interp/src/instance.rs` (a static font) → `glyphs.rs`, `kerning.rs`, `info.rs`, `rules.rs` → `model.rs` (master weights); `compat.rs` (what stops a glyph) |
 | UI code | `apps/desktop/src/` |
 | Repository gates (layering, licenses, coverage, corpus) | `xtask/src/` |
 | Test fonts | `tests/fixtures/` (committed), `tests/corpus/` (downloaded) |
@@ -107,8 +107,10 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `crates/tf-geometry/benches/` | [CONTEXT.md](crates/tf-geometry/benches/CONTEXT.md) | Headless timing of the hit test |
 | `crates/tf-geometry/src/` | [CONTEXT.md](crates/tf-geometry/src/CONTEXT.md) | Hit testing and point edits |
 | `crates/tf-interp/` | [CONTEXT.md](crates/tf-interp/CONTEXT.md) | Designspace instances (domain layer) |
-| `crates/tf-interp/src/` | [CONTEXT.md](crates/tf-interp/src/CONTEXT.md) | Locations, variation model, glyph instances, compatibility check |
-| `crates/tf-interp/tests/` | [CONTEXT.md](crates/tf-interp/tests/CONTEXT.md) | Instances of small designspaces and the master property |
+| `crates/tf-interp/src/` | [CONTEXT.md](crates/tf-interp/src/CONTEXT.md) | Locations, variation model, glyph and font instances, compatibility check |
+| `crates/tf-interp/tests/` | [CONTEXT.md](crates/tf-interp/tests/CONTEXT.md) | Instances of small designspaces and of the corpus families |
+| `crates/tf-interp/tests/common/` | [CONTEXT.md](crates/tf-interp/tests/common/CONTEXT.md) | Designspace builder of the tests |
+| `crates/tf-interp/tests/data/` | [CONTEXT.md](crates/tf-interp/tests/data/CONTEXT.md) | fontTools reference glyphs and their script |
 | `crates/tf-io/` | [CONTEXT.md](crates/tf-io/CONTEXT.md) | File adapter crate (adapter layer): norad ↔ `tf-model`, limits and path checks, shadow font, folder swap; the journal file |
 | `crates/tf-io/benches/` | [CONTEXT.md](crates/tf-io/benches/CONTEXT.md) | Journal append + sync timing |
 | `crates/tf-io/src/` | [CONTEXT.md](crates/tf-io/src/CONTEXT.md) | UFO and designspace load and save, mapping, limits, errors, the journal file |
@@ -399,9 +401,21 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── axes.rs
 │   │   │   ├── compat.rs
 │   │   │   ├── glyphs.rs
+│   │   │   ├── info.rs
+│   │   │   ├── instance.rs
+│   │   │   ├── kerning.rs
 │   │   │   ├── lib.rs
-│   │   │   └── model.rs
-│   │   ├── tests/instances.rs
+│   │   │   ├── masters.rs
+│   │   │   ├── model.rs
+│   │   │   └── rules.rs
+│   │   ├── tests/
+│   │   │   ├── common/mod.rs
+│   │   │   ├── data/
+│   │   │   │   ├── fonttools_instance.py
+│   │   │   │   └── source-sans-light.txt
+│   │   │   ├── corpus.rs
+│   │   │   ├── fonts.rs
+│   │   │   └── instances.rs
 │   │   └── Cargo.toml
 │   ├── tf-io/
 │   │   ├── benches/journal.rs
