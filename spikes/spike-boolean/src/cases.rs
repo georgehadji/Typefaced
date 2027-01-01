@@ -43,7 +43,7 @@ pub fn all(tests: &Path) -> Result<Vec<Case>, String> {
     }
     let source_sans: Vec<PathBuf> = SOURCE_SANS_MASTERS
         .iter()
-        .map(|m| cache.join("source-sans-upright").join(m))
+        .map(|m| cache.join("source-sans-upright/Upright").join(m))
         .collect();
     let mut inria: Vec<PathBuf> = std::fs::read_dir(cache.join("inria-sans"))
         .map_err(|e| format!("inria-sans: {e}"))?

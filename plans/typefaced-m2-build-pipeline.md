@@ -40,7 +40,7 @@ After that, M3 (AI platform) can start; with a second contributor M3 may already
 
 | Step | Title | Depends on | Tier | Effort | Status |
 |---|---|---|---|---|---|
-| 1 | Export baseline: timing harness, a shared-feature variable family, release-build timing | — | default | 1 d | TODO |
+| 1 | Export baseline: timing harness, a shared-feature variable family, release-build timing | — | default | 1 d | DONE (#45) |
 | 2 | fontc 3.0.0, fontations and norad 0.19.2 as one upgrade | — | strongest | 3 d | DONE (#44) |
 | 3 | `FontCompiler` port: compile from the engine's `Font` | 1, 2, 4 | strongest | 2.5 d | TODO |
 | 4 | `tf-qa`: build preflight and `qa.run` | 2, 5.1 | strongest | 1.5 d | TODO |
@@ -966,3 +966,4 @@ cargo xtask coverage
 | 2027-01-01 | Brought up to date with `main` after the M1 fixes (#32–#43): the #37 export checks move into `tf-qa` (Step 4, now after Steps 2 and 5.1), the adapter keeps the include rule and copies allowed includes into the temporary project (Step 3, now after Step 4, 2.5 d; `E_PREFLIGHT_FAILED` moved to it); `fea-rs`, `check_designspace` and the #37 rules re-checked in Step 2; Source Sans 3's shared feature files added in Step 1; `Checked<Linesweeper>` and `Unreliable` in Steps 6 and 7.1; the output sink on `tf-io`'s atomic writer; `--shared-features`, the #39 CLI pattern and no journal record for `export.build`; facts, CI timings and carry-over rows updated; critical path 15.5 d | 12 PRs landed after the plan was written | — |
 | 2027-01-01 | Gates G2–G11 answered: every proposed default (G9: option A, a hard CI failure; G11 stays a stop-and-ask rule) | User review of the plan | User |
 | 2027-01-01 | Step 2 done. Source Sans 3 is built from its instances only, not as a variable font (Step 11); avar2 mappings are on the G3 list (Step 4); deviation 7 stays withdrawn | What fontc 3.0.0 does with these sources (ADR-0006, amendment M2 Step 2) | In review (#44) |
+| 2027-01-01 | Step 1's family is Exo 2 Italic (`exo-2` in the corpus; its roman, `Exo2.designspace`, differs in feature code that fontc 3.0.0 cannot merge). Source Sans 3 stays in the build lists: its path is now `source-sans-upright/Upright/`, its shared feature folder `source-sans-upright/`. Its instance UFOs cannot be compiled alone (`features.fea` includes paths that do not resolve), only from the designspace. Plus Jakarta Sans panics in fontc 1.0.0's `fvar` and compiles with 3.0.0. Thin LTO saves 3 s of 92 s on a cold `tf-cli` release build (89 s), so the release profile does not change | Step 1 | — |

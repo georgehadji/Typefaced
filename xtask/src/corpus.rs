@@ -16,6 +16,10 @@ pub struct Entry {
     pub repo: String,
     pub commit: String,
     pub path: String,
+    /// More files or directories of the repository. With any, everything keeps its place in
+    /// the repository instead of `path` becoming the root.
+    #[serde(default)]
+    pub extra: Vec<String>,
     pub license: String,
     pub digest: String,
     pub purpose: String,
@@ -63,6 +67,11 @@ fn validate(entry: &Entry, licenses: &[String]) -> Result<(), String> {
         return Err(format!(
             "`path` {:?} must be a relative directory path of ASCII letters, digits, '.', '_' and '-'",
             entry.path
+        ));
+    }
+    if let Some(bad) = entry.extra.iter().find(|p| !p.split('/').all(is_segment)) {
+        return Err(format!(
+            "`extra` {bad:?} must be a relative path of ASCII letters, digits, '.', '_' and '-'"
         ));
     }
     crate::licenses::check(&entry.license, licenses).map_err(|e| {
@@ -115,45 +124,57 @@ impl Entry {
     }
 }
 
-/// Checks the names listed by `tar -tzf` and returns the member to extract
-/// (`<repo name>-<commit>/<path>`) and the number of leading components to strip.
+/// Checks the names listed by `tar -tzf` and returns the members to extract
+/// (`<repo name>-<commit>/<path>`, then each `extra`) and the number of leading components
+/// to strip.
 /// Defence in depth: tar refuses `..` and absolute names by default, but it is
 /// never asked to extract one.
-pub fn archive_member<'a>(
+pub fn archive_members<'a>(
     entry: &Entry,
     names: impl IntoIterator<Item = &'a str>,
-) -> Result<(String, usize), String> {
+) -> Result<(Vec<String>, usize), String> {
     let repo_name = entry.repo.rsplit('/').next().unwrap_or_default();
     let top_dir = format!("{repo_name}-{}", entry.commit);
-    let member = format!("{top_dir}/{}", entry.path);
-    let mut found = false;
+    let paths: Vec<&String> = std::iter::once(&entry.path).chain(&entry.extra).collect();
+    let members: Vec<String> = paths.iter().map(|p| format!("{top_dir}/{p}")).collect();
+    let mut found = vec![false; members.len()];
     let mut empty = true;
     for name in names {
         empty = false;
         let outside =
             name.split('/').next() != Some(top_dir.as_str()) || name.split('/').any(|c| c == "..");
-        let below = name
-            .strip_prefix(&member)
-            .filter(|rest| rest.starts_with('/'));
+        // `path` must be a directory; an extra may be a file, listed by its own name.
+        let member = members.iter().enumerate().position(|(i, member)| {
+            name.strip_prefix(member)
+                .is_some_and(|rest| rest.starts_with('/') || (i > 0 && rest.is_empty()))
+        });
         let unsafe_below =
-            below.is_some() && name.contains(|c: char| c == '\\' || c == ':' || c.is_control());
+            member.is_some() && name.contains(|c: char| c == '\\' || c == ':' || c.is_control());
         if outside || unsafe_below {
             return Err(format!(
                 "the archive has an unexpected entry name: {name:?}"
             ));
         }
-        found |= below.is_some();
+        if let Some(member) = member {
+            found[member] = true;
+        }
     }
     if empty {
         return Err("the archive is empty".into());
     }
-    if !found {
-        return Err(format!(
-            "`{}` is not a directory in the archive",
-            entry.path
-        ));
+    if let Some(missing) = found.iter().position(|found| !found) {
+        let what = if missing == 0 {
+            "a directory"
+        } else {
+            "a file or directory"
+        };
+        return Err(format!("`{}` is not {what} in the archive", paths[missing]));
     }
-    Ok((member, 1 + entry.path.split('/').count()))
+    let strip = match entry.extra.is_empty() {
+        true => 1 + entry.path.split('/').count(),
+        false => 1,
+    };
+    Ok((members, strip))
 }
 
 /// Checks `tar -tvzf` output: only regular files (`-`) and directories (`d`),
@@ -247,6 +268,7 @@ mod tests {
                 repo: "Owner/Repo.name_1".into(),
                 commit: SHA.into(),
                 path: "masters/INRIA-SANS".into(),
+                extra: Vec::new(),
                 license: "OFL-1.1".into(),
                 digest: DIGEST.into(),
                 purpose: "test".into(),
@@ -357,18 +379,41 @@ mod tests {
             format!("{t}/masters/INRIA-SANS/A.ufo/glyphs.{{600, 400}}/A_.glif"),
         ];
         assert_eq!(
-            archive_member(&entry(), names.iter().map(String::as_str)),
-            Ok((format!("{t}/masters/INRIA-SANS"), 3))
+            archive_members(&entry(), names.iter().map(String::as_str)),
+            Ok((vec![format!("{t}/masters/INRIA-SANS")], 3))
         );
+    }
+
+    #[test]
+    fn extra_files_are_extracted_in_their_place_in_the_repository() {
+        let t = top();
+        let text = format!("{}extra = ['shared.fea', 'more']\n", valid());
+        let entry = parse_manifest(&text).unwrap().remove(0);
+        let names = [
+            format!("{t}/masters/INRIA-SANS/a"),
+            format!("{t}/shared.fea"),
+            format!("{t}/more/b"),
+        ];
+        let members = ["masters/INRIA-SANS", "shared.fea", "more"];
+        assert_eq!(
+            archive_members(&entry, names.iter().map(String::as_str)),
+            Ok((members.map(|m| format!("{t}/{m}")).to_vec(), 1))
+        );
+
+        let error = archive_members(&entry, [names[0].as_str(), &names[2]]).unwrap_err();
+        assert!(error.contains("`shared.fea`"), "{error}");
+        for bad in ["../x", "/x", "a b", ""] {
+            rejects(&format!("{}extra = ['ok', '{bad}']\n", valid()), "extra");
+        }
     }
 
     #[test]
     fn archive_member_must_exist() {
         let t = top();
         let names = [format!("{t}/"), format!("{t}/masters/INRIA-SANSX/a")];
-        let error = archive_member(&entry(), names.iter().map(String::as_str)).unwrap_err();
+        let error = archive_members(&entry(), names.iter().map(String::as_str)).unwrap_err();
         assert!(error.contains("masters/INRIA-SANS"), "{error}");
-        assert!(archive_member(&entry(), []).is_err());
+        assert!(archive_members(&entry(), []).is_err());
     }
 
     #[test]
@@ -389,7 +434,7 @@ mod tests {
             String::new(),
         ] {
             let names = [format!("{t}/p/ok"), bad.clone()];
-            let result = archive_member(&entry_with_path("p"), names.iter().map(String::as_str));
+            let result = archive_members(&entry_with_path("p"), names.iter().map(String::as_str));
             assert!(result.is_err(), "{bad:?}");
         }
     }

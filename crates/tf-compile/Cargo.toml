@@ -29,5 +29,9 @@ write-fonts = "=0.56.0"
 # skrifa re-exports read-fonts as `skrifa::raw`; the version matches fontc's tree.
 skrifa = "=0.50.0"
 
+[[bench]]
+name = "export"
+harness = false
+
 [lints]
 workspace = true

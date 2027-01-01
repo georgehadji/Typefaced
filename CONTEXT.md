@@ -89,6 +89,7 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `crates/tf-commands/src/` | [CONTEXT.md](crates/tf-commands/src/CONTEXT.md) | Commands, queries, registry, error codes, packed-outline codecs, patches, sandbox DTOs |
 | `crates/tf-commands/src/snapshots/` | [CONTEXT.md](crates/tf-commands/src/snapshots/CONTEXT.md) | insta snapshots of the command and query schemas |
 | `crates/tf-compile/` | [CONTEXT.md](crates/tf-compile/CONTEXT.md) | Font compiler crate (adapter layer): UFO and designspace to TTF through fontc; TTF to OTF |
+| `crates/tf-compile/benches/` | [CONTEXT.md](crates/tf-compile/benches/CONTEXT.md) | Compile timing of one static style |
 | `crates/tf-compile/src/` | [CONTEXT.md](crates/tf-compile/src/CONTEXT.md) | Compile functions, OTF transplant, source outline reader, error type |
 | `crates/tf-compile/src/preflight/` | [CONTEXT.md](crates/tf-compile/src/preflight/CONTEXT.md) | Checks before a compile: components, numbers, includes |
 | `crates/tf-compile/examples/` | [CONTEXT.md](crates/tf-compile/examples/CONTEXT.md) | Timing programs for Spikes 1 and 2 |
@@ -332,6 +333,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   └── sandbox.rs
 │   │   └── Cargo.toml
 │   ├── tf-compile/
+│   │   ├── benches/export.rs
 │   │   ├── examples/
 │   │   │   ├── baseline.rs
 │   │   │   └── compile.rs
