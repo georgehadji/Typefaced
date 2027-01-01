@@ -245,12 +245,7 @@ fn walk(
         }
         let size = meta.len();
         if size > limits.file_bytes {
-            return Err(IoError::LimitExceeded {
-                path,
-                what: "the file size in bytes",
-                actual: size,
-                limit: limits.file_bytes,
-            });
+            return Err(too_big(path, size, limits));
         }
         count.bytes += size;
         if count.bytes > limits.ufo_bytes {
@@ -293,6 +288,25 @@ fn read_plist(path: &Path) -> Result<Vec<u8>, IoError> {
         });
     }
     Ok(bytes)
+}
+
+/// Checks a `.glif` file before it is written at `path`, as [`check_ufo`] checks it when it is
+/// read.
+pub(crate) fn check_glif(path: &Path, bytes: &[u8], limits: Limits) -> Result<(), IoError> {
+    let size = bytes.len() as u64;
+    if size > limits.file_bytes {
+        return Err(too_big(path.to_path_buf(), size, limits));
+    }
+    check_xml(path, bytes).map(|_| ())
+}
+
+fn too_big(path: PathBuf, size: u64, limits: Limits) -> IoError {
+    IoError::LimitExceeded {
+        path,
+        what: "the file size in bytes",
+        actual: size,
+        limit: limits.file_bytes,
+    }
 }
 
 /// Reads `bytes` as XML in a loop, keeping only a counter, and refuses elements nested deeper

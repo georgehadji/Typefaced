@@ -4,7 +4,8 @@
 //!
 //! A load only reads. A save writes through [`crate::atomic`]: norad's `save` never gets the
 //! user's folder (it would delete it first), but a new folder next to it that then takes its
-//! place. Neither the target nor a `.tf-old` copy next to it is followed through a link, and
+//! place. It writes nothing that a load refuses: the new folder passes the load's own checks
+//! first. Neither the target nor a `.tf-old` copy next to it is followed through a link, and
 //! a `.tf-old` next to a target blocks the save: it may be the only copy of the original.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,6 +23,7 @@ use crate::error::chain;
 use crate::incremental::{self, Plan, Stamps};
 use crate::limits::{self, LIMITS, Limits, NORAD_ENTRIES};
 use crate::mapping::{self, MappingError};
+use crate::names;
 
 /// What a save needs beyond the model: the norad font of the last load or save (it holds
 /// glyph file names and layer folder names, gate G10), each model layer's name in it, and the
@@ -34,6 +36,8 @@ pub struct UfoSession {
     /// lose them.
     extra_files: BTreeMap<PathBuf, Arc<[u8]>>,
     unlisted_files: Vec<String>,
+    /// What the load changed because no save can write it.
+    changed_numbers: Vec<String>,
     /// The model font the folder was last loaded or saved from (the whole font, for a
     /// designspace master): an incremental save diffs against it (M1 Step 12).
     saved: Option<Font>,
@@ -49,6 +53,12 @@ impl UfoSession {
     #[must_use]
     pub fn unlisted_files(&self) -> &[String] {
         &self.unlisted_files
+    }
+
+    /// The numbers the load read as another one, because norad cannot write them: one line
+    /// each. Empty after a save.
+    pub(crate) fn changed_numbers(&self) -> &[String] {
+        &self.changed_numbers
     }
 }
 
@@ -103,6 +113,10 @@ pub(crate) fn read_ufo(path: &Path, limits: Limits) -> Result<UfoSession, IoErro
     // `fontinfo.plist`. Without one (or in a UFO 1/2) the key stays in the lib, owned by no
     // object, and norad cannot save the font. Drop it: G1(d) reports it as a loss.
     shadow.lib.remove(tf_model::OBJECT_LIBS_KEY);
+    let info = path.join("fontinfo.plist");
+    let info = plist::Value::from_file(info).ok();
+    let info = info.as_ref().and_then(plist::Value::as_dictionary);
+    let changed_numbers = mapping::fit_numbers(&mut shadow, info).map_err(|e| invalid(path, e))?;
     let extra_files = read_extra_files(path, &shadow)?;
     let stamps = incremental::stamp_tree(path)?;
     Ok(UfoSession {
@@ -110,6 +124,7 @@ pub(crate) fn read_ufo(path: &Path, limits: Limits) -> Result<UfoSession, IoErro
         layer_names: BTreeMap::new(),
         extra_files,
         unlisted_files,
+        changed_numbers,
         saved: None,
         root: Some(path.to_path_buf()),
         stamps,
@@ -364,6 +379,11 @@ fn glyph_writes(
                 path: path.to_path_buf(),
                 message: format!("{}: {}", incremental::slashed(&rel), chain(&e)),
             })?;
+        // shortcut: the size of the whole UFO is checked by full saves only.
+        limits::check_glif(&path.join(&rel), &bytes, LIMITS).map_err(|e| IoError::SaveFailed {
+            path: path.to_path_buf(),
+            message: cannot_reopen(&e, path, path),
+        })?;
         writes.push(GlyphWrite(layer_name.clone(), rel, bytes, glyph));
     }
     Ok(Some(writes))
@@ -457,6 +477,9 @@ pub(crate) fn save_with(
     // ponytail: a save deep-copies the shadow font (norad glyphs are not shared) and rebuilds
     // every glyph; Step 12's incremental save writes only what changed.
     let mut shadow = session.shadow.clone();
+    if let Some(source) = font.source(source) {
+        names::check_new_files(font, source, &session.layer_names, &shadow).map_err(failed)?;
+    }
     let layer_names = mapping::apply_to_norad(font, source, &session.layer_names, &mut shadow)
         .map_err(|e| invalid(path, e))?;
     atomic::remove_leftovers(path, SystemTime::now());
@@ -468,7 +491,13 @@ pub(crate) fn save_with(
             let _ = std::fs::remove_dir_all(&tmp);
             failed(chain(&e))
         })?;
-    if let Err(e) = write_extra_files(&tmp, &session.extra_files) {
+    let complete = write_extra_files(&tmp, &session.extra_files).and_then(|()| {
+        let checked = limits::check_ufo(&tmp, LIMITS);
+        checked
+            .map(|_| ())
+            .map_err(|e| cannot_reopen(&e, &tmp, path))
+    });
+    if let Err(e) = complete {
         let _ = std::fs::remove_dir_all(&tmp);
         return Err(failed(e));
     }
@@ -476,10 +505,18 @@ pub(crate) fn save_with(
     session.shadow = shadow;
     session.layer_names = layer_names;
     session.unlisted_files.clear();
+    session.changed_numbers.clear();
     session.stamps = incremental::stamp_tree(path)?;
     session.root = Some(path.to_path_buf());
     session.saved = Some(font.clone());
     Ok(())
+}
+
+/// Why a load would refuse `tmp`, a finished file or folder, in terms of the `path` it was written for.
+pub(crate) fn cannot_reopen(error: &IoError, tmp: &Path, path: &Path) -> String {
+    let reason = error.to_string();
+    let reason = reason.replace(&*tmp.to_string_lossy(), &path.to_string_lossy());
+    format!("the saved font could not be opened again: {reason}")
 }
 
 /// Top-level files and folders norad does not know (not its own files, not a layer folder),

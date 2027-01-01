@@ -590,7 +590,8 @@ impl Actor {
         Ok(reply)
     }
 
-    /// `doc.save`, `doc.saveAs` and `doc.close` ([`crate::files`]).
+    /// `doc.save`, `doc.saveAs` and `doc.close` ([`crate::files`]). What the saved file does not
+    /// hold comes back as [`Event::Warning`]s.
     fn file_command(&mut self, command: &Command) -> Result<Outcome, CommandError> {
         let state = Arc::clone(self.document.state());
         let repository = self
@@ -598,6 +599,7 @@ impl Actor {
             .repository
             .clone()
             .ok_or_else(files::no_repository);
+        let mut warnings = Vec::new();
         match command {
             Command::DocSave(_) => {
                 if self.files.read_only {
@@ -620,7 +622,7 @@ impl Actor {
                 }
                 let repository = repository?;
                 let base = self.keep_base(repository.as_ref());
-                repository
+                warnings = repository
                     .save(session, &state.font, false)
                     .map_err(files::port_error)?;
                 self.saved(&state, base);
@@ -641,7 +643,7 @@ impl Actor {
                 }
                 let repository = repository?;
                 let base = self.keep_base(repository.as_ref());
-                let session = repository
+                let saved = repository
                     .save_as(
                         self.files.session,
                         &state.font,
@@ -650,11 +652,12 @@ impl Actor {
                         p.overwrite,
                     )
                     .map_err(files::port_error)?;
-                if let Some(old) = self.files.session.replace(session)
-                    && old != session
+                if let Some(old) = self.files.session.replace(saved.session)
+                    && old != saved.session
                 {
                     repository.close(old);
                 }
+                warnings = saved.warnings;
                 self.files.path = Some(p.path.clone());
                 self.files.read_only = false;
                 self.files.detached = None;
@@ -687,7 +690,10 @@ impl Actor {
         }
         Ok(Outcome {
             revision: state.revision,
-            events: Vec::new(),
+            events: warnings
+                .into_iter()
+                .map(|message| Event::Warning { message })
+                .collect(),
             touched: BTreeSet::new(),
         })
     }
@@ -711,10 +717,11 @@ impl Actor {
             .to_str()
             .ok_or("the path of the journal is not Unicode")?
             .to_owned();
-        let session = repository
+        // Its warnings are not the user's: they are about the copy.
+        let copy = repository
             .save_as(self.files.session, &self.files.saved, format, &path, false)
             .map_err(|e| e.to_string())?;
-        repository.close(session);
+        repository.close(copy.session);
         self.note(Op::Base { path });
         self.files.based = true;
         Ok(())

@@ -315,7 +315,7 @@ pub(crate) fn remove_leftovers_in(folder: &Path, owner: Option<&OsStr>, now: Sys
         let Some((of, id)) = stem.rsplit_once('.') else {
             continue;
         };
-        if uuid::Uuid::parse_str(id).is_err() || owner.is_some_and(|owner| owner != of) {
+        if uuid::Uuid::parse_str(id).is_err() || owner.is_some_and(|owner| shortened(owner) != of) {
             continue;
         }
         let Ok(meta) = std::fs::symlink_metadata(item.path()) else {
@@ -348,9 +348,26 @@ pub(crate) fn folder_of(path: &Path) -> &Path {
     }
 }
 
-/// `<path>.<uuid>.<suffix>`, next to `path`: a name nobody can have prepared.
+/// `<path>.<uuid>.<suffix>`, next to `path`: a name nobody can have prepared. A long name is
+/// [`shortened`].
 pub(crate) fn unique_sibling(path: &Path, suffix: &str) -> Result<PathBuf, IoError> {
+    let path = match path.file_name() {
+        Some(name) => &path.with_file_name(shortened(name)),
+        None => path,
+    };
     sibling(path, &format!("{}.{suffix}", uuid::Uuid::new_v4()))
+}
+
+/// The start of a file name, short enough to add a UUID and a suffix: names have at most 255
+/// bytes, and norad makes `.glif` names that long.
+fn shortened(name: &OsStr) -> &OsStr {
+    const LONGEST: usize = 255 - ".00000000-0000-0000-0000-000000000000.tf-render".len();
+    match name.to_str() {
+        Some(text) if text.len() > LONGEST => {
+            OsStr::new(&text[..text.floor_char_boundary(LONGEST)])
+        }
+        _ => name,
+    }
 }
 
 /// `<path>.<suffix>`, next to `path`.

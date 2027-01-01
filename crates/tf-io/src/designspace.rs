@@ -10,6 +10,9 @@
 //! of the master at the default location (axis defaults mapped to design space; a master
 //! without a `layer` first), or the first master's UFO if none is there.
 //!
+//! Two `filename`s are one UFO when they lead to the same folder, which depends on the file
+//! system: `Bold.ufo` and `bold.ufo` are two on Linux.
+//!
 //! Save: each UFO as [`save_ufo`](crate::save_ufo) saves one, with its own session. The
 //! designspace file keeps the bytes it was loaded with (M1 deviation 19): norad drops elements
 //! the corpus uses (source `info`/`lib`/`groups`/`features` copy flags, glyph and kerning
@@ -57,6 +60,22 @@ impl DesignspaceSession {
         self.sources
             .get(&source)
             .map(|(filename, session)| (filename.as_str(), session))
+    }
+
+    /// The session of each UFO and its path, as [`Self::ufo`] gives it.
+    pub(crate) fn ufos(&self) -> impl Iterator<Item = (&str, &UfoSession)> {
+        self.sources
+            .values()
+            .map(|(filename, session)| (filename.as_str(), session))
+    }
+
+    /// Pairs of UFOs whose paths differ only in case.
+    pub(crate) fn differ_in_case(&self) -> Vec<(&str, &str)> {
+        let mut seen: BTreeMap<String, &str> = BTreeMap::new();
+        let names = self.ufos().map(|(name, _)| name);
+        names
+            .filter_map(|name| Some((seen.insert(name.to_lowercase(), name)?, name)))
+            .collect()
     }
 
     /// The UFO folders a save to the designspace file `path` writes.
@@ -146,9 +165,9 @@ pub fn load_designspace(path: &Path) -> Result<(Font, DesignspaceSession), IoErr
     }
     let root = path.parent().unwrap_or(Path::new(""));
 
-    // One entry per UFO, in the order masters first name them. Windows paths ignore case, so
-    // two spellings of one folder are one UFO.
-    let mut files: Vec<(String, PathBuf)> = Vec::new();
+    // One entry per UFO, in the order masters first name them: its `filename`, its path and the
+    // folder that leads to (none when it does not exist; reading it then fails).
+    let mut files: Vec<(String, PathBuf, Option<PathBuf>)> = Vec::new();
     let mut file_of_master = Vec::with_capacity(doc.sources.len());
     for master in &doc.sources {
         let relative = check_relative_path(&master.filename).map_err(|reason| {
@@ -158,14 +177,14 @@ pub fn load_designspace(path: &Path) -> Result<(Font, DesignspaceSession), IoErr
             }
         })?;
         check_no_links(path, root, &relative)?;
-        let key = master.filename.to_lowercase();
-        let index = match files.iter().position(|(f, _)| f.to_lowercase() == key) {
-            Some(index) => index,
-            None => {
-                files.push((master.filename.clone(), relative));
-                files.len() - 1
-            }
-        };
+        let folder = std::fs::canonicalize(root.join(&relative)).ok();
+        let known = files.iter().position(|(_, path, known)| {
+            *path == relative || (folder.is_some() && *known == folder)
+        });
+        let index = known.unwrap_or_else(|| {
+            files.push((master.filename.clone(), relative, folder));
+            files.len() - 1
+        });
         file_of_master.push(index);
     }
     let default_file = file_of_master
@@ -177,7 +196,7 @@ pub fn load_designspace(path: &Path) -> Result<(Font, DesignspaceSession), IoErr
     let mut model_sources = BTreeMap::new();
     let mut glyphs: BTreeMap<String, Glyph> = BTreeMap::new();
     let mut next_layer = 0u32;
-    for (index, (filename, relative)) in files.into_iter().enumerate() {
+    for (index, (filename, relative, _)) in files.into_iter().enumerate() {
         let id = source_id(path, index)?;
         let ufo_path = root.join(&relative);
         let mut session = ufo::read_ufo(&ufo_path, LIMITS)?;
@@ -283,10 +302,13 @@ pub fn save_designspace(
                 .into(),
         ));
     }
-    // Each UFO is saved at its loaded `filename`, so a master may not point elsewhere.
+    // Each UFO is saved at its loaded `filename`, so a master may not point elsewhere. The file
+    // may have named the UFO in more than one spelling.
     for master in &designspace.masters {
         let loaded = session.sources.get(&master.source).map(|(f, _)| f);
-        if loaded.is_none_or(|f| f.to_lowercase() != master.filename.to_lowercase()) {
+        let spelled =
+            |known: &Master| known.source == master.source && known.filename == master.filename;
+        if loaded != Some(&master.filename) && !session.designspace.masters.iter().any(spelled) {
             return Err(failed(format!(
                 "master {:?} names {:?}, but its UFO was loaded from {:?}; M1 cannot move a UFO",
                 master.name.as_deref().unwrap_or(""),
@@ -320,6 +342,7 @@ pub fn save_designspace(
             ufo::check_source(font, id, ufo_session, &root.join(relative))?;
         }
     }
+    let mut written: Vec<PathBuf> = Vec::new();
     for (&id, (filename, ufo_session)) in &mut session.sources {
         let relative = check_relative_path(filename)
             .map_err(|reason| failed(format!("source filename {filename:?}: {reason}")))?;
@@ -329,7 +352,14 @@ pub fn save_designspace(
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(|e| failed(chain(&e)))?;
         }
+        if is_one_of(&written, &target) {
+            return Err(failed(format!(
+                "{filename:?} is the folder of another master on this disk; save elsewhere, or \
+                 rename one of them"
+            )));
+        }
         ufo::save_source(font, id, ufo_session, &target, force)?;
+        written.extend(std::fs::canonicalize(&target).ok());
     }
     if write {
         atomic::remove_leftovers(path, SystemTime::now());
@@ -339,6 +369,12 @@ pub fn save_designspace(
     session.bytes = bytes;
     session.designspace = (**designspace).clone();
     Ok(())
+}
+
+/// Whether `path` leads to one of `folders` (resolved paths): a file system that ignores case
+/// takes `Bold.ufo` and `bold.ufo` for one folder, and the second save would replace the first.
+fn is_one_of(folders: &[PathBuf], path: &Path) -> bool {
+    std::fs::canonicalize(path).is_ok_and(|folder| folders.contains(&folder))
 }
 
 /// The bytes norad writes for a designspace that changed (lossy: see the module docs).
@@ -352,7 +388,8 @@ fn changed_bytes(
     let result = doc
         .save(&tmp)
         .map_err(|e| chain(&e))
-        .and_then(|()| std::fs::read(&tmp).map_err(|e| chain(&e)));
+        // Checked as a load checks it, so that the file can be opened again.
+        .and_then(|()| read_limited(&tmp).map_err(|e| ufo::cannot_reopen(&e, &tmp, path)));
     let _ = std::fs::remove_file(&tmp);
     result.map_err(|message| IoError::SaveFailed {
         path: path.to_path_buf(),
@@ -521,6 +558,18 @@ mod tests {
         // A vertical step: the first output at the step.
         let step = axis(0.0, &[(0.0, 0.0), (5.0, 1.0), (5.0, 2.0), (10.0, 3.0)]);
         assert_eq!(to_design(&step, 5.0), 1.0);
+    }
+
+    #[test]
+    fn a_folder_is_known_by_where_its_path_leads() {
+        let dir = std::env::temp_dir().join(format!("tf-io-ds-folders-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("a")).unwrap();
+        std::fs::create_dir_all(dir.join("b")).unwrap();
+        let folders = [std::fs::canonicalize(dir.join("a")).unwrap()];
+        assert!(is_one_of(&folders, &dir.join("b/../a")));
+        assert!(!is_one_of(&folders, &dir.join("b")));
+        assert!(!is_one_of(&folders, &dir.join("missing")));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn master(
