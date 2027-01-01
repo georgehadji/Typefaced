@@ -14,7 +14,7 @@ keeps a document's command journal in a file (`FileJournal`, the `tf-ports` port
 
 | File | What it does |
 |---|---|
-| `Cargo.toml` | Crate manifest: `norad` with its `object-libs` feature (pulls `uuid`), `plist` (reads `layercontents.plist` and `contents.plist` before norad), `tf-model`, `tf-ports` (`JournalStore`), `thiserror`; `zip` 9.0.3 with only `deflate-flate2-zlib-rs`, `serde`/`serde_json` (the package manifest) and `uuid` with `v4` (checks and makes project ids); the `journal` bench (no harness); `tf-commands` as a dev-dependency only (a test checks every error code against `ErrorCode`) |
+| `Cargo.toml` | Crate manifest: `norad` with its `object-libs` feature (pulls `uuid`), `plist` (reads `layercontents.plist` and `contents.plist` before norad), `tf-model`, `tf-ports` (`JournalStore`), `thiserror`; `zip` with only `deflate-flate2-zlib-rs`, `serde`/`serde_json` (the package manifest) and `uuid` with `v4` (checks and makes project ids); the `journal` bench (no harness); `tf-commands` as a dev-dependency only (a test checks every error code against `ErrorCode`) |
 
 | Subfolder | Context |
 |---|---|

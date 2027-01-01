@@ -88,7 +88,7 @@ jobs:
       # Release build: the debug run of 77 UFOs is several times slower.
       - run: cargo test -p tf-io --release --locked -- --ignored --nocapture
 
-  # License and coverage gates. They never build the desktop crate, so no WebKitGTK.
+  # License, Linux lint and coverage gates. They never build the desktop crate, so no WebKitGTK.
   gates:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -112,6 +112,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: cargo xtask licenses-npm
       - run: cargo xtask context check
+      # The code for other systems than Windows; the `windows` job lints the desktop crate too.
+      - run: cargo clippy --workspace --exclude typefaced-desktop --all-targets --locked -- -D warnings
+      # The coverage run below tests the domain, application and adapter crates on Linux, but
+      # no driver.
+      - run: cargo test -p tf-cli --locked
       - uses: taiki-e/install-action@83ac0ad63c0167e6f06796fab0fce28db1bf3db0 # v2.87.22
         with:
           tool: cargo-llvm-cov@0.9.1
