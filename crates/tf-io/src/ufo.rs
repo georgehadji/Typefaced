@@ -1,33 +1,27 @@
 //! Loading and saving one UFO folder: limits and path checks before norad parses
-//! ([`crate::limits`]), the norad ↔ model mapping ([`crate::mapping`]), the session that
-//! keeps the shadow `norad::Font` (gate G10), and the folder swap that never lets norad's
-//! `save` delete the user's folder.
+//! ([`crate::limits`]), the norad ↔ model mapping ([`crate::mapping`]) and the session that
+//! keeps the shadow `norad::Font` (gate G10).
 //!
-//! Save: norad writes `<target>.tf-tmp`; then `<target>` is renamed to `<target>.tf-old`,
-//! `<target>.tf-tmp` to `<target>`, and `<target>.tf-old` to `<target>.tf-done`, which is
-//! deleted. Each rename is retried (Windows refuses to rename a folder while another program
-//! has a handle in it); when the second rename keeps failing, the first is undone and the
-//! original stays in place. A `.tf-old` is never deleted: it may be the only copy of the
-//! original. A load restores it when the target is missing, and deletes leftover `.tf-tmp`
-//! and `.tf-done` folders. None of these siblings, nor the target, is followed through a link.
+//! A load only reads. A save writes through [`crate::atomic`]: norad's `save` never gets the
+//! user's folder (it would delete it first), but a new folder next to it that then takes its
+//! place. Neither the target nor a `.tf-old` copy next to it is followed through a link, and
+//! a `.tf-old` next to a target blocks the save: it may be the only copy of the original.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::SystemTime;
 
 use norad::error::FontLoadError;
 use tf_model::{Font, LayerId, Name};
 
 use crate::IoError;
+use crate::atomic::{self, Disk};
 use crate::error::chain;
 use crate::incremental::{self, Plan, Stamps};
 use crate::limits::{self, LIMITS, Limits, NORAD_ENTRIES};
 use crate::mapping::{self, MappingError};
-
-const RENAME_ATTEMPTS: u32 = 3;
-const RENAME_PAUSE: Duration = Duration::from_millis(100);
 
 /// What a save needs beyond the model: the norad font of the last load or save (it holds
 /// glyph file names and layer folder names, gate G10), each model layer's name in it, and the
@@ -72,8 +66,12 @@ impl std::fmt::Debug for UfoSession {
     }
 }
 
-/// Loads a UFO folder: finishes an interrupted save, checks limits and paths, then lets
-/// norad parse it. A UFO 1 or 2 is upgraded in memory (saving writes UFO 3).
+/// Loads a UFO folder: checks limits and paths, then lets norad parse it. A UFO 1 or 2 is
+/// upgraded in memory (saving writes UFO 3).
+///
+/// It changes nothing on disk and takes no lock: programs load through
+/// [`Repository`](crate::Repository), which waits for a running save and puts back the
+/// original an interrupted one left aside.
 pub fn load_ufo(path: &Path) -> Result<(Font, UfoSession), IoError> {
     load_with(path, LIMITS)
 }
@@ -88,9 +86,17 @@ pub(crate) fn load_with(path: &Path, limits: Limits) -> Result<(Font, UfoSession
 }
 
 /// Reads a UFO folder into a session whose `layer_names` the caller fills from the mapping:
-/// finishes an interrupted save, checks limits and paths, lets norad parse it.
+/// checks limits and paths, lets norad parse it.
 pub(crate) fn read_ufo(path: &Path, limits: Limits) -> Result<UfoSession, IoError> {
-    recover(path)?;
+    if atomic::interrupted(path) {
+        return Err(IoError::Io {
+            path: path.to_path_buf(),
+            message: format!(
+                "missing after an interrupted save; the original is at {}",
+                atomic::old_copy(path)?.display()
+            ),
+        });
+    }
     let unlisted_files = limits::check_ufo(path, limits)?;
     let mut shadow = norad::Font::load(path).map_err(|e| load_error(path, &e))?;
     // norad moves `public.objectLibs` onto font guidelines only while it reads
@@ -165,8 +171,9 @@ pub(crate) fn layer_name(session: &UfoSession, id: LayerId) -> Option<&Name> {
 /// file changed, added or removed by another program fails with `E_EXTERNAL_CHANGE`, unless
 /// `force` is set.
 ///
-/// It blocks (file I/O, and up to 100 ms pauses between rename attempts): async callers run it
-/// on a blocking thread.
+/// It takes no lock: programs save through [`Repository`](crate::Repository), which keeps
+/// other programs on this computer out meanwhile. It blocks (file I/O, and up to 100 ms
+/// pauses between rename attempts): async callers run it on a blocking thread.
 pub fn save_ufo(
     font: &Font,
     session: &mut UfoSession,
@@ -193,9 +200,7 @@ pub(crate) fn save_source(
         Step::Nothing => {}
         Step::Glyphs(writes) => write_glyphs(session, path, writes)?,
         Step::Full { .. } => {
-            return save_with(font, source, session, path, &mut |from, to| {
-                std::fs::rename(from, to)
-            });
+            return save_with(font, source, session, path, &mut atomic::disk);
         }
     }
     // A forced save takes the folder as it now is, external changes included.
@@ -338,21 +343,36 @@ fn glyph_writes(
     Ok(Some(writes))
 }
 
-/// Writes each `.glif` through a temporary file. After a failure part of them may be on
-/// disk, so the session forgets its saved font: the next save is a full one.
+/// Writes every new `.glif` next to its target and syncs it, then renames them all into
+/// place. An error before the first rename changes nothing. After one in between, part of
+/// them is replaced, so the session forgets its saved font: the next save is a full one.
 fn write_glyphs(
     session: &mut UfoSession,
     path: &Path,
     writes: Vec<GlyphWrite>,
 ) -> Result<(), IoError> {
-    for GlyphWrite(layer_name, rel, bytes, glyph) in writes {
-        let file = path.join(&rel);
-        let written = incremental::write_file(&file, &bytes)
-            .map_err(|message| IoError::SaveFailed {
-                path: path.to_path_buf(),
-                message,
-            })
-            .and_then(|()| incremental::stamp_file(&file));
+    let failed = |message: String| IoError::SaveFailed {
+        path: path.to_path_buf(),
+        message,
+    };
+    let folders: BTreeSet<PathBuf> = writes
+        .iter()
+        .filter_map(|GlyphWrite(_, rel, ..)| Some(path.join(rel.parent()?)))
+        .collect();
+    for folder in &folders {
+        atomic::remove_leftovers_in(folder, None, SystemTime::now());
+    }
+    let mut ready = Vec::with_capacity(writes.len());
+    for write in writes {
+        let GlyphWrite(_, rel, bytes, _) = &write;
+        let file = atomic::stage_file(&path.join(rel), bytes).map_err(failed)?;
+        ready.push((file, write));
+    }
+    for (file, GlyphWrite(layer_name, rel, _, glyph)) in ready {
+        let written = file
+            .commit()
+            .map_err(failed)
+            .and_then(|()| incremental::stamp_file(&path.join(&rel)));
         match written {
             Ok(stamp) => {
                 session.stamps.insert(rel, stamp);
@@ -366,17 +386,19 @@ fn write_glyphs(
             layer.insert_glyph(glyph);
         }
     }
+    for folder in &folders {
+        // The files already hold the new bytes, so this is no reason to report a failed save.
+        let _ = atomic::sync_folder(folder);
+    }
     Ok(())
 }
-
-type Rename<'a> = dyn FnMut(&Path, &Path) -> std::io::Result<()> + 'a;
 
 pub(crate) fn save_with(
     font: &Font,
     source: tf_model::SourceId,
     session: &mut UfoSession,
     path: &Path,
-    rename: &mut Rename<'_>,
+    disk: &mut Disk<'_>,
 ) -> Result<(), IoError> {
     let failed = |message: String| IoError::SaveFailed {
         path: path.to_path_buf(),
@@ -395,12 +417,9 @@ pub(crate) fn save_with(
         }
         _ => {}
     }
-    let tmp = sibling(path, "tf-tmp")?;
-    let old = sibling(path, "tf-old")?;
-    for side in [&tmp, &old] {
-        if std::fs::symlink_metadata(side).is_ok_and(|m| m.file_type().is_symlink()) {
-            return Err(failed(format!("{} is a link; remove it", side.display())));
-        }
+    let old = atomic::old_copy(path)?;
+    if std::fs::symlink_metadata(&old).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(failed(format!("{} is a link; remove it", old.display())));
     }
     if old.exists() {
         return Err(failed(format!(
@@ -414,6 +433,8 @@ pub(crate) fn save_with(
     let mut shadow = session.shadow.clone();
     let layer_names = mapping::apply_to_norad(font, source, &session.layer_names, &mut shadow)
         .map_err(|e| invalid(path, e))?;
+    atomic::remove_leftovers(path, SystemTime::now());
+    let tmp = atomic::unique_sibling(path, "tf-tmp")?;
     // Norad's own default options, so G1(a) can compare with a plain `norad::Font::save`.
     shadow
         .save_with_options(&tmp, &norad::WriteOptions::default())
@@ -425,7 +446,7 @@ pub(crate) fn save_with(
         let _ = std::fs::remove_dir_all(&tmp);
         return Err(failed(e));
     }
-    swap_into_place(&tmp, path, rename).map_err(failed)?;
+    atomic::commit_dir(&tmp, path, disk).map_err(failed)?;
     session.shadow = shadow;
     session.layer_names = layer_names;
     session.unlisted_files.clear();
@@ -433,97 +454,6 @@ pub(crate) fn save_with(
     session.root = Some(path.to_path_buf());
     session.saved = Some(font.clone());
     Ok(())
-}
-
-/// Moves the finished `tmp` folder to `target`. On error `target` is as it was; `tmp` is
-/// deleted, unless the original could not be put back (then both are kept and named).
-fn swap_into_place(tmp: &Path, target: &Path, rename: &mut Rename<'_>) -> Result<(), String> {
-    let cleanup = |message: String| {
-        let _ = std::fs::remove_dir_all(tmp);
-        message
-    };
-    if !target.exists() {
-        return retry(rename, tmp, target).map_err(cleanup);
-    }
-    let old = sibling(target, "tf-old").map_err(|e| cleanup(e.to_string()))?;
-    let done = sibling(target, "tf-done").map_err(|e| cleanup(e.to_string()))?;
-    retry(rename, target, &old).map_err(cleanup)?;
-    if let Err(error) = retry(rename, tmp, target) {
-        return match retry(rename, &old, target) {
-            Ok(()) => Err(cleanup(error)),
-            // Nothing is deleted: the original is in `old`, the new save in `tmp`.
-            Err(undo) => Err(format!(
-                "{error}; the original is at {} and the new save at {}: {undo}",
-                old.display(),
-                tmp.display()
-            )),
-        };
-    }
-    // The save is complete; `.tf-done` marks the old copy as replaced, so a crash before the
-    // delete leaves a folder the next load may remove.
-    if retry(rename, &old, &done).is_ok() {
-        let _ = std::fs::remove_dir_all(&done);
-    } else {
-        let _ = std::fs::remove_dir_all(&old);
-    }
-    Ok(())
-}
-
-fn retry(rename: &mut Rename<'_>, from: &Path, to: &Path) -> Result<(), String> {
-    let mut attempt = 1;
-    loop {
-        match rename(from, to) {
-            Ok(()) => return Ok(()),
-            Err(e) if attempt >= RENAME_ATTEMPTS => {
-                return Err(format!(
-                    "cannot rename {} to {} ({attempt} attempts): {e}",
-                    from.display(),
-                    to.display()
-                ));
-            }
-            Err(_) => {
-                attempt += 1;
-                std::thread::sleep(RENAME_PAUSE);
-            }
-        }
-    }
-}
-
-/// A real folder (not a link) at `path`.
-fn real_dir(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
-}
-
-/// Finishes or undoes an interrupted save of `target`, never through a link: with no target,
-/// a `<target>.tf-old` UFO is the last complete copy and is restored. Leftover `.tf-tmp`
-/// (an unfinished write) and `.tf-done` (a replaced copy) folders are deleted. A `.tf-old`
-/// next to an existing target is left alone; the next save refuses until it is moved away.
-fn recover(target: &Path) -> Result<(), IoError> {
-    let old = sibling(target, "tf-old")?;
-    if real_dir(&old)
-        && std::fs::symlink_metadata(target).is_err()
-        && old.join("metainfo.plist").is_file()
-    {
-        std::fs::rename(&old, target).map_err(|e| IoError::io(&old, &e))?;
-    }
-    for leftover in [sibling(target, "tf-tmp")?, sibling(target, "tf-done")?] {
-        if real_dir(&leftover) {
-            std::fs::remove_dir_all(&leftover).map_err(|e| IoError::io(&leftover, &e))?;
-        }
-    }
-    Ok(())
-}
-
-/// `<path>.<suffix>`, next to `path`.
-fn sibling(path: &Path, suffix: &str) -> Result<PathBuf, IoError> {
-    let name = path.file_name().ok_or_else(|| IoError::Io {
-        path: path.to_path_buf(),
-        message: "the path has no folder name".into(),
-    })?;
-    let mut name = name.to_os_string();
-    name.push(".");
-    name.push(suffix);
-    Ok(path.with_file_name(name))
 }
 
 /// Top-level files and folders norad does not know (not its own files, not a layer folder),
@@ -630,6 +560,7 @@ fn comment_inside_glyph(bytes: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::atomic::DiskOp;
 
     fn scratch(label: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("tf-io-ufo-{label}-{}", std::process::id()));
@@ -672,101 +603,6 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_second_rename_puts_the_original_back() {
-        let dir = scratch("swap-undo");
-        let (tmp, target) = (dir.join("f.ufo.tf-tmp"), dir.join("f.ufo"));
-        folder(&tmp, "new");
-        folder(&target, "original");
-        let mut calls = 0;
-        let mut rename = |from: &Path, to: &Path| {
-            calls += 1;
-            if from == tmp {
-                Err(std::io::Error::other("held open"))
-            } else {
-                std::fs::rename(from, to)
-            }
-        };
-        let error = swap_into_place(&tmp, &target, &mut rename).unwrap_err();
-        assert!(error.contains("3 attempts"), "{error}");
-        assert_eq!(calls, 1 + RENAME_ATTEMPTS + 1);
-        assert_eq!(marker(&target), "original");
-        assert!(!tmp.exists());
-        assert!(!dir.join("f.ufo.tf-old").exists());
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn a_failed_first_rename_leaves_the_original() {
-        let dir = scratch("swap-first");
-        let (tmp, target) = (dir.join("f.ufo.tf-tmp"), dir.join("f.ufo"));
-        folder(&tmp, "new");
-        folder(&target, "original");
-        let mut rename = |_: &Path, _: &Path| Err(std::io::Error::other("locked"));
-        swap_into_place(&tmp, &target, &mut rename).unwrap_err();
-        assert_eq!(marker(&target), "original");
-        assert!(!tmp.exists());
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn a_failed_undo_keeps_both_copies_and_the_next_load_restores_the_original() {
-        let dir = scratch("swap-lost");
-        let (tmp, target) = (dir.join("f.ufo.tf-tmp"), dir.join("f.ufo"));
-        folder(&tmp, "new");
-        folder(&target, "original");
-        let mut first = true;
-        let mut rename = |from: &Path, to: &Path| {
-            if std::mem::take(&mut first) {
-                std::fs::rename(from, to)
-            } else {
-                Err(std::io::Error::other("locked"))
-            }
-        };
-        let error = swap_into_place(&tmp, &target, &mut rename).unwrap_err();
-        assert!(error.contains("the original is at"), "{error}");
-        assert_eq!(marker(&dir.join("f.ufo.tf-old")), "original");
-        assert_eq!(marker(&tmp), "new");
-        recover(&target).unwrap();
-        assert_eq!(marker(&target), "original");
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn a_completed_swap_leaves_no_sibling_folders() {
-        let dir = scratch("swap-done");
-        let (tmp, target) = (dir.join("f.ufo.tf-tmp"), dir.join("f.ufo"));
-        folder(&tmp, "new");
-        folder(&target, "original");
-        swap_into_place(&tmp, &target, &mut |a, b| std::fs::rename(a, b)).unwrap();
-        assert_eq!(marker(&target), "new");
-        for suffix in ["tf-tmp", "tf-old", "tf-done"] {
-            assert!(!dir.join(format!("f.ufo.{suffix}")).exists(), "{suffix}");
-        }
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn recovery_removes_tmp_and_done_but_never_an_old_copy_next_to_a_target() {
-        let dir = scratch("recover");
-        let target = dir.join("f.ufo");
-        folder(&target, "current");
-        folder(&dir.join("f.ufo.tf-old"), "maybe the only original");
-        folder(&dir.join("f.ufo.tf-tmp"), "partial");
-        folder(&dir.join("f.ufo.tf-done"), "replaced");
-        recover(&target).unwrap();
-        assert_eq!(marker(&target), "current");
-        assert_eq!(marker(&dir.join("f.ufo.tf-old")), "maybe the only original");
-        assert!(!dir.join("f.ufo.tf-tmp").exists());
-        assert!(!dir.join("f.ufo.tf-done").exists());
-        // A `.tf-old` that is not a UFO is not restored.
-        std::fs::remove_dir_all(&target).unwrap();
-        std::fs::remove_file(dir.join("f.ufo.tf-old/metainfo.plist")).unwrap();
-        recover(&target).unwrap();
-        assert!(!target.exists());
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
     fn a_save_refuses_while_an_old_copy_exists() {
         let dir = scratch("save-old");
         let (font, mut session) = load_ufo(&fixture()).unwrap();
@@ -783,25 +619,6 @@ mod tests {
     }
 
     #[test]
-    fn a_rename_that_succeeds_on_retry_completes_the_swap() {
-        let dir = scratch("swap-retry");
-        let (tmp, target) = (dir.join("f.ufo.tf-tmp"), dir.join("f.ufo"));
-        folder(&tmp, "new");
-        let mut failures = 2;
-        let mut rename = |from: &Path, to: &Path| {
-            if failures > 0 {
-                failures -= 1;
-                Err(std::io::Error::other("busy"))
-            } else {
-                std::fs::rename(from, to)
-            }
-        };
-        swap_into_place(&tmp, &target, &mut rename).unwrap();
-        assert_eq!(marker(&target), "new");
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
     fn a_failed_save_leaves_the_session_and_target_unchanged() {
         let dir = scratch("save-fails");
         let (mut font, mut session) = load_ufo(&fixture()).unwrap();
@@ -813,19 +630,21 @@ mod tests {
         let mut glyph = (**font.glyph(id).unwrap()).clone();
         Arc::make_mut(glyph.layers.get_mut(&font.default_layer()).unwrap()).width = 1.0;
         font.replace_glyph(id, Arc::new(glyph)).unwrap();
-        let mut rename = |_: &Path, _: &Path| Err(std::io::Error::other("locked"));
         let error = save_with(
             &font,
             font.default_source(),
             &mut session,
             &target,
-            &mut rename,
+            &mut |op| match op {
+                DiskOp::Rename(..) => Err(std::io::Error::other("locked")),
+                other => atomic::disk(other),
+            },
         )
         .unwrap_err();
         assert_eq!(error.code(), "E_SAVE_FAILED");
         assert!(session.shadow == before_shadow);
         assert_eq!(snapshot(&target), before_files);
-        assert!(!dir.join("out.ufo.tf-tmp").exists());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -854,10 +673,5 @@ mod tests {
         let text = format!("{session:?}");
         assert!(text.contains("glyphs: 6"), "{text}");
         assert!(text.len() < 300, "{text}");
-    }
-
-    #[test]
-    fn a_path_without_a_folder_name_is_refused() {
-        assert_eq!(sibling(Path::new("/"), "x").unwrap_err().code(), "E_IO");
     }
 }

@@ -6,7 +6,7 @@
 //!   and a [`UfoSession`].
 //! - [`save_ufo`] writes the model back through the session's shadow `norad::Font`, so glyph
 //!   files and layer folders keep their names (gate G10), into a temporary sibling folder that
-//!   then replaces the target.
+//!   then replaces the target, synced first.
 //! - [`load_designspace`] and [`save_designspace`] do the same for a designspace and every UFO
 //!   it names, as one model font; the designspace file keeps its loaded bytes unless the
 //!   designspace changed (M1 deviation 19).
@@ -17,6 +17,9 @@
 //!   for an unchanged source, only the changed `.glif` files when only glyph layers changed;
 //!   files another program changed since are not overwritten (`E_EXTERNAL_CHANGE`) unless
 //!   the caller forces the save.
+//! - [`Repository`] is how programs load and save: it holds a lock against other programs on
+//!   the same computer meanwhile, and undoes an interrupted save before a load. The functions
+//!   above take no lock.
 //! - [`FileJournal`] keeps a document's command journal in a file (the `JournalStore` port
 //!   of `tf-ports`, M1 Step 8).
 //! - Errors are [`IoError`]s with stable codes ([`IoError::code`]).
@@ -25,11 +28,13 @@
 //! `save_ufo` writes are byte-identical to the files `norad::Font::save` writes for the same
 //! input; a second load and save is a fixpoint; norad reads the output equal to the input.
 
+mod atomic;
 mod designspace;
 mod error;
 mod incremental;
 mod journal;
 mod limits;
+mod lock;
 mod mapping;
 mod package;
 mod repository;

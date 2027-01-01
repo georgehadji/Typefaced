@@ -321,11 +321,7 @@ fn a_file_symlink_inside_the_ufo_is_refused() {
     let glif = input.join("glyphs/A_.glif");
     let outside = scratch.join("A_.glif");
     std::fs::rename(&glif, &outside).unwrap();
-    #[cfg(windows)]
-    let made = std::os::windows::fs::symlink_file(&outside, &glif).is_ok();
-    #[cfg(not(windows))]
-    let made = std::os::unix::fs::symlink(&outside, &glif).is_ok();
-    if !made {
+    if !common::link_file(&outside, &glif) {
         eprintln!("skipped: creating file symlinks needs a privilege on this machine");
         return;
     }
@@ -381,20 +377,6 @@ fn object_libs_left_in_lib_plist_without_fontinfo_are_dropped_and_reported() {
 }
 
 #[test]
-fn an_interrupted_swap_is_recovered_on_load() {
-    let scratch = TempDir::new("recover");
-    let target = scratch.join("font.ufo");
-    copy_dir(&min_ufo(), &scratch.join("font.ufo.tf-old"));
-    std::fs::create_dir(scratch.join("font.ufo.tf-tmp")).unwrap();
-    std::fs::write(scratch.join("font.ufo.tf-tmp/partial"), b"x").unwrap();
-    let (font, _) = load_ufo(&target).unwrap();
-    assert!(font.glyphs().id_of("A").is_some());
-    assert!(target.join("metainfo.plist").exists());
-    assert!(!scratch.join("font.ufo.tf-old").exists());
-    assert!(!scratch.join("font.ufo.tf-tmp").exists());
-}
-
-#[test]
 fn an_old_folder_next_to_a_complete_target_is_kept_and_blocks_the_next_save() {
     let scratch = TempDir::new("stale-old");
     let target = scratch.join("font.ufo");
@@ -420,8 +402,7 @@ fn saving_over_an_existing_ufo_replaces_it() {
     let font = common::needs_full_save(&font);
     save_ufo(&font, &mut session, &target, false).unwrap();
     assert!(!target.join("glyphs/stray.glif").exists());
-    assert!(!scratch.join("font.ufo.tf-old").exists());
-    assert!(!scratch.join("font.ufo.tf-tmp").exists());
+    assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 1);
     load_ufo(&target).unwrap();
 }
 
@@ -451,7 +432,7 @@ fn saving_over_a_folder_that_is_not_a_ufo_is_refused() {
         std::fs::read(target.join("letter.txt")).unwrap(),
         b"keep me"
     );
-    assert!(!scratch.join("Documents.tf-tmp").exists());
+    assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 1);
 }
 
 /// `min.ufo` with one extra `data/` or `images/` entry.

@@ -50,7 +50,7 @@ fn a_ufo_goes_to_a_package_and_back() {
     let dir = TempDir::new("repo-ufo");
     let ufo = dir.join("min.ufo");
     copy_dir(&min_ufo(), &ufo);
-    let repo = Repository::new(dir.join("work"), "0.1.0");
+    let repo = Repository::new(dir.join("work"), Some(dir.join("locks")), "0.1.0");
     let loaded = repo.load(text(&ufo)).unwrap();
     assert!(!loaded.read_only);
     repo.save(loaded.session, &loaded.font, false).unwrap();
@@ -104,7 +104,7 @@ fn a_designspace_goes_to_a_package_but_not_to_one_ufo() {
     }
     let path = dir.join("font.designspace");
     std::fs::write(&path, DESIGNSPACE).unwrap();
-    let repo = Repository::new(dir.join("work"), "0.1.0");
+    let repo = Repository::new(dir.join("work"), Some(dir.join("locks")), "0.1.0");
     let loaded = repo.load(text(&path)).unwrap();
     let one = dir.join("one.ufo");
     let error = repo
@@ -179,7 +179,7 @@ fn a_designspace_goes_to_a_package_but_not_to_one_ufo() {
 #[test]
 fn a_new_document_is_packaged_and_bad_paths_are_refused() {
     let dir = TempDir::new("repo-new");
-    let repo = Repository::new(dir.join("work"), "0.1.0");
+    let repo = Repository::new(dir.join("work"), Some(dir.join("locks")), "0.1.0");
     let (font, _) = load_ufo(&min_ufo()).unwrap();
     let package = dir.join("new.typefaced");
     let session = repo

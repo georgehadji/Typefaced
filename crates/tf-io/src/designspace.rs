@@ -20,13 +20,14 @@
 //! adds or removes a source.
 
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use norad::designspace::DesignSpaceDocument;
 use tf_model::{Designspace, Font, Glyph, Master, SourceId};
 
 use crate::IoError;
+use crate::atomic;
 use crate::error::chain;
 use crate::incremental::{self, Stamp};
 use crate::limits::{LIMITS, MAX_FILE_BYTES, check_relative_path};
@@ -57,9 +58,41 @@ impl DesignspaceSession {
             .get(&source)
             .map(|(filename, session)| (filename.as_str(), session))
     }
+
+    /// The UFO folders a save to the designspace file `path` writes.
+    pub(crate) fn ufo_paths(&self, path: &Path) -> Vec<PathBuf> {
+        let root = path.parent().unwrap_or(Path::new(""));
+        self.sources
+            .values()
+            .filter_map(|(filename, _)| Some(root.join(check_relative_path(filename).ok()?)))
+            .collect()
+    }
 }
 
-/// Loads a designspace and every UFO it names.
+/// The UFO folders a load of the designspace file `path` reads; none when the file is one
+/// [`load_designspace`] refuses (it then says why).
+pub(crate) fn ufo_paths(path: &Path) -> Vec<PathBuf> {
+    let root = path.parent().unwrap_or(Path::new(""));
+    let named = || {
+        read_limited(path).ok()?;
+        let doc = DesignSpaceDocument::load(path).ok()?;
+        if u64::try_from(doc.sources.len()).ok()? > MAX_SOURCES {
+            return None;
+        }
+        doc.sources
+            .iter()
+            .map(|master| {
+                let relative = check_relative_path(&master.filename).ok()?;
+                check_no_links(path, root, &relative).ok()?;
+                Some(root.join(relative))
+            })
+            .collect()
+    };
+    named().unwrap_or_default()
+}
+
+/// Loads a designspace and every UFO it names. Like [`load_ufo`](crate::load_ufo), it changes
+/// nothing on disk and takes no lock.
 pub fn load_designspace(path: &Path) -> Result<(Font, DesignspaceSession), IoError> {
     let bytes = read_limited(path)?;
     let doc = DesignSpaceDocument::load(path).map_err(|e| IoError::Malformed {
@@ -196,7 +229,8 @@ pub fn load_designspace(path: &Path) -> Result<(Font, DesignspaceSession), IoErr
 /// `filename`. On error the designspace file is unchanged; UFOs saved before the error stay
 /// saved (each is replaced as a whole, never half-written).
 ///
-/// It blocks (file I/O): async callers run it on a blocking thread.
+/// It takes no lock (see [`save_ufo`](crate::save_ufo)) and blocks (file I/O): async callers
+/// run it on a blocking thread.
 pub fn save_designspace(
     font: &Font,
     session: &mut DesignspaceSession,
@@ -268,7 +302,8 @@ pub fn save_designspace(
         ufo::save_source(font, id, ufo_session, &target, force)?;
     }
     if write {
-        write_replacing(path, &bytes).map_err(failed)?;
+        atomic::remove_leftovers(path, SystemTime::now());
+        atomic::write_file(path, &bytes).map_err(failed)?;
     }
     session.stamp = (path.to_path_buf(), incremental::stamp_file(path)?);
     session.bytes = bytes;
@@ -294,7 +329,7 @@ fn changed_bytes(
             .ok_or_else(|| MappingError(format!("master layer {} has no name", layer.0)))
     })
     .map_err(|e| mapping_error(path, e))?;
-    let tmp = sibling(path, "tf-render")?;
+    let tmp = atomic::unique_sibling(path, "tf-render")?;
     let result = doc
         .save(&tmp)
         .map_err(|e| chain(&e))
@@ -304,31 +339,6 @@ fn changed_bytes(
         path: path.to_path_buf(),
         message,
     })
-}
-
-/// Writes `bytes` to a temporary sibling, syncs it, then renames it over `path`.
-fn write_replacing(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let tmp = sibling(path, "tf-tmp").map_err(|e| e.to_string())?;
-    let written = std::fs::File::create(&tmp)
-        .and_then(|mut file| {
-            file.write_all(bytes)?;
-            file.sync_all()
-        })
-        .and_then(|()| std::fs::rename(&tmp, path));
-    written.map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        chain(&e)
-    })
-}
-
-fn sibling(path: &Path, suffix: &str) -> Result<PathBuf, IoError> {
-    let name = path.file_name().ok_or_else(|| IoError::SaveFailed {
-        path: path.to_path_buf(),
-        message: "the path has no file name".into(),
-    })?;
-    let mut name = name.to_os_string();
-    name.push(format!(".{suffix}"));
-    Ok(path.with_file_name(name))
 }
 
 /// Reads a file of at most [`MAX_FILE_BYTES`].
