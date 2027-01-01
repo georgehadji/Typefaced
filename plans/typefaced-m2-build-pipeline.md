@@ -40,7 +40,7 @@ After that, M3 (AI platform) can start; with a second contributor M3 may already
 
 | Step | Title | Depends on | Tier | Effort | Status |
 |---|---|---|---|---|---|
-| 1 | Export baseline: timing harness, a shared-feature variable family, release-build timing | — | default | 1 d | DONE (#44) |
+| 1 | Export baseline: timing harness, a shared-feature variable family, release-build timing | — | default | 1 d | DONE (#45) |
 | 2 | fontc 3.0.0, fontations and norad 0.19.2 as one upgrade | — | strongest | 3 d | TODO |
 | 3 | `FontCompiler` port: compile from the engine's `Font` | 1, 2, 4 | strongest | 2.5 d | TODO |
 | 4 | `tf-qa`: build preflight and `qa.run` | 2, 5.1 | strongest | 1.5 d | TODO |
