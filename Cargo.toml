@@ -32,6 +32,8 @@ proptest = "1"
 # tf-io checks the nesting of every XML file before norad or plist parses it. The version
 # both of them use, so all three read a file the same way.
 quick-xml = { version = "0.42", default-features = false }
+# tf-ops prepares glyphs in parallel (M2 Step 6).
+rayon = "1"
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 # `float_roundtrip`: a journal must give back the exact numbers it was given (ADR-0003).

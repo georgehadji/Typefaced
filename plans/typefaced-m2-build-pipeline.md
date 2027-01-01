@@ -46,7 +46,7 @@ After that, M3 (AI platform) can start; with a second contributor M3 may already
 | 4 | `tf-qa`: build preflight and `qa.run` | 2, 5.1 | strongest | 1.5 d | TODO |
 | 5.1 | `tf-interp`: variation model, glyph instancing, compatibility | 1 | strongest | 1.5 d | TODO |
 | 5.2 | `tf-interp`: kerning, font info, rules, names; corpus check | 5.1 | strongest | 1 d | TODO |
-| 6 | `tf-ops`: decompose, remove overlaps, round, direction | — | default | 1.5 d | TODO |
+| 6 | `tf-ops`: decompose, remove overlaps, round, direction | — | default | 1.5 d | DONE (#47) |
 | 7.1 | `tf-build`: plan, profiles and stages | 3, 4, 5.2, 6, 8 | strongest | 1.5 d | TODO |
 | 7.2 | `tf-build`: output sink, build report, real-adapter test | 7.1 | strongest | 1.5 d | TODO |
 | 8 | WOFF2 and the ttfautohint sidecar | — | default | 1.5 d | TODO |
@@ -967,3 +967,4 @@ cargo xtask coverage
 | 2027-01-01 | Gates G2–G11 answered: every proposed default (G9: option A, a hard CI failure; G11 stays a stop-and-ask rule) | User review of the plan | User |
 | 2027-01-01 | Step 2 done. Source Sans 3 is built from its instances only, not as a variable font (Step 11); avar2 mappings are on the G3 list (Step 4); deviation 7 stays withdrawn | What fontc 3.0.0 does with these sources (ADR-0006, amendment M2 Step 2) | In review (#44) |
 | 2027-01-01 | Step 1's family is Exo 2 Italic (`exo-2` in the corpus; its roman, `Exo2.designspace`, differs in feature code that fontc 3.0.0 cannot merge). Source Sans 3 stays in the build lists: its path is now `source-sans-upright/Upright/`, its shared feature folder `source-sans-upright/`. Its instance UFOs cannot be compiled alone (`features.fea` includes paths that do not resolve), only from the designspace. Plus Jakarta Sans panics in fontc 1.0.0's `fvar` and compiles with 3.0.0. Thin LTO saves 3 s of 92 s on a cold `tf-cli` release build (89 s), so the release profile does not change | Step 1 | — |
+| 2027-01-01 | Step 6 done. For the steps that use `tf-ops`: only layers that reach a font are prepared; `remove_overlaps` and `set_direction` are for static fonts only; decomposing a sparse layer needs its bases in that layer, so Step 5.2 instances before Step 7.1 decomposes; a glyph without overlaps keeps its contours exactly | What the implementation settled | In review (#47) |
