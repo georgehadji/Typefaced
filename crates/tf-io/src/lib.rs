@@ -40,6 +40,7 @@ mod mapping;
 mod names;
 mod package;
 mod repository;
+mod scratch;
 mod ufo;
 
 pub use designspace::{DesignspaceSession, MAX_SOURCES, load_designspace, save_designspace};
@@ -55,4 +56,5 @@ pub use package::{
     save_package,
 };
 pub use repository::Repository;
+pub use scratch::write_scratch;
 pub use ufo::{UfoSession, load_ufo, save_ufo};

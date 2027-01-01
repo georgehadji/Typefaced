@@ -18,9 +18,18 @@ fontc = { version = "=3.0.0", default-features = false, features = ["rayon"] }
 fea-rs = "=3.0.0"
 # The versions in fontc's tree. write-fonts re-exports read-fonts as `read`.
 kurbo = { workspace = true }
-norad = { workspace = true, features = ["kurbo"] }
+# `ufoz`: the sources of the temporary project are zipped UFOs.
+norad = { workspace = true, features = ["kurbo", "ufoz"] }
 plist = { workspace = true }
+tempfile = "3.27"
 tf-cff = { path = "../tf-cff" }
+# The error codes.
+tf-commands = { path = "../tf-commands" }
+# Writes the temporary project that fontc reads (M2 gate G2).
+tf-io = { path = "../tf-io" }
+tf-model = { path = "../tf-model" }
+# The `FontCompiler` port.
+tf-ports = { path = "../tf-ports" }
 # The rules for components and numbers that the preflight of a document applies too.
 tf-qa = { path = "../tf-qa" }
 thiserror = { workspace = true }

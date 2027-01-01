@@ -1,13 +1,15 @@
 //! Ports: the traits the application layer calls and adapters implement (implementation
 //! plan §5.10). M1 holds only the ports it needs (M1 deviation 7): [`JournalStore`]
-//! (Step 8) and [`FontRepository`] (Step 13). No engine type appears here; model types
-//! (`tf_model::Font`) do.
+//! (Step 8) and [`FontRepository`] (Step 13); M2 adds [`FontCompiler`]. No engine type
+//! appears here; model types (`tf_model::Font`) do.
 
 use std::io;
 use std::path::PathBuf;
 
+mod compiler;
 mod repository;
 
+pub use compiler::{CompileRequest, FontCompiler};
 pub use repository::{FontRepository, Format, Loaded, PortError, Saved, SessionId};
 
 /// An append-only store of opaque lines: the command journal of one document (ADR-0003).

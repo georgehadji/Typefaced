@@ -100,6 +100,7 @@ impl Project {
                 _ => found.problem,
             },
             fix: found.fix,
+            outside_project: false,
         }
     }
 }
@@ -123,6 +124,7 @@ fn load_master(path: &Path, layer: Option<&str>) -> Result<export::Master, Findi
             glyph: None,
             problem: format!("it has no layer {name:?}, which the designspace uses"),
             fix: "Correct the layer's name in the designspace".into(),
+            outside_project: false,
         })?,
     };
     let kerning = font.kerning.iter().flat_map(|(first, seconds)| {
@@ -205,6 +207,7 @@ fn unreadable(path: &Path, error: &dyn Error) -> Finding {
         glyph: None,
         problem,
         fix: "Repair this file or remove it from the font".into(),
+        outside_project: false,
     }
 }
 

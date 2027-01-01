@@ -2,7 +2,7 @@
 //! components decomposed through their transforms, keyed by the glyph name fontc
 //! writes into the font.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use kurbo::{Affine, BezPath};
@@ -16,6 +16,7 @@ const MAX_COMPONENT_DEPTH: usize = 64;
 /// other can multiply an outline exponentially. A charstring (at most 65535 bytes, and
 /// about 2 or more per element) could not hold many more anyway.
 const MAX_ELEMENTS: usize = 1 << 16;
+const NOTDEF: &str = ".notdef";
 
 /// Decomposed cubic outlines by glyph name. Every component is replaced by its base
 /// glyph's contours, transformed (contours reversed when the transform mirrors), so no
@@ -45,19 +46,19 @@ impl SourceOutlines {
             done: HashMap::new(),
             active: Vec::new(),
         };
-        let mut paths = HashMap::new();
+        let mut outlines = HashMap::new();
         for glyph in layer.iter() {
-            let path = decomposer.outline(glyph)?;
-            // fontc leaves these glyphs out of the font (they stay component bases).
-            if skipped.contains(glyph.name().as_str()) {
-                continue;
-            }
-            let name = final_name(glyph.name().as_str(), rename.as_ref());
-            if paths.insert(name.clone(), path).is_some() {
-                // fontc would add a `.N` suffix; this reader does not follow it.
-                return Err(CompileError::DuplicateProductionName(name));
-            }
+            outlines.insert(glyph.name().as_str(), decomposer.outline(glyph)?);
         }
+        // fontc leaves these glyphs out of the font (they stay component bases).
+        outlines.retain(|name, _| !skipped.contains(*name));
+        let order = glyph_order(&font.lib, outlines.keys().copied().collect());
+        let names = final_names(&order, rename.as_ref());
+        let paths = names
+            .into_iter()
+            .zip(order)
+            .filter_map(|(name, glyph)| Some((name, outlines.remove(glyph)?)))
+            .collect();
         Ok(Self { paths })
     }
 
@@ -96,15 +97,41 @@ fn production_names(lib: &Plist) -> Option<HashMap<String, String>> {
     })
 }
 
-fn final_name(name: &str, rename: Option<&HashMap<String, String>>) -> String {
-    match rename {
-        None => name.to_owned(),
-        Some(rename) => {
-            let mut name = rename.get(name).map_or(name, String::as_str).to_owned();
-            name.retain(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_');
-            name
+/// The glyphs in the order of the font: `.notdef` (made by fontc when the source has none),
+/// those `public.glyphOrder` lists, then the rest by name.
+fn glyph_order<'a>(lib: &'a Plist, mut left: BTreeSet<&'a str>) -> Vec<&'a str> {
+    left.remove(NOTDEF);
+    let mut order = vec![NOTDEF];
+    let listed = lib.get("public.glyphOrder").and_then(|v| v.as_array());
+    let listed = listed.into_iter().flatten().filter_map(|v| v.as_string());
+    order.extend(listed.filter(|name| left.remove(name)));
+    order.extend(left);
+    order
+}
+
+/// The names in the font of the glyphs in `order`. A name that is taken gets a number, which
+/// follows from the order (fontbe `post`).
+fn final_names(order: &[&str], rename: Option<&HashMap<String, String>>) -> Vec<String> {
+    let Some(rename) = rename else {
+        return order.iter().map(|name| (*name).to_owned()).collect();
+    };
+    // For each name given so far, the number to try next.
+    let mut next: HashMap<String, usize> = HashMap::new();
+    let mut names = Vec::with_capacity(order.len());
+    for glyph in order {
+        let mut name = rename.get(*glyph).map_or(*glyph, String::as_str).to_owned();
+        name.retain(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_');
+        if let Some(&(mut number)) = next.get(&name) {
+            while next.contains_key(&format!("{name}.{number}")) {
+                number += 1;
+            }
+            next.insert(name.clone(), number + 1);
+            name = format!("{name}.{number}");
         }
+        next.insert(name.clone(), 1);
+        names.push(name);
     }
+    names
 }
 
 /// The glyphs fontc leaves out of the font (`public.skipExportGlyphs`).
@@ -343,17 +370,27 @@ mod tests {
     }
 
     #[test]
-    fn two_glyphs_with_one_production_name_are_an_error() {
-        let mut font = font(vec![glyph("a", vec![], vec![]), glyph("b", vec![], vec![])]);
+    fn a_production_name_that_is_taken_gets_a_number_in_glyph_order() {
+        let mut font = font(vec![
+            glyph("a", vec![triangle()], vec![]),
+            glyph("b", vec![], vec![]),
+            glyph("same.1", vec![], vec![]),
+        ]);
         let mut names = Plist::new();
         names.insert("a".into(), "same".into());
         names.insert("b".into(), "same".into());
+        let order = ["same.1", "gone", "b"].map(plist::Value::from);
+        font.lib
+            .insert("public.glyphOrder".into(), order.to_vec().into());
         font.lib
             .insert("public.postscriptNames".into(), names.into());
 
-        let err = SourceOutlines::from_font(&font).unwrap_err();
+        let outlines = SourceOutlines::from_font(&font).unwrap();
 
-        assert!(matches!(err, CompileError::DuplicateProductionName(ref n) if n == "same"));
+        // `b` comes first, and `same.1` is taken.
+        assert_eq!(outlines.iter().count(), 3);
+        assert!(outlines.get("same").unwrap().elements().is_empty());
+        assert!(!outlines.get("same.2").unwrap().elements().is_empty());
     }
 
     fn outline_error(glyphs: Vec<Glyph>) -> String {

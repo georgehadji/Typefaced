@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use common::rich::assert_code;
 use common::{TempDir, check_g1_designspace, copy_dir, files, link_dir, min_ufo};
-use tf_io::{load_designspace, save_designspace};
+use tf_io::{load_designspace, load_ufo, save_designspace, write_scratch};
 use tf_model::{LayerId, SourceId, SubsetValue};
 
 /// Bold first, so the default (Light, at the mapped default 80) is not the first UFO. The
@@ -282,6 +282,45 @@ const LABELLED: &str = r#"<?xml version='1.0' encoding='UTF-8'?>
   </instances>
 </designspace>
 "#;
+
+/// Replaces a zipped UFO by its folder.
+fn unzip(path: &Path) {
+    let bytes = std::fs::read(path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    let out = path.with_extension("out");
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    zip.extract(&out).unwrap();
+    std::fs::rename(out.join("font.ufo"), path).unwrap();
+}
+
+#[test]
+fn a_scratch_project_holds_the_same_font() {
+    let dir = TempDir::new("ds-scratch");
+    let (mut font, _) = load_designspace(&project(dir.path(), DESIGNSPACE)).unwrap();
+    let folder = dir.join("scratch");
+    std::fs::create_dir(&folder).unwrap();
+
+    let path = write_scratch(&font, &folder).unwrap();
+
+    assert_eq!(path, folder.join("font.designspace"));
+    unzip(&folder.join("0.ufoz"));
+    unzip(&folder.join("1.ufoz"));
+    let mut designspace = (**font.designspace().unwrap()).clone();
+    for master in &mut designspace.masters {
+        master.filename = format!("{}.ufoz", master.source.0);
+    }
+    font.set_designspace(Some(designspace)).unwrap();
+    assert_eq!(load_designspace(&path).unwrap().0, font);
+
+    font.set_designspace(None).unwrap();
+    let folder = dir.join("single");
+    std::fs::create_dir(&folder).unwrap();
+    let path = write_scratch(&font, &folder).unwrap();
+    assert_eq!(path, folder.join("font.ufoz"));
+    unzip(&path);
+    let light = dir.join("masters/Light.ufo");
+    assert_eq!(load_ufo(&path).unwrap().0, load_ufo(&light).unwrap().0);
+}
 
 #[test]
 fn a_changed_designspace_keeps_its_designspace_5_data() {

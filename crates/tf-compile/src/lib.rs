@@ -1,8 +1,9 @@
 //! Font compiler adapter: compiles UFO and designspace sources to TTF with fontc,
 //! linked in-process (ADR-0006), and turns a static TTF into a CFF-based OTF by
-//! transplanting a `CFF ` table built from the cubic sources (ADR-0007). The formal
-//! `FontCompiler` port comes in M2.
+//! transplanting a `CFF ` table built from the cubic sources (ADR-0007). [`Compiler`] does
+//! both for the engine's model, behind the `FontCompiler` port.
 
+mod compiler;
 mod otf;
 mod preflight;
 mod source;
@@ -13,12 +14,14 @@ use std::path::{Path, PathBuf};
 
 use fontc::{Input, Options};
 
+pub use compiler::Compiler;
 pub use otf::ttf_to_otf;
 pub use preflight::Finding;
 pub use source::SourceOutlines;
 
 /// Why a compile failed.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum CompileError {
     /// The path is not a `.ufo` or `.designspace` source.
     #[error("unsupported source '{}': expected a .ufo or .designspace", .0.display())]
@@ -41,9 +44,6 @@ pub enum CompileError {
     /// base, component cycle, malformed contour).
     #[error("glyph {glyph:?}: {reason}")]
     Outline { glyph: String, reason: String },
-    /// Two source glyphs get the same production name.
-    #[error("two glyphs get the production name {0:?}")]
-    DuplicateProductionName(String),
     /// A glyph of the TTF has no source outline.
     #[error("no source outline for glyph {0:?}")]
     MissingOutline(String),
@@ -59,6 +59,12 @@ pub enum CompileError {
     /// A rewritten table failed validation.
     #[error(transparent)]
     Write(#[from] write_fonts::BuilderError),
+    /// The model cannot be written as a temporary project.
+    #[error(transparent)]
+    Project(#[from] tf_io::IoError),
+    /// The temporary folder cannot be made or written.
+    #[error("cannot write the temporary project: {0}")]
+    Temp(#[from] std::io::Error),
 }
 
 /// Choices for a compile; the defaults are the strict ones.
@@ -146,6 +152,11 @@ fn compile(source: &Path, options: &CompileOptions) -> Result<Vec<u8>, CompileEr
     if !findings.is_empty() {
         return Err(CompileError::Preflight(findings));
     }
+    generate(&input)
+}
+
+/// Runs fontc on a source that was checked.
+fn generate(input: &Input) -> Result<Vec<u8>, CompileError> {
     let source = input.create_source(&fontc::SourceOptions::default())?;
     Ok(fontc::generate_font(source, Options::default())?)
 }

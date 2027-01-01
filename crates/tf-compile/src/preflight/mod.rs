@@ -17,7 +17,7 @@
 //! - Numbers fontc works out from several masters or metrics (the differences stored in
 //!   `gvar`, a default `winAscent`): each one in the source is checked, not their sums.
 
-mod includes;
+pub(crate) mod includes;
 mod project;
 
 use std::fmt;
@@ -40,6 +40,8 @@ pub struct Finding {
     pub problem: String,
     /// What the user can do about it.
     pub fix: String,
+    /// Whether feature code includes a file from outside the folders it may read.
+    pub outside_project: bool,
 }
 
 impl fmt::Display for Finding {
@@ -93,6 +95,7 @@ mod tests {
             glyph: glyph.map(str::to_owned),
             problem: "the advance width is -50".into(),
             fix: "Set it to 0 or more".into(),
+            outside_project: false,
         }
     }
 

@@ -1,4 +1,4 @@
-//! `CommandError` and every stable error code of M1 (implementation plan §10.1). A code
+//! `CommandError` and every stable error code (implementation plan §10.1). A code
 //! serializes as its string, e.g. `"E_GLYPH_NOT_FOUND"`, so the UI, the AI agent and MCP
 //! clients can react to it. Later steps use these codes; a new code is added here.
 
@@ -85,6 +85,12 @@ error_codes! {
     SaveFailed = "E_SAVE_FAILED",
     /// Another input/output error.
     Io = "E_IO",
+    /// The font has problems that must be fixed before it can be compiled.
+    PreflightFailed = "E_PREFLIGHT_FAILED",
+    /// The font compiler refused the font.
+    CompileFailed = "E_COMPILE_FAILED",
+    /// The font compiler crashed on the font.
+    CompilerPanicked = "E_COMPILER_PANICKED",
 }
 
 impl std::fmt::Display for ErrorCode {
@@ -122,16 +128,16 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn every_m1_code_exists_once() {
+    fn every_code_exists_once() {
         let codes: HashSet<&str> = ErrorCode::ALL.iter().map(|c| c.as_str()).collect();
 
-        assert_eq!(ErrorCode::ALL.len(), 29);
+        assert_eq!(ErrorCode::ALL.len(), 32);
         assert_eq!(codes.len(), ErrorCode::ALL.len());
         assert!(codes.iter().all(|c| c.starts_with("E_")));
     }
 
     #[test]
-    fn the_codes_are_exactly_the_m1_list_of_the_plan() {
+    fn the_codes_are_exactly_the_list_of_the_plans() {
         // The wire strings are a stable contract (plan Step 3, *Errors*).
         let codes: Vec<&str> = ErrorCode::ALL.iter().map(|c| c.as_str()).collect();
 
@@ -167,6 +173,9 @@ mod tests {
                 "E_PACKAGE_INVALID",
                 "E_SAVE_FAILED",
                 "E_IO",
+                "E_PREFLIGHT_FAILED",
+                "E_COMPILE_FAILED",
+                "E_COMPILER_PANICKED",
             ]
         );
     }
