@@ -48,6 +48,7 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | Opening and saving documents (`doc.new`, `doc.open`, `doc.save`, `doc.saveAs`, `doc.close`) | `crates/tf-engine/src/engine.rs` (`Engine::create`, the actor) → `files.rs`; the port in `crates/tf-ports/src/repository.rs`; the adapter in `crates/tf-io/src/repository.rs` |
 | The command line (`typefaced info`, `convert`) | `crates/tf-cli/src/main.rs` |
 | Boolean operations (remove overlap, union, intersection, difference) | `crates/tf-geometry/src/boolean.rs` (port) → `crates/tf-boolean/src/checked.rs` (checks every result) → `lib.rs` (linesweeper, a changed copy in `vendor/linesweeper/`) |
+| Preparing glyphs for export (decompose, remove overlaps, round, contour direction) | `crates/tf-ops/src/lib.rs` |
 | Geometry kernel (hit testing, point edits) | `crates/tf-geometry/src/lib.rs` → `crates/tf-wasm/src/lib.rs` → `packages/geometry-wasm` |
 | Instances of a designspace, master compatibility | `crates/tf-interp/src/instance.rs` (a static font) → `glyphs.rs`, `kerning.rs`, `info.rs`, `rules.rs` → `model.rs` (master weights); `compat.rs` (what stops a glyph) |
 | Checks before an export (`qa.run`) | `crates/tf-qa/src/lib.rs` (`CHECKS`) → `glyphs.rs`, `names.rs`, `designspace.rs`; rules shared with `tf-compile`: `export/` |
@@ -120,6 +121,9 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `crates/tf-model/` | [CONTEXT.md](crates/tf-model/CONTEXT.md) | Domain model crate (domain layer): font, glyph table, sources, designspace |
 | `crates/tf-model/benches/` | [CONTEXT.md](crates/tf-model/benches/CONTEXT.md) | Glyph-table and kerning budgets |
 | `crates/tf-model/src/` | [CONTEXT.md](crates/tf-model/src/CONTEXT.md) | Model types, glyph table, invariant checks, entity diff, proptest generators |
+| `crates/tf-ops/` | [CONTEXT.md](crates/tf-ops/CONTEXT.md) | Export preparation crate (domain layer): decompose, remove overlaps, round, contour direction |
+| `crates/tf-ops/src/` | [CONTEXT.md](crates/tf-ops/src/CONTEXT.md) | The operations, one file each |
+| `crates/tf-ops/tests/` | [CONTEXT.md](crates/tf-ops/tests/CONTEXT.md) | The operations with the real boolean engine |
 | `crates/tf-ports/` | [CONTEXT.md](crates/tf-ports/CONTEXT.md) | Ports crate (application layer): `JournalStore`, `FontRepository` |
 | `crates/tf-ports/src/` | [CONTEXT.md](crates/tf-ports/src/CONTEXT.md) | The port traits |
 | `crates/tf-qa/` | [CONTEXT.md](crates/tf-qa/CONTEXT.md) | Export checks crate (application layer): `qa.run` |
@@ -470,6 +474,18 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── table.rs
 │   │   │   ├── testing.rs
 │   │   │   └── validate.rs
+│   │   └── Cargo.toml
+│   ├── tf-ops/
+│   │   ├── src/
+│   │   │   ├── decompose.rs
+│   │   │   ├── direction.rs
+│   │   │   ├── error.rs
+│   │   │   ├── lib.rs
+│   │   │   ├── outline.rs
+│   │   │   ├── overlap.rs
+│   │   │   ├── round.rs
+│   │   │   └── test_fonts.rs
+│   │   ├── tests/engine.rs
 │   │   └── Cargo.toml
 │   ├── tf-ports/
 │   │   ├── src/

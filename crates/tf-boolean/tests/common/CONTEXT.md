@@ -1,7 +1,7 @@
 # crates/tf-boolean/tests/common/
 
 Test support, ported from Spike 5 (`spikes/spike-boolean/`). Used by both test targets and,
-through `#[path]`, by `benches/ops.rs`. Up: [tests/CONTEXT.md](../CONTEXT.md).
+through `#[path]`, by `benches/ops.rs` and `crates/tf-ops/tests/engine.rs`. Up: [tests/CONTEXT.md](../CONTEXT.md).
 
 | File | What it does |
 |---|---|
