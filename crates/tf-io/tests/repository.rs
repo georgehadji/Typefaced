@@ -9,7 +9,7 @@ mod common;
 
 use std::path::Path;
 
-use common::{TempDir, copy_dir, min_ufo};
+use common::{TempDir, copy_dir, min_ufo, write_edited};
 use tf_io::{Repository, load_ufo};
 use tf_model::{Font, ProjectFiles};
 use tf_ports::{FontRepository, Format};
@@ -305,4 +305,48 @@ fn a_document_is_not_resumed_on_another_kind_of_project() {
     std::fs::write(&designspace, changed).unwrap();
     let refused = repo.resume(text(&designspace), &two).unwrap_err();
     assert_eq!(refused.code, "E_EXTERNAL_CHANGE");
+}
+
+/// Files that hold what Typefaced itself never writes still open, with one warning each, and
+/// keep their content.
+#[test]
+fn bad_em_sizes_and_texts_open_with_one_warning() {
+    let dir = TempDir::new("repo-warnings");
+    let repo = Repository::new(dir.join("work"), Some(dir.join("locks")), "0.1.0");
+    let xml = "which XML files cannot store; other programs may not open the file";
+    let note = "<note>a\u{fffe}</note><outline>";
+    let cases = [
+        (
+            "fontinfo.plist",
+            "<integer>1000</integer>",
+            "<integer>0</integer>",
+            "fontinfo.plist, unitsPerEm is 0 and must be greater than 0; set it before exporting"
+                .to_owned(),
+        ),
+        (
+            "fontinfo.plist",
+            "Typefaced Test",
+            "Typefaced\u{1}Test",
+            format!("fontinfo.plist, familyName holds the character U+0001, {xml}"),
+        ),
+        (
+            "glyphs/A_.glif",
+            "<outline>",
+            note,
+            format!(
+                "glyph \"A\", layer \"public.default\", the note holds the character U+FFFE, {xml}"
+            ),
+        ),
+    ];
+    for (i, (file, from, to, warning)) in cases.into_iter().enumerate() {
+        let input = dir.join(&format!("in-{i}.ufo"));
+        write_edited(&input, file, from, to);
+        let loaded = repo.load(text(&input)).unwrap();
+        assert_eq!(loaded.warnings, [warning]);
+        let out = dir.join(&format!("out-{i}.ufo"));
+        let (session, font) = (Some(loaded.session), &loaded.font);
+        repo.save_as(session, font, Format::Ufo, text(&out), false)
+            .unwrap();
+        assert_eq!(load_ufo(&out).unwrap().0, loaded.font);
+    }
 }

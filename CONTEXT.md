@@ -99,6 +99,7 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `crates/tf-engine/proptest-regressions/` | [CONTEXT.md](crates/tf-engine/proptest-regressions/CONTEXT.md) | Failure seeds that proptest replays |
 | `crates/tf-engine/src/` | [CONTEXT.md](crates/tf-engine/src/CONTEXT.md) | Document, actor, journal, history, execution context, DTO mapping, patches, sandbox merge |
 | `crates/tf-engine/src/reduce/` | [CONTEXT.md](crates/tf-engine/src/reduce/CONTEXT.md) | Reducer dispatch, one file per command family |
+| `crates/tf-engine/tests/` | [CONTEXT.md](crates/tf-engine/tests/CONTEXT.md) | Engine tests on saved files |
 | `crates/tf-geometry/` | [CONTEXT.md](crates/tf-geometry/CONTEXT.md) | Geometry kernel crate on packed outlines (domain layer) |
 | `crates/tf-geometry/benches/` | [CONTEXT.md](crates/tf-geometry/benches/CONTEXT.md) | Headless timing of the hit test |
 | `crates/tf-geometry/src/` | [CONTEXT.md](crates/tf-geometry/src/CONTEXT.md) | Hit testing and point edits |
@@ -361,6 +362,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── query.rs
 │   │   │   ├── recovery.rs
 │   │   │   └── sandbox.rs
+│   │   ├── tests/saved_files.rs
 │   │   └── Cargo.toml
 │   ├── tf-geometry/
 │   │   ├── benches/hit_test.rs

@@ -251,6 +251,9 @@ pub(crate) mod fixture {
         Component, Font, Glyph, GlyphLayer, LayerId, Name, Source, SourceId, SourceLayer, Transform,
     };
 
+    /// Some of the characters that XML cannot hold; `tf_model::check_text` tests them all.
+    pub const FORBIDDEN: [char; 4] = ['\0', '\u{1f}', '\u{fffe}', '\u{ffff}'];
+
     pub fn name(s: &str) -> Name {
         Name::new(s).unwrap()
     }
