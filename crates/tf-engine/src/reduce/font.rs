@@ -2,7 +2,7 @@
 //! `kerning.setPairs`, `kerning.removePairs`, `kerning.setGroup`, `features.setCode`.
 //! Each names a source; `null` means the default source.
 //!
-//! The checks follow what norad 0.18.4 refuses when it loads or saves a UFO, so a value
+//! The checks follow what norad 0.19.2 refuses when it loads or saves a UFO, so a value
 //! the engine accepts never makes a later save fail: the `fontinfo.plist` value types,
 //! ranges and enumerations, and one kerning group per glyph and side. Two rules go further
 //! than norad: no text holds a character that XML cannot, and the em size is above 0.
@@ -231,7 +231,7 @@ fn type_name(ty: InfoValueType) -> &'static str {
     }
 }
 
-/// The per-key rules of the UFO 3 `fontinfo.plist` spec that norad 0.18.4 enforces when
+/// The per-key rules of the UFO 3 `fontinfo.plist` spec that norad 0.19.2 enforces when
 /// it reads or writes the file.
 fn check_rule(key: &str, value: &LibValue) -> Result<(), CommandError> {
     let items: &[LibValue] = match value {

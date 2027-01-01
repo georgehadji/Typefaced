@@ -16,13 +16,19 @@ use tf_io::{IoError, Repository, load_designspace, load_ufo, save_designspace, s
 use tf_model::{Font, Glyph, GlyphLayer, LayerId, LibDict, LibValue, Name, SourceLayer};
 use tf_ports::{FontRepository, Format, Loaded, Saved};
 
-/// One master with a sparse layer, two instances (one without a name), a rule and a lib.
+/// One master with a sparse layer, a location label, a variable font, two instances (one without
+/// a name), a rule and a lib.
 const ONE_MASTER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <designspace format="5.0">
   <axes>
     <axis tag="wght" name="Weight" minimum="100" maximum="900" default="400"/>
     <axis tag="opsz" name="Size" minimum="8" maximum="72" default="12"/>
   </axes>
+  <labels>
+    <label name="Poster">
+      <location><dimension name="Weight" uservalue="850"/></location>
+    </label>
+  </labels>
   <rules>
     <rule name="heavy">
       <conditionset>
@@ -39,6 +45,11 @@ const ONE_MASTER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
       <location><dimension name="Weight" xvalue="500"/></location>
     </source>
   </sources>
+  <variable-fonts>
+    <variable-font name="TestVF">
+      <axis-subsets><axis-subset name="Weight"/></axis-subsets>
+    </variable-font>
+  </variable-fonts>
   <instances>
     <instance familyname="Test" stylename="Light" name="Test Light">
       <location><dimension name="Weight" xvalue="300"/></location>
@@ -146,6 +157,8 @@ fn a_designspace_saved_as_a_ufo_names_what_is_left_out() {
     let expected = [
         "2 axes are not saved, because a .ufo cannot hold them: Weight, Size",
         "1 sparse master is not saved, because a .ufo cannot hold it: Medium support",
+        "1 location label is not saved, because a .ufo cannot hold it: Poster",
+        "1 variable font is not saved, because a .ufo cannot hold it: TestVF",
         "2 instances are not saved, because a .ufo cannot hold them: Test Light, Bold",
         "1 substitution rule is not saved, because a .ufo cannot hold it: heavy",
         "1 designspace lib entry is not saved, because a .ufo cannot hold it: com.example.note",

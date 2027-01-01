@@ -13,7 +13,7 @@ use std::sync::Arc;
 use common::rich::assert_code;
 use common::{TempDir, check_g1_designspace, copy_dir, files, link_dir, min_ufo};
 use tf_io::{load_designspace, save_designspace};
-use tf_model::{LayerId, SourceId};
+use tf_model::{LayerId, SourceId, SubsetValue};
 
 /// Bold first, so the default (Light, at the mapped default 80) is not the first UFO. The
 /// comment, the copy and mute flags and the instance `<info/>` are what norad would drop.
@@ -213,6 +213,131 @@ fn a_changed_designspace_is_written_by_norad_and_a_changed_source_set_is_refused
         "E_SAVE_FAILED",
         "sources changed",
     );
+}
+
+/// A designspace 5 file with every element norad 0.19 reads beyond [`DESIGNSPACE`]'s, and a
+/// number that 32 bits would change.
+const LABELLED: &str = r#"<?xml version='1.0' encoding='UTF-8'?>
+<designspace format="5.0">
+  <axes elidedfallbackname="Book">
+    <axis tag="wght" name="Weight" minimum="100" maximum="900" default="400">
+      <labelname xml:lang="de">Strichstärke</labelname>
+      <labels ordering="1">
+        <label uservalue="400" userminimum="350" usermaximum="450" name="Regular" elidable="true" linkeduservalue="700"/>
+        <label uservalue="700" name="Bold" oldersibling="true">
+          <labelname xml:lang="fr">Gras</labelname>
+        </label>
+      </labels>
+      <map input="100" output="10"/>
+      <map input="400" output="80"/>
+      <map input="900" output="200.1"/>
+    </axis>
+  </axes>
+  <labels>
+    <label name="Poster" elidable="true" oldersibling="true">
+      <labelname xml:lang="fr">Affiche</labelname>
+      <location>
+        <dimension name="Weight" uservalue="850"/>
+      </location>
+    </label>
+  </labels>
+  <sources>
+    <source filename="masters/Light.ufo" name="Light">
+      <familyname xml:lang="ja">テスト</familyname>
+      <location>
+        <dimension name="Weight" xvalue="80"/>
+      </location>
+    </source>
+    <source filename="masters/Bold.ufo" name="Bold">
+      <location>
+        <dimension name="Weight" xvalue="200.1"/>
+      </location>
+    </source>
+  </sources>
+  <variable-fonts>
+    <variable-font name="TestVF" filename="Test[wght].ttf">
+      <axis-subsets>
+        <axis-subset name="Weight" userminimum="100" userdefault="400" usermaximum="700"/>
+      </axis-subsets>
+      <lib>
+        <dict>
+          <key>com.example.subset</key>
+          <true/>
+        </dict>
+      </lib>
+    </variable-font>
+    <variable-font name="TestBlack">
+      <axis-subsets>
+        <axis-subset name="Weight" uservalue="900"/>
+      </axis-subsets>
+    </variable-font>
+  </variable-fonts>
+  <instances>
+    <instance name="Poster" location="Poster">
+      <stylename xml:lang="de">Plakat</stylename>
+      <familyname xml:lang="de">Prüfung</familyname>
+      <stylemapstylename xml:lang="de">Normal</stylemapstylename>
+      <stylemapfamilyname xml:lang="de">Prüfung Plakat</stylemapfamilyname>
+    </instance>
+  </instances>
+</designspace>
+"#;
+
+#[test]
+fn a_changed_designspace_keeps_its_designspace_5_data() {
+    let dir = TempDir::new("ds-five");
+    let path = project(dir.path(), LABELLED);
+    let (mut font, mut session) = load_designspace(&path).unwrap();
+    let mut designspace = (**font.designspace().unwrap()).clone();
+
+    let axis = &designspace.axes[0];
+    assert_eq!(designspace.elided_fallback_name.as_deref(), Some("Book"));
+    assert_eq!(axis.map.as_ref().unwrap()[2].output, 200.1);
+    assert_eq!(axis.axis_ordering, Some(1));
+    assert_eq!(axis.axis_labels[0].user_minimum, Some(350.0));
+    assert_eq!(axis.axis_labels[0].user_maximum, Some(450.0));
+    assert_eq!(axis.axis_labels[0].linked_user_value, Some(700.0));
+    assert!(axis.axis_labels[0].elidable && axis.axis_labels[1].older_sibling);
+    assert_eq!(axis.axis_labels[1].label_names[0].string, "Gras");
+    let label = &designspace.location_labels[0];
+    assert!(label.elidable && label.older_sibling);
+    assert_eq!(label.location[0].uservalue, Some(850.0));
+    let localised = &designspace.masters[0].localised_family_names;
+    assert_eq!(localised[0].language, "ja");
+    let subsets: Vec<SubsetValue> = designspace
+        .variable_fonts
+        .iter()
+        .map(|font| font.axis_subsets[0].value)
+        .collect();
+    let range = SubsetValue::Range {
+        minimum: Some(100.0),
+        default: Some(400.0),
+        maximum: Some(700.0),
+    };
+    assert_eq!(subsets, [range, SubsetValue::Discrete(900.0)]);
+    let instance = &designspace.instances[0];
+    assert_eq!(instance.location_label.as_deref(), Some("Poster"));
+
+    designspace.masters[0].stylename = Some("Light".into());
+    font.set_designspace(Some(designspace)).unwrap();
+    save_designspace(&font, &mut session, &path, false).unwrap();
+
+    // Nothing but the style name is new, in the model and in the elements of the file.
+    let (again, _) = load_designspace(&path).unwrap();
+    assert_eq!(again.designspace(), font.designspace());
+    let words = |text: &str| -> Vec<String> {
+        let mut words: Vec<String> = text
+            .split(['<', '>', ' ', '\n', '/'])
+            .filter(|word| !word.is_empty())
+            .map(str::to_owned)
+            .collect();
+        words.sort();
+        words
+    };
+    let mut expected = words(LABELLED);
+    expected.push(r#"stylename="Light""#.into());
+    expected.sort();
+    assert_eq!(words(&std::fs::read_to_string(&path).unwrap()), expected);
 }
 
 #[test]

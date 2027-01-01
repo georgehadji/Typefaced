@@ -11,7 +11,7 @@
 //! - [`diff`] compares two fonts entity by entity (sandboxes, incremental saves).
 //! - Pure: no I/O, no serde (M1 deviation 5). `tf-io` maps norad types to these.
 //!
-//! # Inventory: where every norad 0.18.4 field lives
+//! # Inventory: where every norad 0.19.2 field lives
 //!
 //! This table is the contract for `tf-io` (M1 Steps 9 and 10). **Typed** fields are ones an M1
 //! command or invariant needs; **opaque** ones are carried as ordered plist values
@@ -19,7 +19,7 @@
 //! `norad::Font` of its session and saves from that (gate G10). **None** means nothing keeps
 //! it; the G1(d) loss report lists what that drops.
 //!
-//! | norad 0.18.4 | Home | Kind | Why |
+//! | norad 0.19.2 | Home | Kind | Why |
 //! |---|---|---|---|
 //! | `Font::meta` (`MetaInfo`: creator, format version, minor) | shadow | — | norad rewrites `metainfo.plist` on save (its own creator, UFO 3); no command reads it |
 //! | `Font::font_info` (`FontInfo`, ~100 fields) | [`Source::font_info`] → [`FontInfo::fields`] | opaque | `font.setInfo` names fields by UFO key; typed accessors read the few that commands use ([`keys`]) |
@@ -54,7 +54,7 @@
 //! | `Color` (private channels) | [`Color`] | typed | Channels checked to `0..=1`, as norad does |
 //! | `Name`, `Identifier` | [`Name`], [`Identifier`] | typed | Same validity rules, so conversion back never fails |
 //! | `.glif` format version | none | — | norad does not keep it (it writes format 2) |
-//! | `DesignSpaceDocument` and every nested type | [`Designspace`] and its types | typed | Mirrored field for field, numbers kept as `f32` |
+//! | `DesignSpaceDocument` and every nested type | [`Designspace`] and its types | typed | Mirrored field for field, numbers kept as `f64` |
 //! | `designspace::Source` | [`Master`] | typed | `filename` verbatim; `layer` resolved to a [`LayerId`] of the master's [`Source`] |
 //! | Project files outside the UFOs (`.typefaced` package, `typefaced/` folder) | [`Font::project`] ([`ProjectFiles`]) | opaque bytes | Filled by Step 11 |
 
@@ -74,8 +74,9 @@ mod validate;
 pub mod testing;
 
 pub use designspace::{
-    Axis, AxisMapping, AxisMappingEntry, AxisMappings, Condition, ConditionSet, Designspace,
-    Dimension, Instance, LocalizedString, Master, Rule, RuleProcessing, Rules, Substitution,
+    Axis, AxisLabel, AxisMapping, AxisMappingEntry, AxisMappings, AxisSubset, Condition,
+    ConditionSet, Designspace, Dimension, Instance, LocalizedString, LocationLabel, Master, Rule,
+    RuleProcessing, Rules, SubsetValue, Substitution, VariableFont,
 };
 pub use error::{ContourError, ModelError, ObjectOwner, ValueError};
 pub use font::{Font, ProjectFiles};

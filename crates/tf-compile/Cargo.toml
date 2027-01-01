@@ -13,21 +13,21 @@ layer = "adapter"
 [dependencies]
 # fontc and the fontations crates are pre-1.0 in practice (monthly breaking changes):
 # pin exact versions and upgrade them together (ADR-0006). No `cli` feature: no clap.
-fontc = { version = "=1.0.0", default-features = false, features = ["rayon"] }
+fontc = { version = "=3.0.0", default-features = false, features = ["rayon"] }
 # The feature-file parser fontc uses: the include check must read a file the same way (F7).
-fea-rs = "=1.0.0"
-# The versions in fontc 1.0.0's tree. write-fonts re-exports read-fonts as `read`.
+fea-rs = "=3.0.0"
+# The versions in fontc's tree. write-fonts re-exports read-fonts as `read`.
 kurbo = { workspace = true }
 norad = { workspace = true, features = ["kurbo"] }
 tf-cff = { path = "../tf-cff" }
 # `check_finite`: one rule for numbers in documents and in exports.
 tf-model = { path = "../tf-model" }
 thiserror = { workspace = true }
-write-fonts = "=0.52.0"
+write-fonts = "=0.56.0"
 
 [dev-dependencies]
-# skrifa re-exports read-fonts as `skrifa::raw`; the versions match fontc 1.0.0's tree.
-skrifa = "=0.46.2"
+# skrifa re-exports read-fonts as `skrifa::raw`; the version matches fontc's tree.
+skrifa = "=0.50.0"
 
 [lints]
 workspace = true

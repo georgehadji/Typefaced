@@ -603,9 +603,11 @@ fn invalid(path: &Path, MappingError(message): MappingError) -> IoError {
 fn load_error(path: &Path, error: &FontLoadError) -> IoError {
     if let FontLoadError::Layer { source, .. } = error
         && let norad::error::LayerLoadError::Glyph { path: glif, .. } = source.as_ref()
-        && std::fs::read(glif).is_ok_and(|bytes| comment_inside_glyph(&bytes))
+        // norad names the file relative to the UFO.
+        && let glif = path.join(glif)
+        && std::fs::read(&glif).is_ok_and(|bytes| comment_inside_glyph(&bytes))
     {
-        return IoError::UnsupportedXml { path: glif.clone() };
+        return IoError::UnsupportedXml { path: glif };
     }
     match error {
         FontLoadError::AccessUfoDir(_) | FontLoadError::FeatureFile(_) => IoError::io(path, error),

@@ -12,7 +12,7 @@ const MAX_NAMES: usize = 5;
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Target {
     pub format: Format,
-    /// The axes, instances and rules.
+    /// The axes, labels, variable fonts, instances and rules.
     pub designspace: bool,
 }
 
@@ -55,6 +55,16 @@ fn of_designspace(designspace: &Designspace, format: Format) -> Vec<String> {
         line(
             sparse.map(|master| named(master.name.as_ref())),
             ["sparse master", "sparse masters"],
+            format,
+        ),
+        line(
+            designspace.location_labels.iter().map(|l| l.name.as_str()),
+            ["location label", "location labels"],
+            format,
+        ),
+        line(
+            designspace.variable_fonts.iter().map(|f| f.name.as_str()),
+            ["variable font", "variable fonts"],
             format,
         ),
         line(instances, ["instance", "instances"], format),

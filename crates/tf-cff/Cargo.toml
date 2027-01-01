@@ -11,15 +11,15 @@ description = "Minimal CFF (version 1) writer: cubic outlines in, a `CFF ` table
 layer = "domain"
 
 [dependencies]
-# Same exact versions as fontc 1.0.0's tree (tf-compile); upgrade them together.
+# Same exact versions as in fontc's tree (tf-compile); upgrade them together.
 kurbo = { workspace = true }
-# Only for the CFF standard strings table (TN #5176 Appendix A), through `ps::string::Sid`.
-read-fonts = "=0.43.3"
+# Only for the CFF standard strings table (TN #5176 Appendix A), through `ps::Sid`.
+read-fonts = "=0.47.0"
 thiserror = { workspace = true }
 
 [dev-dependencies]
-skrifa = "=0.46.2"
-write-fonts = "=0.52.0"
+skrifa = "=0.50.0"
+write-fonts = "=0.56.0"
 
 [lints]
 workspace = true

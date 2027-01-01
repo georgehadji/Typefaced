@@ -1,4 +1,4 @@
-//! The checks before a compile: a source that fontc 1.0.0 would crash on, or compile to
+//! The checks before a compile: a source that fontc 3.0.0 would crash on, or compile to
 //! another font than it describes, is refused with every problem listed. Each case runs for
 //! TTF and, for a single UFO, for OTF.
 
@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use skrifa::raw::TableProvider;
+use skrifa::raw::tables::gpos::{PairPos, PositionSubtables};
+use skrifa::raw::tables::layout::DeviceOrVariationIndex;
+use skrifa::raw::types::F2Dot14;
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 use tf_compile::{
     CompileError, CompileOptions, Finding, compile_to_otf, compile_to_otf_with, compile_to_ttf,
@@ -565,7 +568,7 @@ fn a_loop_that_two_masters_close_together_is_refused() -> Res<()> {
 }
 
 #[test]
-fn masters_with_different_feature_code_are_left_to_fontc() -> Res<()> {
+fn masters_whose_feature_code_cannot_be_merged_are_left_to_fontc() -> Res<()> {
     let light = Ufo::new().features(FEATURE);
     let bold = Ufo::new().features("# none\n");
     let dir = folder("different-features")?;
@@ -576,10 +579,41 @@ fn masters_with_different_feature_code_are_left_to_fontc() -> Res<()> {
     };
 
     assert!(matches!(error, CompileError::Fontc(_)), "{error}");
-    assert!(
-        format!("{error:?}").contains("NonIdenticalFea"),
-        "{error:?}"
-    );
+    assert!(format!("{error:?}").contains("FeaMergeError"), "{error:?}");
+    Ok(())
+}
+
+#[test]
+fn a_kerning_rule_with_two_values_in_two_masters_varies() -> Res<()> {
+    let kern = |value: i32| {
+        Ufo::new().features(&format!(
+            "languagesystem DFLT dflt;\nfeature kern {{ pos A A {value}; }} kern;\n"
+        ))
+    };
+    let dir = folder("kern-features")?;
+    let path = designspace(&dir, &kern(-10), &kern(-90), ("A", &triangle(100.0)))?;
+
+    let ttf = compile_to_ttf(&path)?;
+
+    let font = FontRef::new(&ttf)?;
+    let lookups = font.gpos()?.lookup_list()?;
+    let PositionSubtables::Pair(pairs) = lookups.lookups().get(0)?.subtables()? else {
+        return Err("no pair positioning".into());
+    };
+    let PairPos::Format1(pairs) = pairs.get(0)? else {
+        return Err("not a list of glyph pairs".into());
+    };
+    let set = pairs.pair_sets().get(0)?;
+    let value = set.pair_value_records().get(0)?;
+    let value = value.value_record1();
+    let device = value.x_advance_device().ok_or("the value is fixed")??;
+    let DeviceOrVariationIndex::VariationIndex(index) = device else {
+        return Err("not a variation".into());
+    };
+    let store = font.gdef()?.item_var_store().ok_or("no variations")??;
+    let bold = store.compute_delta(index.into(), &[F2Dot14::from_f32(1.0)]);
+    assert_eq!(value.x_advance(), Some(-10));
+    assert_eq!(bold.map(|delta| delta.to_f64()), Some(-80.0));
     Ok(())
 }
 

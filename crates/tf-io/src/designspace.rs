@@ -16,7 +16,7 @@
 //! Save: each UFO as [`save_ufo`](crate::save_ufo) saves one, with its own session. The
 //! designspace file keeps the bytes it was loaded with (M1 deviation 19): norad drops elements
 //! the corpus uses (source `info`/`lib`/`groups`/`features` copy flags, glyph and kerning
-//! mutes, instance flags, `<variable-fonts>`, comments), and no M1 command edits a
+//! mutes, instance flags, comments), and no M1 command edits a
 //! designspace. Only a designspace that changed is written by norad. The file goes to a
 //! temporary sibling, is synced, then renamed over the target, and is not written at all when
 //! the target already holds the same bytes. A changed source set is refused: no M1 command
@@ -248,6 +248,7 @@ pub fn load_designspace(path: &Path) -> Result<(Font, DesignspaceSession), IoErr
             filename: master.filename.clone(),
             source: id,
             layer,
+            localised_family_names: mapping::strings_from(&master.localised_family_names),
             location: master
                 .location
                 .iter()
@@ -474,11 +475,11 @@ fn default_master(doc: &DesignSpaceDocument) -> usize {
 }
 
 /// A user-space value in design space, through the axis `<map>` (piecewise linear, clamped).
-fn to_design(axis: &norad::designspace::Axis, user: f32) -> f32 {
+fn to_design(axis: &norad::designspace::Axis, user: f64) -> f64 {
     let Some(map) = axis.map.as_ref().filter(|m| !m.is_empty()) else {
         return user;
     };
-    let mut points: Vec<(f32, f32)> = map.iter().map(|m| (m.input, m.output)).collect();
+    let mut points: Vec<(f64, f64)> = map.iter().map(|m| (m.input, m.output)).collect();
     points.sort_by(|a, b| a.0.total_cmp(&b.0));
     let (first, last) = (points[0], points[points.len() - 1]);
     if user <= first.0 {
@@ -531,7 +532,7 @@ fn mapping_error(path: &Path, MappingError(message): MappingError) -> IoError {
 mod tests {
     use super::*;
 
-    fn axis(default: f32, map: &[(f32, f32)]) -> norad::designspace::Axis {
+    fn axis(default: f64, map: &[(f64, f64)]) -> norad::designspace::Axis {
         norad::designspace::Axis {
             name: "Weight".into(),
             tag: "wght".into(),
@@ -573,8 +574,8 @@ mod tests {
     }
 
     fn master(
-        x: Option<f32>,
-        user: Option<f32>,
+        x: Option<f64>,
+        user: Option<f64>,
         layer: Option<&str>,
     ) -> norad::designspace::Source {
         norad::designspace::Source {

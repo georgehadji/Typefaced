@@ -353,11 +353,13 @@ fn check_cff_names(font: &Converted) -> Res<()> {
         .to_string();
     let names = Cff::read(FontData::new(cff_data.as_bytes()))?.names();
     assert_eq!(names.count(), 1);
-    assert_eq!(names.get(0)?, ps_name.as_bytes());
+    assert_eq!(names.get(0), Some(ps_name.as_bytes()));
     let cff = CffFontRef::new_cff(cff_data.as_bytes(), 0, None)?;
     let charset = cff.charset().ok_or("no charset")?;
     for (gid, name) in ttf_glyph_names(&ttf)?.iter().enumerate() {
-        let sid = charset.string_id(GlyphId::new(u32::try_from(gid)?))?;
+        let sid = charset
+            .string_id(GlyphId::new(u32::try_from(gid)?))
+            .ok_or("no name")?;
         assert_eq!(cff.string(sid), Some(name.as_bytes()), "glyph {gid}");
     }
     Ok(())
