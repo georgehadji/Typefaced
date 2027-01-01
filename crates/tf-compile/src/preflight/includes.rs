@@ -3,7 +3,7 @@
 //! finds in its error message.
 //!
 //! [`FeatureFiles::load`] finds each file as fontc does, with fea-rs, but follows it only once
-//! its real path (links resolved) is known to be inside. [`Includes`] then reports the rest.
+//! its real path (links resolved) is known to be inside. [`check`] then reports the rest.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Component, Path, PathBuf};
@@ -12,9 +12,9 @@ use std::sync::Arc;
 use fea_rs::Kind;
 use fea_rs::parse::{FileSystemResolver, SourceLoadError, SourceResolver, parse_root};
 
-use super::graph::{Measured, Node, measure};
-use super::project::Project;
-use super::{Finding, Rule};
+use tf_qa::export::{Measured, Node, measure};
+
+use super::Finding;
 
 /// The most feature code, in bytes, that is read from all files together, and that one file
 /// may expand to with its includes.
@@ -255,35 +255,31 @@ fn includes_of(text: String) -> Vec<PathBuf> {
         .collect()
 }
 
-pub(super) struct Includes;
+/// Reports the files that were not read, and the includes that loop or multiply.
+pub(super) fn check(features: &FeatureFiles, out: &mut Vec<Finding>) {
+    out.extend(features.problems.iter().map(|(path, p)| p.finding(path)));
 
-impl Rule for Includes {
-    fn check(&self, project: &Project, out: &mut Vec<Finding>) {
-        let features = &project.features;
-        out.extend(features.problems.iter().map(|(path, p)| p.finding(path)));
-
-        let name = |file: usize| match features.files.get(file) {
-            Some(path) => path.display().to_string(),
-            None => String::new(),
-        };
-        let mut report = |file: usize, problem: String, fix: &str| {
-            out.push(Finding {
-                source: features.files.get(file).cloned().unwrap_or_default(),
-                glyph: None,
-                problem,
-                fix: fix.into(),
-            });
-        };
-        for found in &features.graph.loops {
-            if let Some(&first) = found.nodes.first() {
-                let problem = format!("it includes itself ({})", found.text(name));
-                report(first, problem, "Remove one of these include statements");
-            }
+    let name = |file: usize| match features.files.get(file) {
+        Some(path) => path.display().to_string(),
+        None => String::new(),
+    };
+    let mut report = |file: usize, problem: String, fix: &str| {
+        out.push(Finding {
+            source: features.files.get(file).cloned().unwrap_or_default(),
+            glyph: None,
+            problem,
+            fix: fix.into(),
+        });
+    };
+    for found in &features.graph.loops {
+        if let Some(&first) = found.nodes.first() {
+            let problem = format!("it includes itself ({})", found.text(name));
+            report(first, problem, "Remove one of these include statements");
         }
-        for file in features.graph.first_over(MAX_BYTES) {
-            let problem = format!("with its includes it is larger than {MAX_BYTES} bytes");
-            report(file, problem, "Include each file once");
-        }
+    }
+    for file in features.graph.first_over(MAX_BYTES) {
+        let problem = format!("with its includes it is larger than {MAX_BYTES} bytes");
+        report(file, problem, "Include each file once");
     }
 }
 

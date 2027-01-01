@@ -6,7 +6,7 @@ with a `CFF ` table from `tf-cff` (ADR-0007). It checks a source before fontc se
 
 | File | What it does |
 |---|---|
-| `Cargo.toml` | Crate manifest: depends on `fontc` (exact version pin, default features off, `rayon` on), `write-fonts`, `kurbo` and `norad` (exact pins, the versions in fontc's tree; norad with its `kurbo` feature), `fea-rs` (exact pin; the parser fontc uses, for the include check), `tf-model` (the rule for finite numbers), `tf-cff` and `thiserror`; `skrifa` for tests and the bench |
+| `Cargo.toml` | Crate manifest: depends on `fontc` (exact version pin, default features off, `rayon` on), `write-fonts`, `kurbo` and `norad` (exact pins, the versions in fontc's tree; norad with its `kurbo` feature), `fea-rs` (exact pin; the parser fontc uses, for the include check), `plist` (the numbers of norad's font info by key), `tf-qa` (the component and number rules), `tf-cff` and `thiserror`; `skrifa` for tests and the bench |
 
 | Subfolder | Context |
 |---|---|

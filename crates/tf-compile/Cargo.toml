@@ -19,9 +19,10 @@ fea-rs = "=3.0.0"
 # The versions in fontc's tree. write-fonts re-exports read-fonts as `read`.
 kurbo = { workspace = true }
 norad = { workspace = true, features = ["kurbo"] }
+plist = { workspace = true }
 tf-cff = { path = "../tf-cff" }
-# `check_finite`: one rule for numbers in documents and in exports.
-tf-model = { path = "../tf-model" }
+# The rules for components and numbers that the preflight of a document applies too.
+tf-qa = { path = "../tf-qa" }
 thiserror = { workspace = true }
 write-fonts = "=0.56.0"
 

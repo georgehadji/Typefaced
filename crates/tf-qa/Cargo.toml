@@ -1,0 +1,25 @@
+[package]
+name = "tf-qa"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Checks of a font before it is built: one list of checks, chosen by export profile (implementation plan §5.15)"
+
+[package.metadata.typefaced]
+layer = "application"
+
+[dependencies]
+kurbo = { workspace = true }
+tf-commands = { path = "../tf-commands" }
+tf-interp = { path = "../tf-interp" }
+tf-model = { path = "../tf-model" }
+
+[dev-dependencies]
+# The file name check must agree with the names a save gives.
+norad = { workspace = true }
+tf-io = { path = "../tf-io" }
+
+[lints]
+workspace = true

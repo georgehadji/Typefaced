@@ -2,11 +2,13 @@
 //!
 //! fontc 3.0.0 trusts its input. A very long chain of components overflows its stack, which
 //! ends the process; numbers a font file cannot hold are changed without a word; and an
-//! `include` in the feature code may name any file on the computer. Each [`Rule`] looks for one
-//! of these. Every rule runs, so the user sees all problems at once, also those fontc reports
-//! itself, one at a time (a component loop, an em size out of range).
+//! `include` in the feature code may name any file on the computer. Every rule runs, so the user
+//! sees all problems at once, also those fontc reports itself, one at a time (a component loop,
+//! an em size out of range).
 //!
-//! The rules are pure functions of a [`Project`], which reads the files once.
+//! The rules for components and numbers are those of `tf-qa`, which a document is checked with
+//! too. They and the include rule are pure functions of a [`Project`], which reads the files
+//! once.
 //!
 //! What this does not cover:
 //! - Files that change between the check and the compile.
@@ -15,16 +17,14 @@
 //! - Numbers fontc works out from several masters or metrics (the differences stored in
 //!   `gvar`, a default `winAscent`): each one in the source is checked, not their sums.
 
-mod components;
-mod graph;
 mod includes;
-mod numbers;
 mod project;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
 
 use project::Project;
+use tf_qa::export;
 
 /// How many findings the text of a [`CompileError`](crate::CompileError) lists.
 const LISTED: usize = 20;
@@ -52,16 +52,6 @@ impl fmt::Display for Finding {
     }
 }
 
-trait Rule {
-    fn check(&self, project: &Project, out: &mut Vec<Finding>);
-}
-
-const RULES: &[&dyn Rule] = &[
-    &components::Components,
-    &numbers::Numbers,
-    &includes::Includes,
-];
-
 /// Runs every rule on the source at `path`. Feature files may come from the folder that holds
 /// it and from `shared_features`. An empty result means that fontc may compile it.
 pub(crate) fn check(path: &Path, shared_features: Option<&Path>) -> Vec<Finding> {
@@ -69,10 +59,11 @@ pub(crate) fn check(path: &Path, shared_features: Option<&Path>) -> Vec<Finding>
         Ok(project) => project,
         Err(unreadable) => return unreadable,
     };
-    let mut out = Vec::new();
-    for rule in RULES {
-        rule.check(&project, &mut out);
-    }
+    let shared = export::components(&project.data)
+        .into_iter()
+        .chain(export::numbers(&project.data));
+    let mut out: Vec<Finding> = shared.map(|found| project.finding(found)).collect();
+    includes::check(&project.features, &mut out);
     out
 }
 

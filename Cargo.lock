@@ -4456,9 +4456,10 @@ dependencies = [
  "fontc",
  "kurbo",
  "norad",
+ "plist",
  "skrifa",
  "tf-cff",
- "tf-model",
+ "tf-qa",
  "thiserror 2.0.21",
  "write-fonts",
 ]
@@ -4476,6 +4477,7 @@ dependencies = [
  "tf-io",
  "tf-model",
  "tf-ports",
+ "tf-qa",
  "thiserror 2.0.21",
 ]
 
@@ -4530,6 +4532,18 @@ dependencies = [
 name = "tf-ports"
 version = "0.1.0"
 dependencies = [
+ "tf-model",
+]
+
+[[package]]
+name = "tf-qa"
+version = "0.1.0"
+dependencies = [
+ "kurbo",
+ "norad",
+ "tf-commands",
+ "tf-interp",
+ "tf-io",
  "tf-model",
 ]
 

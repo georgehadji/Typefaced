@@ -16,7 +16,7 @@ mod rules;
 
 pub use compat::{Incompatibility, Mismatch, check_compatibility};
 pub use glyphs::instance_glyphs;
-pub use instance::instance;
+pub use instance::{check_instance, instance};
 
 /// Why an instance cannot be made.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]

@@ -436,6 +436,15 @@ pub fn query(id: QueryId) -> Descriptor {
             "The changes a sandbox made since it was forked.",
             r#"{"id":"query.diff","args":{"sandbox":1}}"#,
         ),
+        Qu::QaRun => entry(
+            s,
+            Q,
+            BOTH,
+            true,
+            "Check for export",
+            "Problems that would stop or spoil an export (desktop, web or variable), each with a suggested fix and, when one exists, the command that makes it.",
+            r#"{"id":"qa.run","args":{"profile":"desktop"}}"#,
+        ),
     }
 }
 
@@ -655,12 +664,12 @@ mod tests {
     }
 
     #[test]
-    fn the_catalog_has_31_commands_and_6_queries_with_unique_ids() {
+    fn the_catalog_has_31_commands_and_7_queries_with_unique_ids() {
         let ids: HashSet<&str> = all().iter().map(|(d, _)| d.id).collect();
 
         assert_eq!(CommandId::ALL.len(), 31);
-        assert_eq!(QueryId::ALL.len(), 6);
-        assert_eq!(ids.len(), 37);
+        assert_eq!(QueryId::ALL.len(), 7);
+        assert_eq!(ids.len(), 38);
     }
 
     #[test]
@@ -770,7 +779,8 @@ mod tests {
                 | QueryId::ListGlyphs
                 | QueryId::GetGlyph
                 | QueryId::Kerning
-                | QueryId::Features => true,
+                | QueryId::Features
+                | QueryId::QaRun => true,
             };
             let d = query(id);
             assert_eq!(

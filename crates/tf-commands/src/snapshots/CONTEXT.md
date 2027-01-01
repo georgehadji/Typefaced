@@ -39,6 +39,7 @@ Up: [src/CONTEXT.md](../CONTEXT.md).
 | `kerning.removePairs.snap` | `kerning.removePairs` |
 | `kerning.setGroup.snap` | `kerning.setGroup` |
 | `kerning.setPairs.snap` | `kerning.setPairs` |
+| `qa.run.snap` | `qa.run` |
 | `query.diff.snap` | `query.diff` |
 | `query.features.snap` | `query.features` |
 | `query.fontSummary.snap` | `query.fontSummary` |

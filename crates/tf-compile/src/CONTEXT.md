@@ -10,4 +10,4 @@ Up: [tf-compile/CONTEXT.md](../CONTEXT.md).
 
 | Subfolder | Context |
 |---|---|
-| `preflight/` | [CONTEXT.md](preflight/CONTEXT.md): the checks before a compile, one file per rule |
+| `preflight/` | [CONTEXT.md](preflight/CONTEXT.md): the checks before a compile; the component and number rules are in `tf-qa` |

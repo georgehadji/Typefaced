@@ -8,7 +8,7 @@ Up: [tf-interp/CONTEXT.md](../CONTEXT.md).
 | `axes.rs` | Locations: user and design values through the axis `<map>`, and −1…1. Refuses locations off the axis, discrete axes and avar2 mappings |
 | `model.rs` | `VariationModel`: master order, regions and the weight of each master at a location, as in fontTools `varLib.models` |
 | `masters.rs` | `Masters`: the layers of the masters and their weights at the target location, kept per set of masters |
-| `instance.rs` | `instance`: an `<instance>` as a font with one source. Puts the parts below together |
+| `instance.rs` | `instance`: an `<instance>` as a font with one source. Puts the parts below together. `check_instance`: whether its location and rules can be used, without making it |
 | `glyphs.rs` | `instance_glyphs`: every glyph of the default master at a location, over the masters that have it (each anchor over the masters that have the anchor) |
 | `kerning.rs` | Kerning over the union of the masters' pairs; a pair a master lacks takes its group value there, or 0 |
 | `info.rs` | Font info: interpolated metrics, the names of the instance, OS/2 weight and width class from the axes |
