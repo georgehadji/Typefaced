@@ -134,7 +134,7 @@ describe("AiSpikePage", () => {
     expect(screen.getByText("Family name: Typefaced Test")).toBeTruthy();
   });
 
-  it("reports a refusal and a truncated tool call", async () => {
+  it("reports a refusal and a cut-off answer", async () => {
     agent.runAgent.mockResolvedValueOnce({ kind: "refused" });
     render(<AiSpikePage />);
     runPrompt();
@@ -143,6 +143,7 @@ describe("AiSpikePage", () => {
     agent.runAgent.mockResolvedValueOnce({
       kind: "truncated",
       stopReason: "max_tokens",
+      text: "Half an ans",
     });
     runPrompt();
     await screen.findByText(/cut off \(stop reason: max_tokens\)/);

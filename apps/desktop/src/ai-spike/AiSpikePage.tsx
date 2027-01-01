@@ -39,7 +39,7 @@ function describeOutcome(outcome: AgentOutcome): string {
     case "refused":
       return "The model declined to answer (stop reason: refusal).";
     case "truncated":
-      return `A tool call was cut off (stop reason: ${outcome.stopReason}); it was not run.`;
+      return `The answer was cut off (stop reason: ${outcome.stopReason}); a tool call in it was not run.`;
     case "iteration_limit":
       return "Stopped at the tool-call limit; the last tool calls were not run.";
   }

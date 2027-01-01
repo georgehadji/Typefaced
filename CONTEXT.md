@@ -492,6 +492,8 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── fontTools.test.ts
 │   │   │   ├── fontTools.ts
 │   │   │   ├── index.ts
+│   │   │   ├── outcome.test.ts
+│   │   │   ├── outcome.ts
 │   │   │   ├── tauriFetch.test.ts
 │   │   │   └── tauriFetch.ts
 │   │   ├── package.json

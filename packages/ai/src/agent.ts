@@ -6,6 +6,7 @@
 // of ADR-0011.
 import Anthropic from "@anthropic-ai/sdk";
 import type { BetaRunnableTool } from "@anthropic-ai/sdk/lib/tools/BetaRunnableTool";
+import { type AgentOutcome, nextStep } from "./outcome";
 import { tauriFetch } from "./tauriFetch";
 
 /** OpenRouter's Anthropic-compatible API; the SDK appends `/v1/messages`. */
@@ -65,18 +66,6 @@ export function createClaudeClient(): Anthropic {
   });
 }
 
-export type AgentOutcome =
-  | { kind: "done"; text: string }
-  /** The model declined (`stop_reason: "refusal"`), also after any fallback. */
-  | { kind: "refused" }
-  /**
-   * The turn has a tool call but did not stop for it (`max_tokens`, context window …),
-   * so its input may be cut off; it was not run.
-   */
-  | { kind: "truncated"; stopReason: string | null }
-  /** The loop hit `max_iterations` while the model still wanted tools. */
-  | { kind: "iteration_limit" };
-
 export interface AgentOptions {
   /** Picks the model route; the agent loop defaults to `agent`. */
   task?: Task;
@@ -111,32 +100,13 @@ export async function runAgent(
     },
     { signal },
   );
-  let text = "";
   let turn = 0;
   for await (const stream of runner) {
     turn += 1;
     stream.on("text", (delta) => onText(delta));
-    const message = await stream.finalMessage();
-    // Checked before the runner would run this turn's tools: a refusal can cut a
-    // tool_use off mid-input, and a truncated input can still pass validation.
-    if (message.stop_reason === "refusal") {
-      return { kind: "refused" };
-    }
-    const hasToolUse = message.content.some(
-      (block) => block.type === "tool_use",
-    );
-    // Tool calls run only after a `tool_use` stop; any other stop may have cut one off.
-    if (hasToolUse && message.stop_reason !== "tool_use") {
-      return { kind: "truncated", stopReason: message.stop_reason };
-    }
-    // The runner would run the last allowed turn's tools but never send their results;
-    // returning here stops it before an approved change happens outside the dialogue.
-    if (hasToolUse && turn === MAX_ITERATIONS) {
-      return { kind: "iteration_limit" };
-    }
-    text = message.content
-      .flatMap((block) => (block.type === "text" ? [block.text] : []))
-      .join("");
+    // Decided before the runner would run this turn's tools; returning stops it.
+    const step = nextStep(await stream.finalMessage(), turn === MAX_ITERATIONS);
+    if (step.kind !== "continue") return step;
   }
-  return { kind: "done", text };
+  throw new Error("The tool loop ended without an answer.");
 }
