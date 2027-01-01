@@ -748,7 +748,7 @@ pub struct ExecCtx { pub origin: Origin /* User | Ai{session} | Mcp{client} | Cl
 - Journal replay tests and concurrency tests.
 - Coverage ≥ 90%.
 
-**M1 outcome (2026-10-21).** The engine is synchronous: one `std::thread` actor per document with an `mpsc` mailbox and blocking calls, snapshots through `ArcSwap`, and events in revision order. There is no async runtime; the desktop will call it through `spawn_blocking`. The journal is JSON lines through `JournalStore`, appended and synced before a change is published; replay rolls back an open transaction. `doc.new` and `doc.open` run on `Engine::create`; `doc.save`, `doc.saveAs` and `doc.close` run on the actor through `FontRepository`, outside the journal (a save starts it again). The commit gate is p95 0.29 ms at 5,000 points against 8 ms. M1 plan deviations 1, 2, 17, 18 and 22.
+**M1 outcome (2026-10-21).** The engine is synchronous: one `std::thread` actor per document with an `mpsc` mailbox and blocking calls, snapshots through `ArcSwap`, and events in revision order. There is no async runtime; the desktop will call it through `spawn_blocking`. The journal is JSON lines through `JournalStore`, appended and synced before a change is published; replay rolls back an open transaction. `doc.new` and `doc.open` run on `Engine::create`; `doc.save`, `doc.saveAs` and `doc.close` run on the actor through `FontRepository`; the journal only notes each save and goes on (ADR-0003, amendment of 2027-01-01). The commit gate is p95 0.29 ms at 5,000 points against 8 ms. M1 plan deviations 1, 2, 17, 18 and 22.
 
 ### 5.13 `tf-build` + `tf-compile` — export pipeline
 

@@ -81,6 +81,11 @@ pub trait FontRepository: Send + Sync {
         overwrite: bool,
     ) -> Result<SessionId, PortError>;
 
+    /// Opens `path` again for a document that lost its session in a crash and goes on from
+    /// `saved`, its font when it was last saved there. The IDs in `saved` are the document's;
+    /// a load would give new ones. `E_EXTERNAL_CHANGE` when the file holds anything else.
+    fn resume(&self, path: &str, saved: &Font) -> Result<SessionId, PortError>;
+
     /// Forgets `session` and frees what it holds (a package's work folder).
     fn close(&self, session: SessionId);
 }

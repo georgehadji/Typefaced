@@ -159,6 +159,32 @@ pub(crate) fn layer_name(session: &UfoSession, id: LayerId) -> Option<&Name> {
     session.layer_names.get(&id)
 }
 
+/// Makes a session that was just loaded the session of `font`, whose IDs may differ from the
+/// load's. False, and the session is unchanged, when source `source` of the font is not what
+/// the folder holds.
+pub(crate) fn adopt(
+    session: &mut UfoSession,
+    font: &Font,
+    source: tf_model::SourceId,
+    path: &Path,
+) -> Result<bool, IoError> {
+    let layers = font.source(source).map_or(&[][..], |s| &s.layers);
+    let names = layers
+        .iter()
+        .filter(|layer| session.shadow.layers.get(&layer.name).is_some())
+        .map(|layer| (layer.id, layer.name.clone()))
+        .collect();
+    let mut shadow = session.shadow.clone();
+    let names =
+        mapping::apply_to_norad(font, source, &names, &mut shadow).map_err(|e| invalid(path, e))?;
+    if shadow != session.shadow {
+        return Ok(false);
+    }
+    session.layer_names = names;
+    session.saved = Some(font.clone());
+    Ok(true)
+}
+
 /// Saves the font's default source as a UFO 3 folder at `path`, replacing what is there.
 /// Starts from the session's shadow font, so existing glyphs keep their `.glif` file names;
 /// use `UfoSession::default()` for a font that was not loaded from a UFO. On success the

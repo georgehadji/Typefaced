@@ -2,11 +2,19 @@
 //! log for crash recovery, one JSON line per entry, kept in a [`JournalStore`].
 //!
 //! - The first line is a [`Header`]: the format version, the source the document was
-//!   opened from (`null` for a new document) and the revision at open.
+//!   opened from (`null` for a new document), its revision and what its IDs meant then.
 //! - Every further line is a [`Record`] of one successful call: the revision after it, its
 //!   time, and the [`Op`]: a command (`doc.undo` and `doc.redo` included) with its origin,
 //!   transaction, sandbox and base, a transaction `begin`/`commit`/`rollback`, or a sandbox
 //!   `fork`/`merge`/`discard`. Failed calls change nothing and are not recorded.
+//! - Two records are notes about files, not calls: [`Op::Base`] and [`Op::Saved`].
+//!
+//! **Saves.** The journal covers the whole life of the document, across its saves: undo steps,
+//! sandboxes and IDs from before a save stay valid after it. A save replaces the file the
+//! journal starts from, so the actor first puts a copy of the font as it was opened, the base,
+//! next to the journal. Each write is durable before the next one starts: the base, the `Base`
+//! record, the file, the `Saved` record. After a crash between any two, [`initial`] names a
+//! font the journal replays on.
 //!
 //! [`replay`] applies the records in order through [`apply`], the same function the actor
 //! uses, so a replay makes the same calls with the same times: the same states, history and
@@ -14,6 +22,7 @@
 //! end (its `commit` never reached the journal) is rolled back.
 
 use std::io;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
@@ -21,13 +30,13 @@ use tf_commands::query::SandboxId;
 use tf_commands::sandbox::{ChangeSelection, MergeReport};
 use tf_commands::{Command, CommandError};
 use tf_model::Font;
-use tf_ports::JournalStore;
+use tf_ports::{JournalStore, PortError};
 
 use crate::ctx::{ExecCtx, Origin, Revision, TxnId};
 use crate::document::{Document, Outcome};
 
-/// The journal format this engine writes and reads.
-pub const FORMAT: u32 = 1;
+/// The journal format this engine writes and reads. Format 1 ended at every save.
+pub const FORMAT: u32 = 2;
 
 /// The first line of a journal.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,8 +45,54 @@ pub struct Header {
     pub format: u32,
     /// The path the document was opened from; `None` for a new document.
     pub source: Option<String>,
+    /// Opened from a newer format: it may not be saved where it came from.
+    pub read_only: bool,
     /// The revision of the document when the journal started.
     pub revision: Revision,
+    /// [`ids`] of the font the journal starts from.
+    pub ids: u64,
+}
+
+impl Header {
+    /// The header for a document on `font`.
+    pub(crate) fn new(
+        font: &Font,
+        revision: Revision,
+        source: Option<String>,
+        read_only: bool,
+    ) -> Self {
+        Self {
+            format: FORMAT,
+            source,
+            read_only,
+            revision,
+            ids: ids(font),
+        }
+    }
+}
+
+/// A hash of which source, layer and glyph each ID of `font` stands for (64-bit FNV-1a, so it
+/// is the same in every build). A replay on a font where it differs could change the wrong
+/// glyph: another program may have changed the file since.
+pub(crate) fn ids(font: &Font) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    let mut add = |id: u32, name: &str| {
+        // The zero byte ends the name: no name holds one.
+        for byte in id.to_le_bytes().iter().chain(name.as_bytes()).chain(&[0]) {
+            hash = (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    add(font.default_source().0, "");
+    for (id, source) in font.sources() {
+        add(id.0, "");
+        for layer in &source.layers {
+            add(layer.id.0, &layer.name);
+        }
+    }
+    for (id, glyph) in font.glyphs().iter() {
+        add(id.0, &glyph.name);
+    }
+    hash
 }
 
 /// One successful call.
@@ -81,6 +136,10 @@ pub enum Op {
     },
     /// [`Document::discard`].
     Discard { sandbox: SandboxId },
+    /// The font the journal starts from is now also at `path`: a save may replace the source.
+    Base { path: String },
+    /// The document, as it is at this point, was saved at `path`.
+    Saved { path: String },
 }
 
 /// What a call returned.
@@ -90,7 +149,8 @@ pub(crate) enum Reply {
     Txn(TxnId),
     Sandbox(SandboxId),
     Merged(Outcome, MergeReport),
-    Discarded,
+    /// Nothing to tell.
+    Done,
 }
 
 /// Runs `op` on `doc` at time `at_ms`: the one place both the actor and [`replay`] call.
@@ -122,8 +182,9 @@ pub(crate) fn apply(doc: &mut Document, op: &Op, at_ms: u64) -> Result<Reply, Co
         }
         Op::Discard { sandbox } => {
             doc.discard(*sandbox)?;
-            Reply::Discarded
+            Reply::Done
         }
+        Op::Base { .. } | Op::Saved { .. } => Reply::Done,
     })
 }
 
@@ -143,6 +204,12 @@ pub enum JournalError {
     /// A line that is not an entry (line 0 is the header).
     #[error("journal line {line} is not an entry: {message}")]
     Corrupt { line: usize, message: String },
+    /// The repository could not load the font the journal starts from.
+    #[error("the document to recover cannot be opened: {0}")]
+    Load(PortError),
+    /// The font the journal starts from has other glyphs, layers or sources than it had.
+    #[error("the file changed since the document was opened, so its edits cannot be replayed")]
+    SourceChanged,
     /// A record that does not replay as it ran: the wrong initial font, or a bug.
     #[error("journal line {line} does not replay: {message}")]
     Diverged { line: usize, message: String },
@@ -153,20 +220,59 @@ pub enum JournalError {
 pub struct Replayed {
     pub header: Header,
     pub document: Document,
+    /// The path and the font of the last [`Op::Saved`].
+    pub saved: Option<(String, Font)>,
+    /// Whether the journal has an [`Op::Base`].
+    pub based: bool,
     /// The transaction that was open at the end and was rolled back, with the rollback's
     /// outcome: a writer that goes on with this journal records it.
     pub rolled_back: Option<(TxnId, Outcome)>,
 }
 
-/// Replays the journal `lines` on `initial` (the font as loaded from the header's source,
-/// or the blank template).
-pub fn replay(initial: Font, lines: &[Vec<u8>]) -> Result<Replayed, JournalError> {
-    let (first, records) = lines.split_first().ok_or(JournalError::NoHeader)?;
-    let header: Header = parse(0, first)?;
-    if header.format != FORMAT {
-        return Err(JournalError::Format(header.format));
+/// The font a journal starts from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Initial {
+    /// The template of a new document.
+    Template,
+    /// The file at this path: the base, or the source when there is none.
+    File(String),
+}
+
+/// What to [`replay`] the journal `lines` on.
+pub fn initial(lines: &[Vec<u8>]) -> Result<Initial, JournalError> {
+    let (header, records) = open(lines)?;
+    for (index, line) in records.iter().enumerate() {
+        if let Op::Base { path } = parse::<Record>(index + 1, line)?.op {
+            return Ok(Initial::File(path));
+        }
     }
-    let mut document = Document::starting_at(initial, header.revision);
+    Ok(header.source.map_or(Initial::Template, Initial::File))
+}
+
+/// The header of a journal in this engine's format, and the lines after it.
+fn open(lines: &[Vec<u8>]) -> Result<(Header, &[Vec<u8>]), JournalError> {
+    /// Another format may have other fields.
+    #[derive(Deserialize)]
+    struct AnyFormat {
+        format: u32,
+    }
+    let (first, records) = lines.split_first().ok_or(JournalError::NoHeader)?;
+    let AnyFormat { format } = parse(0, first)?;
+    if format != FORMAT {
+        return Err(JournalError::Format(format));
+    }
+    Ok((parse(0, first)?, records))
+}
+
+/// Replays the journal `lines` on `font`, loaded from what [`initial`] names.
+pub fn replay(font: Font, lines: &[Vec<u8>]) -> Result<Replayed, JournalError> {
+    let (header, records) = open(lines)?;
+    if ids(&font) != header.ids {
+        return Err(JournalError::SourceChanged);
+    }
+    let mut saved = None;
+    let mut based = false;
+    let mut document = Document::starting_at(font, header.revision);
     for (index, line) in records.iter().enumerate() {
         let line_no = index + 1;
         let record: Record = parse(line_no, line)?;
@@ -182,6 +288,11 @@ pub fn replay(initial: Font, lines: &[Vec<u8>]) -> Result<Replayed, JournalError
                 record.revision.0, revision.0
             )));
         }
+        match record.op {
+            Op::Base { .. } => based = true,
+            Op::Saved { path } => saved = Some((path, document.state().font.clone())),
+            _ => {}
+        }
     }
     let rolled_back = match document.transaction() {
         Some(txn) => {
@@ -196,6 +307,8 @@ pub fn replay(initial: Font, lines: &[Vec<u8>]) -> Result<Replayed, JournalError
     Ok(Replayed {
         header,
         document,
+        saved,
+        based,
         rolled_back,
     })
 }
@@ -215,7 +328,8 @@ pub(crate) fn write(store: &mut dyn JournalStore, entry: &impl Serialize) -> io:
 }
 
 /// A journal in memory, for tests and for clients that run without one (`tf-cli`). Clones
-/// share the same lines, so a test can read what the actor wrote.
+/// share the same lines, so a test can read what the actor wrote. It has no place for a base,
+/// so it ends at the first save of a document that was opened from a file.
 #[derive(Clone, Debug, Default)]
 pub struct MemoryJournal {
     bytes: Arc<Mutex<Vec<u8>>>,
@@ -268,6 +382,13 @@ impl JournalStore for MemoryJournal {
             .collect())
     }
 
+    fn new_base_folder(&mut self) -> io::Result<PathBuf> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a journal in memory has no base folder",
+        ))
+    }
+
     fn clear(&mut self) -> io::Result<()> {
         self.lock()?.clear();
         Ok(())
@@ -282,12 +403,7 @@ mod tests {
     use crate::reduce::fixture;
 
     fn header() -> Vec<u8> {
-        serde_json::to_vec(&Header {
-            format: FORMAT,
-            source: None,
-            revision: Revision(7),
-        })
-        .unwrap()
+        serde_json::to_vec(&Header::new(&fixture::font(), Revision(7), None, false)).unwrap()
     }
 
     fn set_width(width: f64) -> Op {
@@ -327,8 +443,11 @@ mod tests {
     #[test]
     fn replay_refuses_a_journal_it_cannot_trust() {
         assert!(matches!(error(&[]), JournalError::NoHeader));
-        let future = br#"{"format":2,"source":"a.ufo","revision":0}"#.to_vec();
-        assert!(matches!(error(&[future]), JournalError::Format(2)));
+        // An older and a newer format, each with its own fields.
+        let old = br#"{"format":1,"source":"a.ufo","revision":0}"#.to_vec();
+        assert!(matches!(error(&[old]), JournalError::Format(1)));
+        let future = br#"{"format":3,"new":true}"#.to_vec();
+        assert!(matches!(error(&[future]), JournalError::Format(3)));
         assert!(matches!(
             error(&[b"{}".to_vec()]),
             JournalError::Corrupt { line: 0, .. }
@@ -348,6 +467,90 @@ mod tests {
     }
 
     #[test]
+    fn replay_refuses_a_font_whose_ids_mean_something_else() {
+        let lines = [header(), record(8, set_width(700.0))];
+        let mut font = fixture::font();
+        let id = font.glyphs().iter().next().unwrap().0;
+        let mut glyph = (**font.glyph(id).unwrap()).clone();
+        // Other content is fine; another name for the ID is not.
+        std::sync::Arc::make_mut(glyph.layers.values_mut().next().unwrap()).width = 1.0;
+        font.replace_glyph(id, Arc::new(glyph.clone())).unwrap();
+        replay(font.clone(), &lines).unwrap();
+        glyph.name = fixture::name("other");
+        font.replace_glyph(id, Arc::new(glyph)).unwrap();
+        assert!(matches!(
+            replay(font, &lines),
+            Err(JournalError::SourceChanged)
+        ));
+    }
+
+    #[test]
+    fn a_journal_starts_from_its_base_its_source_or_the_template() {
+        let base = |path: &str| record(7, Op::Base { path: path.into() });
+        let saved = |path: &str| saved_at(7, path);
+        let from = |source: Option<&str>| {
+            let source = source.map(str::to_owned);
+            serde_json::to_vec(&Header::new(&fixture::font(), Revision(7), source, false)).unwrap()
+        };
+        let file = |path: &str| Initial::File(path.to_owned());
+        for (lines, expected) in [
+            (vec![from(None)], Initial::Template),
+            (vec![from(None), saved("new.ufo")], Initial::Template),
+            (vec![from(Some("a.ufo"))], file("a.ufo")),
+            (
+                vec![from(Some("a.ufo")), base("b/font.ufo"), saved("a.ufo")],
+                file("b/font.ufo"),
+            ),
+        ] {
+            assert_eq!(initial(&lines).unwrap(), expected);
+        }
+        assert!(matches!(initial(&[]), Err(JournalError::NoHeader)));
+
+        let lines = [
+            from(None),
+            saved("one"),
+            record(8, set_width(1.0)),
+            saved_at(8, "two"),
+        ];
+        let replayed = replay(fixture::font(), &lines).unwrap();
+        assert!(!replayed.based);
+        let (path, font) = replayed.saved.unwrap();
+        assert_eq!(path, "two");
+        assert_eq!(font, replayed.document.state().font);
+    }
+
+    fn saved_at(revision: u32, path: &str) -> Vec<u8> {
+        record(revision, Op::Saved { path: path.into() })
+    }
+
+    #[test]
+    fn numbers_come_back_from_the_journal_bit_for_bit() {
+        // xorshift: every bit pattern is as likely as any other.
+        let mut state = 88_172_645_463_325_252_u64;
+        let mut checked = 0;
+        while checked < 100_000 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let number = f64::from_bits(state);
+            if !number.is_finite() {
+                continue;
+            }
+            checked += 1;
+            let line = record(1, set_width(number));
+            let record: Record = parse(1, &line).unwrap();
+            let Op::Command {
+                command: Command::GlyphSetWidth(back),
+                ..
+            } = record.op
+            else {
+                panic!("{:?}", record.op)
+            };
+            assert_eq!(back.width.to_bits(), number.to_bits(), "{number:e}");
+        }
+    }
+
+    #[test]
     fn the_memory_journal_drops_a_torn_tail() {
         let mut journal = MemoryJournal::from_bytes(b"a\nto".to_vec());
         assert_eq!(journal.bytes(), b"a\n");
@@ -358,7 +561,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod properties {
+pub(crate) mod properties {
     use proptest::prelude::*;
     use tf_commands::command::{DocRedo, DocUndo};
 
@@ -368,7 +571,7 @@ mod properties {
 
     /// One step of a generated session; `sandbox` runs it in the newest open sandbox.
     #[derive(Clone, Debug)]
-    enum Step {
+    pub(crate) enum Step {
         Run {
             command: CommandGen,
             user: bool,
@@ -386,7 +589,7 @@ mod properties {
         Discard,
     }
 
-    fn step() -> impl Strategy<Value = (Step, u16)> {
+    pub(crate) fn step() -> impl Strategy<Value = (Step, u16)> {
         let step = prop_oneof![
             8 => (command(), any::<bool>(), any::<bool>())
                 .prop_map(|(command, user, sandbox)| Step::Run { command, user, sandbox }),
@@ -400,6 +603,65 @@ mod properties {
             1 => Just(Step::Discard),
         ];
         (step, 0u16..1000)
+    }
+
+    /// The call of `step` in the state of `doc`; `sandboxes` and `txn` are the open ones.
+    pub(crate) fn op(
+        step: &Step,
+        doc: &Document,
+        sandboxes: &[SandboxId],
+        txn: Option<TxnId>,
+    ) -> Option<Op> {
+        let sandbox = |wanted: bool| wanted.then(|| sandboxes.last().copied()).flatten();
+        Some(match step {
+            Step::Run {
+                command,
+                user,
+                sandbox: wanted,
+            } => {
+                let sandbox = sandbox(*wanted);
+                let font = match sandbox {
+                    Some(id) => &doc.sandbox_state(id).ok()?.font,
+                    None => &doc.state().font,
+                };
+                Op::Command {
+                    origin: if *user { Origin::User } else { Origin::Cli },
+                    txn: if sandbox.is_some() { None } else { txn },
+                    sandbox,
+                    base: None,
+                    command: command.build(font),
+                }
+            }
+            Step::Undo { sandbox: wanted } => Op::Command {
+                origin: Origin::User,
+                txn: None,
+                sandbox: sandbox(*wanted),
+                base: None,
+                command: Command::DocUndo(DocUndo {}),
+            },
+            Step::Redo => Op::Command {
+                origin: Origin::User,
+                txn: None,
+                sandbox: None,
+                base: None,
+                command: Command::DocRedo(DocRedo {}),
+            },
+            Step::Begin => Op::Begin {
+                label: "Txn".to_owned(),
+            },
+            Step::Commit => Op::Commit { txn: txn? },
+            Step::Rollback => Op::Rollback { txn: txn? },
+            Step::Fork => Op::Fork {
+                label: "Sandbox".to_owned(),
+            },
+            Step::Merge => Op::Merge {
+                sandbox: *sandboxes.last()?,
+                selection: ChangeSelection::default(),
+            },
+            Step::Discard => Op::Discard {
+                sandbox: *sandboxes.last()?,
+            },
+        })
     }
 
     /// What a replay of the first `k` records must give: the font (an open transaction
@@ -427,11 +689,7 @@ mod properties {
             let doc = Document::new(fixture::font());
             write(
                 &mut journal,
-                &Header {
-                    format: FORMAT,
-                    source: None,
-                    revision: doc.state().revision,
-                },
+                &Header::new(&doc.state().font, doc.state().revision, None, false),
             )
             .unwrap();
             let mut session = Self {
@@ -459,64 +717,13 @@ mod properties {
             });
         }
 
-        fn op(&self, step: &Step) -> Option<Op> {
-            let sandbox = |wanted: bool| wanted.then(|| self.sandboxes.last().copied()).flatten();
-            let txn = self.txn.as_ref().map(|(id, _)| *id);
-            Some(match step {
-                Step::Run {
-                    command,
-                    user,
-                    sandbox: wanted,
-                } => {
-                    let sandbox = sandbox(*wanted);
-                    let font = match sandbox {
-                        Some(id) => &self.doc.sandbox_state(id).ok()?.font,
-                        None => &self.doc.state().font,
-                    };
-                    Op::Command {
-                        origin: if *user { Origin::User } else { Origin::Cli },
-                        txn: if sandbox.is_some() { None } else { txn },
-                        sandbox,
-                        base: None,
-                        command: command.build(font),
-                    }
-                }
-                Step::Undo { sandbox: wanted } => Op::Command {
-                    origin: Origin::User,
-                    txn: None,
-                    sandbox: sandbox(*wanted),
-                    base: None,
-                    command: Command::DocUndo(DocUndo {}),
-                },
-                Step::Redo => Op::Command {
-                    origin: Origin::User,
-                    txn: None,
-                    sandbox: None,
-                    base: None,
-                    command: Command::DocRedo(DocRedo {}),
-                },
-                Step::Begin => Op::Begin {
-                    label: "Txn".to_owned(),
-                },
-                Step::Commit => Op::Commit { txn: txn? },
-                Step::Rollback => Op::Rollback { txn: txn? },
-                Step::Fork => Op::Fork {
-                    label: "Sandbox".to_owned(),
-                },
-                Step::Merge => Op::Merge {
-                    sandbox: *self.sandboxes.last()?,
-                    selection: ChangeSelection::default(),
-                },
-                Step::Discard => Op::Discard {
-                    sandbox: *self.sandboxes.last()?,
-                },
-            })
-        }
-
         /// Runs a step as the actor does: apply, then record only what succeeded.
         fn run(&mut self, step: &Step, dt: u16) {
             self.at_ms += u64::from(dt);
-            let Some(op) = self.op(step) else { return };
+            let txn = self.txn.as_ref().map(|(id, _)| *id);
+            let Some(op) = op(step, &self.doc, &self.sandboxes, txn) else {
+                return;
+            };
             let before = self.doc.state().font.clone();
             let Ok(reply) = apply(&mut self.doc, &op, self.at_ms) else {
                 return;
@@ -574,6 +781,7 @@ mod properties {
                     Op::Fork { .. } => "fork",
                     Op::Merge { .. } => "merge",
                     Op::Discard { .. } => "discard",
+                    Op::Base { .. } | Op::Saved { .. } => "note",
                 };
                 *counts.entry(kind).or_default() += 1;
             }

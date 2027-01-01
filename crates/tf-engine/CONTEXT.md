@@ -11,10 +11,10 @@ file or network I/O itself. Depends inward only, on `tf-model`, `tf-commands`,
 
 | File | What it does |
 |---|---|
-| `Cargo.toml` | Crate manifest: `tf-model`, `tf-commands`, `tf-geometry`, `tf-ports`, `arc-swap` (snapshots), `serde` and `serde_json` (journal lines), `thiserror`; `proptest` and `tf-model`'s `testing` generators for tests; the `commit` and `memory` benches (no harness) |
+| `Cargo.toml` | Crate manifest: `tf-model`, `tf-commands`, `tf-geometry`, `tf-ports`, `arc-swap` (snapshots), `serde` and `serde_json` (journal lines), `thiserror`; `proptest`, `tf-model`'s `testing` generators and `tf-io` (real files for the recovery tests) for tests; the `commit` and `memory` benches (no harness) |
 
 | Subfolder | Context |
 |---|---|
 | `benches/` | [CONTEXT.md](benches/CONTEXT.md): the commit gate and the memory budgets |
 | `proptest-regressions/` | [CONTEXT.md](proptest-regressions/CONTEXT.md): failure seeds that proptest replays |
-| `src/` | [CONTEXT.md](src/CONTEXT.md): document, actor, journal, history, context, DTO mapping, reducers, patches, sandbox merge |
+| `src/` | [CONTEXT.md](src/CONTEXT.md): document, actor, journal, recovery tests, history, context, DTO mapping, reducers, patches, sandbox merge |

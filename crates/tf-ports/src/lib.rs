@@ -4,6 +4,7 @@
 //! (`tf_model::Font`) do.
 
 use std::io;
+use std::path::PathBuf;
 
 mod repository;
 
@@ -23,7 +24,12 @@ pub trait JournalStore: Send {
     /// dropped.
     fn read_all(&self) -> io::Result<Vec<Vec<u8>>>;
 
-    /// Removes every line, durably: the engine starts a new journal after a save.
+    /// A new, empty folder for a copy of the document as it was first opened: a save replaces
+    /// the file the journal starts from. It lasts as long as the lines do, and a second call
+    /// empties it. An error means that the document cannot be recovered once it was saved.
+    fn new_base_folder(&mut self) -> io::Result<PathBuf>;
+
+    /// Removes every line, durably, and then the base folder: nothing is left to recover.
     fn clear(&mut self) -> io::Result<()>;
 }
 

@@ -214,3 +214,95 @@ fn a_new_document_is_packaged_and_bad_paths_are_refused() {
         .unwrap_err();
     assert_eq!(error.code, "E_INVALID_FIELD");
 }
+
+/// `font` with glyph `A` renamed: it keeps its ID, and a load gives it another one.
+fn renamed(font: &Font) -> Font {
+    let font = common::needs_full_save(font);
+    assert!(font.glyphs().id_of("A").is_none());
+    font
+}
+
+#[test]
+fn a_saved_file_is_resumed_with_the_ids_of_the_document() {
+    for kind in ["ufo", "designspace", "typefaced"] {
+        let dir = TempDir::new("repo-resume");
+        let repo = Repository::new(dir.join("work"), Some(dir.join("locks")), "0.1.0");
+        for name in ["Light.ufo", "Bold.ufo"] {
+            copy_dir(&min_ufo(), &dir.join("masters").join(name));
+        }
+        std::fs::write(dir.join("font.designspace"), DESIGNSPACE).unwrap();
+        let (source, path) = match kind {
+            "ufo" => (dir.join("masters/Light.ufo"), dir.join("masters/Light.ufo")),
+            "designspace" => (dir.join("font.designspace"), dir.join("font.designspace")),
+            _ => (dir.join("font.designspace"), dir.join("font.typefaced")),
+        };
+        let loaded = repo.load(text(&source)).unwrap();
+        let font = renamed(&loaded.font);
+        if kind == "typefaced" {
+            let to = Format::Typefaced;
+            let session = repo.save_as(Some(loaded.session), &font, to, text(&path), false);
+            repo.close(session.unwrap());
+        } else {
+            repo.save(loaded.session, &font, false).unwrap();
+        }
+        repo.close(loaded.session);
+        let plain_load = repo.load(text(&path)).unwrap();
+        assert_ne!(
+            plain(&plain_load.font),
+            font,
+            "{kind}: a load gives other IDs"
+        );
+        repo.close(plain_load.session);
+
+        // The session goes on with the document's IDs: an edit is saved where it belongs.
+        let session = repo.resume(text(&path), &font).unwrap();
+        let id = font.glyphs().id_of("space").unwrap();
+        let layer = font.default_layer();
+        let mut glyph = (**font.glyph(id).unwrap()).clone();
+        let mut space = (*glyph.layers[&layer]).clone();
+        space.width = 321.0;
+        glyph.layers.insert(layer, space.into());
+        let mut edited = font.clone();
+        edited.replace_glyph(id, glyph.into()).unwrap();
+        repo.save(session, &edited, false).unwrap();
+        repo.close(session);
+        let back = repo.load(text(&path)).unwrap();
+        repo.close(back.session);
+        let space = back.font.glyphs().id_of("space").unwrap();
+        let space = back.font.glyph(space).unwrap();
+        assert!((space.layers[&back.font.default_layer()].width - 321.0).abs() < f64::EPSILON);
+
+        // The file now holds something else than `font`.
+        let refused = repo.resume(text(&path), &font).unwrap_err();
+        assert_eq!(refused.code, "E_EXTERNAL_CHANGE", "{kind}");
+        let session = repo.resume(text(&path), &edited).unwrap();
+        repo.close(session);
+        let missing = repo.resume(text(&dir.join("no.ufo")), &font).unwrap_err();
+        assert_eq!(missing.code, "E_IO");
+        // No session is left open, so no work folder is either.
+        assert_eq!(std::fs::read_dir(dir.join("work")).unwrap().count(), 0);
+    }
+}
+
+#[test]
+fn a_document_is_not_resumed_on_another_kind_of_project() {
+    let dir = TempDir::new("repo-resume-other");
+    let repo = Repository::new(dir.join("work"), Some(dir.join("locks")), "0.1.0");
+    for name in ["Light.ufo", "Bold.ufo"] {
+        copy_dir(&min_ufo(), &dir.join("masters").join(name));
+    }
+    let designspace = dir.join("font.designspace");
+    std::fs::write(&designspace, DESIGNSPACE).unwrap();
+    let ufo = dir.join("masters/Light.ufo");
+    let one = repo.load(text(&ufo)).unwrap().font;
+    let two = repo.load(text(&designspace)).unwrap().font;
+    for (path, font) in [(&ufo, &two), (&designspace, &one)] {
+        let refused = repo.resume(text(path), font).unwrap_err();
+        assert_eq!(refused.code, "E_EXTERNAL_CHANGE");
+    }
+    // Another axis range is another project, even with the same UFOs.
+    let changed = DESIGNSPACE.replace("maximum=\"900\"", "maximum=\"800\"");
+    std::fs::write(&designspace, changed).unwrap();
+    let refused = repo.resume(text(&designspace), &two).unwrap_err();
+    assert_eq!(refused.code, "E_EXTERNAL_CHANGE");
+}

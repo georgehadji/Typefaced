@@ -1,8 +1,8 @@
 //! The document commands that reach files (M1 Step 13, Appendix A kind E/D): `doc.new` and
 //! `doc.open` create a document ([`crate::Engine::create`]); `doc.save`, `doc.saveAs` and
 //! `doc.close` run on its actor. All of them go through the injected
-//! [`FontRepository`]; none is a reducer or a journal entry: a save starts a new journal
-//! instead (the saved file is the new starting point).
+//! [`FontRepository`]. None is a reducer or is replayed: the journal only notes where the
+//! document was saved ([`crate::journal`]).
 
 use std::sync::Arc;
 
@@ -18,14 +18,21 @@ use crate::map::model_error;
 /// What the actor knows about the document's files.
 pub(crate) struct Files {
     pub repository: Option<Arc<dyn FontRepository>>,
-    /// The repository's session for the document's file; `None` for a new document.
+    /// The repository's session for the document's file; `None` for a new document. While
+    /// `detached` is set it is the session of the file the journal started from: it still
+    /// gives `doc.saveAs` the file names and the files the model does not know.
     pub session: Option<SessionId>,
+    /// Why `doc.save` cannot write to `path` after a recovery, until the next `doc.saveAs`.
+    pub detached: Option<CommandError>,
     /// Where the document was opened from or last saved to.
     pub path: Option<String>,
     /// Opened from a newer format: `doc.save` refuses (`E_READ_ONLY`).
     pub read_only: bool,
     /// The font as last opened or saved; `doc.close` compares the document with it.
     pub saved: Font,
+    /// The journal no longer needs the file at `path`: it starts from a template or has a
+    /// base.
+    pub based: bool,
     /// After `doc.close` every call fails.
     pub closed: bool,
 }
@@ -82,6 +89,23 @@ pub(crate) fn format(format: DocFormat) -> Format {
     }
 }
 
+/// The extension of files in `format`.
+pub(crate) fn extension(format: Format) -> &'static str {
+    match format {
+        Format::Ufo => "ufo",
+        Format::Designspace => "designspace",
+        Format::Typefaced => "typefaced",
+    }
+}
+
+/// The format of the file at `path`, by its extension.
+pub(crate) fn format_of(path: &str) -> Option<Format> {
+    let found = std::path::Path::new(path).extension()?.to_str()?;
+    [Format::Ufo, Format::Designspace, Format::Typefaced]
+        .into_iter()
+        .find(|format| found.eq_ignore_ascii_case(extension(*format)))
+}
+
 /// A repository error as a command error with the same stable code (`E_IO` for a code the
 /// catalog does not know).
 pub(crate) fn port_error(error: PortError) -> CommandError {
@@ -120,10 +144,11 @@ mod tests {
     use tf_commands::command::{
         DocClose, DocNew, DocOpen, DocSave, DocSaveAs, GlyphId, GlyphSetWidth,
     };
-    use tf_ports::Loaded;
+    use tf_ports::{JournalStore, Loaded};
 
     use super::*;
-    use crate::{Engine, ExecCtx, MemoryJournal, Origin};
+    use crate::journal::{Op, Record};
+    use crate::{Engine, EngineEvent, ExecCtx, MemoryJournal, Origin};
 
     /// A repository in memory: path → font.
     #[derive(Default)]
@@ -184,6 +209,13 @@ mod tests {
             Ok(self.session(path))
         }
 
+        fn resume(&self, path: &str, saved: &Font) -> Result<SessionId, PortError> {
+            if self.font(path).as_ref() != Some(saved) {
+                return Err(PortError::new("E_EXTERNAL_CHANGE", path));
+            }
+            Ok(self.session(path))
+        }
+
         fn close(&self, session: SessionId) {
             self.closed.lock().unwrap().push(session);
         }
@@ -238,19 +270,57 @@ mod tests {
             .execute(&cli(), &save_as("a.typefaced", false))
             .unwrap();
         assert_eq!(fake.font("a.typefaced").unwrap(), handle.snapshot().font);
-        // The save starts a new journal that names the saved file.
-        let lines = tf_ports::complete_lines(&journal.bytes())
-            .into_iter()
-            .map(|l| String::from_utf8(l.to_vec()).unwrap())
-            .collect::<Vec<_>>();
-        assert_eq!(lines.len(), 1, "{lines:?}");
-        assert!(lines[0].contains("a.typefaced"), "{lines:?}");
-
-        widen(&handle);
-        let before = journal.bytes().len();
-        assert!(before > lines[0].len() + 1);
         handle.execute(&cli(), &save).unwrap();
-        assert_eq!(journal.bytes().len(), lines[0].len() + 1);
+        // The journal starts from the template, so it goes on without a base.
+        assert!(handle.is_journaled());
+        let notes: Vec<Op> = journal.read_all().unwrap()[1..]
+            .iter()
+            .map(|line| serde_json::from_slice::<Record>(line).unwrap().op)
+            .filter(|op| !matches!(op, Op::Command { .. }))
+            .collect();
+        let saved = Op::Saved {
+            path: "a.typefaced".into(),
+        };
+        assert_eq!(notes, [saved.clone(), saved]);
+    }
+
+    #[test]
+    fn a_save_without_a_base_ends_the_journal() {
+        let fake = Arc::new(Fake::default());
+        let blank = template(DocTemplate::Blank).unwrap();
+        fake.files.lock().unwrap().insert("a.ufo".into(), blank);
+        let open = Command::DocOpen(DocOpen {
+            path: "a.ufo".into(),
+        });
+        let journal = MemoryJournal::new();
+        let handle = engine(&fake)
+            .create(&open, Box::new(journal.clone()))
+            .unwrap()
+            .handle;
+        let events = handle.subscribe().unwrap();
+        widen(&handle);
+        // A refused save leaves the journal as it is.
+        let before = journal.bytes();
+        assert_eq!(
+            code(handle.execute(&cli(), &save_as("a.ufo", false))),
+            ErrorCode::TargetExists
+        );
+        assert!(handle.is_journaled());
+        assert_eq!(journal.bytes(), before);
+        handle.execute(&cli(), &save_as("b.ufo", false)).unwrap();
+        assert!(!handle.is_journaled());
+        assert!(journal.bytes().is_empty());
+        widen(&handle);
+        handle
+            .execute(&cli(), &Command::DocSave(DocSave {}))
+            .unwrap();
+        assert!(journal.bytes().is_empty());
+        drop(handle);
+        let failures = events
+            .iter()
+            .filter(|event| matches!(event, EngineEvent::JournalFailed { .. }))
+            .count();
+        assert_eq!(failures, 1);
     }
 
     #[test]
