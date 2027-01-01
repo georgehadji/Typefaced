@@ -2,8 +2,10 @@
 //! Pure: no I/O. Specs: Adobe TN #5176 (CFF) and TN #5177 (Type 2 charstrings).
 //!
 //! One font, no subroutines, no hints, charset format 0, standard encoding. Points
-//! are rounded to integers with OpenType rounding.
+//! are rounded to integers with OpenType rounding. Charstrings use the shortest
+//! combination of the path operators.
 
+mod charstring;
 mod encode;
 mod outline;
 
@@ -15,7 +17,15 @@ use read_fonts::ps::Sid;
 use encode::{dict_int, dict_int32, dict_real, index};
 
 // DICT operators (TN #5176 Table 9 and Table 23).
+const NOTICE: &[u8] = &[1];
+const FULL_NAME: &[u8] = &[2];
+const FAMILY_NAME: &[u8] = &[3];
+const WEIGHT: &[u8] = &[4];
 const FONT_BBOX: &[u8] = &[5];
+const IS_FIXED_PITCH: &[u8] = &[12, 1];
+const ITALIC_ANGLE: &[u8] = &[12, 2];
+const UNDERLINE_POSITION: &[u8] = &[12, 3];
+const UNDERLINE_THICKNESS: &[u8] = &[12, 4];
 const FONT_MATRIX: &[u8] = &[12, 7];
 const CHARSET: &[u8] = &[15];
 const CHAR_STRINGS: &[u8] = &[17];
@@ -40,13 +50,18 @@ pub enum CffError {
     /// TN #5176 §7: 1–63 printable ASCII characters, none of `[](){}<>/%`.
     #[error("{0:?} is not a valid PostScript font name")]
     InvalidFontName(String),
+    /// The texts of [`FontInfo`] must be printable ASCII (32–126).
+    #[error("the font info text {0:?} has characters outside printable ASCII")]
+    InvalidInfoText(String),
+    #[error("the italic angle is not finite")]
+    InvalidItalicAngle,
     /// The OpenType range is 16–16384.
     #[error("units per em must be 16 to 16384, got {0}")]
     InvalidUnitsPerEm(u16),
     #[error("{0} glyphs: CFF holds at most 65535")]
     TooManyGlyphs(usize),
-    /// Custom glyph names get string IDs 391–64999 (TN #5176 Table 2).
-    #[error("{0} custom glyph names: their string IDs would exceed 64999")]
+    /// Custom glyph names and font info texts get string IDs 391–64999 (TN #5176 Table 2).
+    #[error("{0} custom strings: their string IDs would exceed 64999")]
     TooManyStrings(usize),
     #[error("the table is too large for CFF offsets")]
     IndexTooLarge,
@@ -101,6 +116,54 @@ pub fn bounds(path: &BezPath) -> Result<Option<Bounds>, OutlineError> {
     outline::subpaths(path).map(|subpaths| outline::bounds(&subpaths))
 }
 
+/// The FontInfo part of the Top DICT (TN #5176 Table 9). An application reads the same
+/// values from `name`, `post` and `OS/2`; these are for programs that read only the CFF.
+///
+/// The default holds the defaults of the specification. A key at its default is not written.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FontInfo {
+    /// The trademark or copyright notice.
+    pub notice: Option<String>,
+    pub full_name: Option<String>,
+    pub family_name: Option<String>,
+    pub weight: Option<String>,
+    /// Degrees counter-clockwise from the vertical: negative when leaning right.
+    pub italic_angle: f64,
+    /// The middle of the underline, in font units.
+    pub underline_position: i16,
+    pub underline_thickness: i16,
+    pub is_fixed_pitch: bool,
+}
+
+impl Default for FontInfo {
+    fn default() -> Self {
+        Self {
+            notice: None,
+            full_name: None,
+            family_name: None,
+            weight: None,
+            italic_angle: 0.0,
+            underline_position: -100,
+            underline_thickness: 50,
+            is_fixed_pitch: false,
+        }
+    }
+}
+
+impl FontInfo {
+    /// The texts with their Top DICT operators.
+    fn texts(&self) -> impl Iterator<Item = (&str, &'static [u8])> {
+        [
+            (&self.notice, NOTICE),
+            (&self.full_name, FULL_NAME),
+            (&self.family_name, FAMILY_NAME),
+            (&self.weight, WEIGHT),
+        ]
+        .into_iter()
+        .filter_map(|(text, operator)| Some((text.as_deref()?, operator)))
+    }
+}
+
 /// Builds a CFF table for one font from glyphs in glyph order.
 ///
 /// ```text
@@ -113,6 +176,7 @@ pub fn bounds(path: &BezPath) -> Result<Option<Bounds>, OutlineError> {
 pub struct CffBuilder {
     font_name: String,
     units_per_em: u16,
+    info: FontInfo,
     glyphs: Vec<Glyph>,
 }
 
@@ -129,8 +193,16 @@ impl CffBuilder {
         Self {
             font_name: font_name.into(),
             units_per_em,
+            info: FontInfo::default(),
             glyphs: Vec::new(),
         }
+    }
+
+    /// Sets the FontInfo values of the Top DICT.
+    #[must_use]
+    pub fn info(mut self, info: FontInfo) -> Self {
+        self.info = info;
+        self
     }
 
     /// Adds the next glyph. The first must be `.notdef`. Every subpath of `path` is
@@ -157,7 +229,10 @@ impl CffBuilder {
         if self.glyphs.first().map(|g| g.name.as_str()) != Some(".notdef") {
             return Err(CffError::NotdefNotFirst);
         }
-        let strings = Strings::assign(&self.glyphs)?;
+        if !self.info.italic_angle.is_finite() {
+            return Err(CffError::InvalidItalicAngle);
+        }
+        let strings = Strings::assign(&self.glyphs, &self.info)?;
         let width = most_common_advance(&self.glyphs);
         let mut charstrings = Vec::with_capacity(self.glyphs.len());
         let mut bbox: Option<Bounds> = None;
@@ -172,7 +247,7 @@ impl CffBuilder {
             }
             let delta =
                 (glyph.advance != width).then(|| i64::from(glyph.advance) - i64::from(width));
-            charstrings.push(outline::charstring(&subpaths, delta).map_err(error)?);
+            charstrings.push(charstring::charstring(&subpaths, delta).map_err(error)?);
         }
         let mut private = Vec::new();
         dict_int(&mut private, i32::from(width));
@@ -182,6 +257,7 @@ impl CffBuilder {
         Layout {
             font_name: &self.font_name,
             units_per_em: self.units_per_em,
+            info: &self.info,
             bbox,
             strings: &strings,
             charstrings: &charstrings,
@@ -217,22 +293,40 @@ fn most_common_advance(glyphs: &[Glyph]) -> u16 {
         .map_or(0, |(advance, _)| advance)
 }
 
-/// Glyph-name string IDs: standard strings keep their SID (0–390), other names go in
-/// the String INDEX from SID 391 on.
+/// String IDs: standard strings keep their SID (0–390), other glyph names and then the
+/// font info texts go in the String INDEX from SID 391 on.
 struct Strings {
     /// The SID of every glyph, in glyph order.
     sids: Vec<u16>,
+    /// The font info texts: SID and Top DICT operator.
+    info: Vec<(u16, &'static [u8])>,
     custom: Vec<Vec<u8>>,
 }
 
 impl Strings {
-    fn assign(glyphs: &[Glyph]) -> Result<Self, CffError> {
-        let standard: HashMap<&[u8], u16> = (0..=u16::MAX)
-            .map_while(|sid| Sid::new(sid).resolve_standard().ok().map(|s| (s, sid)))
+    fn assign(glyphs: &[Glyph], info: &FontInfo) -> Result<Self, CffError> {
+        // Every string seen so far that has a SID; the standard ones to begin with.
+        let mut known: HashMap<Vec<u8>, u16> = (0..=u16::MAX)
+            .map_while(|sid| {
+                let string = Sid::new(sid).resolve_standard().ok()?;
+                Some((string.to_vec(), sid))
+            })
             .collect();
-        let first_custom = standard.len();
-        let mut seen = HashSet::new();
+        let first_custom = known.len();
         let mut custom = Vec::new();
+        let mut sid_of = |string: &[u8]| {
+            if let Some(&sid) = known.get(string) {
+                return Ok(sid);
+            }
+            custom.push(string.to_vec());
+            let sid = u16::try_from(first_custom + custom.len() - 1)
+                .ok()
+                .filter(|&sid| sid <= MAX_SID)
+                .ok_or(CffError::TooManyStrings(custom.len()))?;
+            known.insert(string.to_vec(), sid);
+            Ok(sid)
+        };
+        let mut seen = HashSet::new();
         let mut sids = Vec::with_capacity(glyphs.len());
         for glyph in glyphs {
             let name = glyph.name.as_bytes();
@@ -242,20 +336,20 @@ impl Strings {
             if !seen.insert(name) {
                 return Err(CffError::DuplicateGlyphName(glyph.name.clone()));
             }
-            let sid = match standard.get(name) {
-                Some(&sid) => usize::from(sid),
-                None => {
-                    custom.push(name.to_vec());
-                    first_custom + custom.len() - 1
-                }
-            };
-            let sid = u16::try_from(sid)
-                .ok()
-                .filter(|&sid| sid <= MAX_SID)
-                .ok_or(CffError::TooManyStrings(custom.len()))?;
-            sids.push(sid);
+            sids.push(sid_of(name)?);
         }
-        Ok(Self { sids, custom })
+        let mut info_sids = Vec::new();
+        for (text, operator) in info.texts() {
+            if !text.bytes().all(|b| (b' '..=b'~').contains(&b)) {
+                return Err(CffError::InvalidInfoText(text.to_owned()));
+            }
+            info_sids.push((sid_of(text.as_bytes())?, operator));
+        }
+        Ok(Self {
+            sids,
+            info: info_sids,
+            custom,
+        })
     }
 }
 
@@ -264,6 +358,7 @@ impl Strings {
 struct Layout<'a> {
     font_name: &'a str,
     units_per_em: u16,
+    info: &'a FontInfo,
     bbox: Option<Bounds>,
     strings: &'a Strings,
     charstrings: &'a [Vec<u8>],
@@ -320,6 +415,27 @@ impl Layout<'_> {
 
     fn top_dict(&self, offsets: &Offsets) -> Result<Vec<u8>, CffError> {
         let mut dict = Vec::new();
+        for &(sid, operator) in &self.strings.info {
+            dict_int(&mut dict, i32::from(sid));
+            dict.extend(operator);
+        }
+        let (info, default) = (self.info, FontInfo::default());
+        if info.is_fixed_pitch {
+            dict_int(&mut dict, 1);
+            dict.extend(IS_FIXED_PITCH);
+        }
+        if info.italic_angle != default.italic_angle {
+            dict_real(&mut dict, info.italic_angle);
+            dict.extend(ITALIC_ANGLE);
+        }
+        if info.underline_position != default.underline_position {
+            dict_int(&mut dict, i32::from(info.underline_position));
+            dict.extend(UNDERLINE_POSITION);
+        }
+        if info.underline_thickness != default.underline_thickness {
+            dict_int(&mut dict, i32::from(info.underline_thickness));
+            dict.extend(UNDERLINE_THICKNESS);
+        }
         if let Some(b) = self.bbox {
             for v in [b.x_min, b.y_min, b.x_max, b.y_max] {
                 dict_int(&mut dict, v);

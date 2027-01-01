@@ -59,4 +59,22 @@ Validated by Step 7 — Spike 2 ([report](../spikes/spike-2-cff.md)), with `tf-c
 - **Build vs reuse:** build (see *Decision*).
 - **Speed:** `compile_to_otf` takes about 0.78 s for 591 glyphs on a release build without fat LTO (about 1.3 s per 1,000 glyphs; budget 3 s, §10.4).
 
-Known gaps: no subroutinisation, no hints, one charstring operator per segment (OTFs about 40% larger than the TTFs), no Top DICT FontInfo keys, no `vmtx`, `.ufo` sources only. The report lists them as follow-ups.
+Known gaps at the time: no subroutinisation, no hints, one charstring operator per segment (OTFs about 40% larger than the TTFs), no Top DICT FontInfo keys, no `vmtx`, `.ufo` sources only. The report lists them as follow-ups.
+
+## Amendment (2027-01-01, M2 Step 9)
+
+- **Merged operators.** The charstring encoder uses the combination of path operators that takes the fewest bytes. Outlines read back unchanged: 0 of 591 glyphs differ in each Inria Sans style from the fonts written before.
+- **FontInfo.** The Top DICT repeats `Notice` (trademark, else copyright), `FullName`, `FamilyName`, `Weight` (from `usWeightClass`), `ItalicAngle`, the underline metrics and `isFixedPitch`.
+- **Sizes in bytes** (fontc 3.0.0; whole font files):
+
+| Inria Sans | TTF | OTF before | OTF now | Now against TTF |
+|---|---|---|---|---|
+| Regular | 59,748 | 83,564 | 70,636 | +18% |
+| Italic | 61,464 | 83,216 | 75,720 | +23% |
+| Bold | 58,604 | 83,356 | 70,484 | +20% |
+| Bold Italic | 60,720 | 83,252 | 75,784 | +25% |
+| Light | 58,980 | 82,980 | 69,996 | +19% |
+| Light Italic | 60,648 | 82,584 | 75,068 | +24% |
+
+- OpenType Sanitizer 9.2.0 and `ttx` (fontTools 4.69.1) accept all six and the fixture.
+- Still open: subroutines, hints, `vmtx`, sources other than `.ufo`.

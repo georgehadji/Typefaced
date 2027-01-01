@@ -27,7 +27,7 @@ pub(crate) fn dict_int32(out: &mut Vec<u8>, value: i32) {
 /// Appends a DICT real (prefix 30): the decimal digits as nibbles, `a` for the point,
 /// `e` for the minus sign, `f` to end, padded with `f` to a whole byte.
 ///
-/// `value` must be finite: the only caller passes `1 / unitsPerEm`.
+/// `value` must be finite: the callers pass `1 / unitsPerEm` and a checked italic angle.
 pub(crate) fn dict_real(out: &mut Vec<u8>, value: f64) {
     // Display gives the shortest decimal that reads back to the same f64, and never
     // uses an exponent. "0.5" is written ".5", as in TN #5176.
@@ -63,6 +63,15 @@ pub(crate) fn charstring_int(out: &mut Vec<u8>, value: i64) -> Result<(), i64> {
         out.extend(value.to_be_bytes());
     }
     Ok(())
+}
+
+/// How many bytes [`charstring_int`] writes for a value it accepts.
+pub(crate) fn charstring_int_len(value: i64) -> usize {
+    match value.unsigned_abs() {
+        0..=107 => 1,
+        108..=1131 => 2,
+        _ => 3,
+    }
 }
 
 /// The 1- and 2-byte integer forms, common to DICTs and charstrings. Returns `false`
@@ -190,6 +199,19 @@ mod tests {
         assert_eq!(charstring(1131), [250, 0xff]);
         assert_eq!(charstring(1132), [28, 0x04, 0x6c]);
         assert_eq!(charstring(32767), [28, 0x7f, 0xff]);
+    }
+
+    #[test]
+    fn the_length_of_a_charstring_integer_is_known_before_writing() {
+        for value in [
+            0, 107, 108, 1131, 1132, 32767, -107, -108, -1131, -1132, -32768,
+        ] {
+            assert_eq!(
+                charstring_int_len(value),
+                charstring(value).len(),
+                "{value}"
+            );
+        }
     }
 
     #[test]
