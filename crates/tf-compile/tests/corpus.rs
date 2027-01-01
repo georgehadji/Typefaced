@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use skrifa::raw::TableProvider;
 use skrifa::{FontRef, MetadataProvider, Tag};
-use tf_compile::{CompileError, compile_to_ttf};
+use tf_compile::{CompileError, CompileOptions, compile_to_ttf, compile_to_ttf_with};
 
 fn corpus(relative: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -50,13 +50,36 @@ fn every_style_of_the_static_family_compiles() {
 
 #[test]
 #[ignore = "needs corpus: cargo xtask corpus fetch"]
-fn the_variable_family_fails_on_its_per_master_feature_files() {
+fn the_variable_family_is_refused_for_the_feature_files_it_lacks() {
+    // They lie above the designspace's folder, next to the italic family: the corpus holds
+    // only the upright one.
     let designspace = corpus("source-sans-upright/SourceSans3VF-Upright.designspace");
 
     let err = compile_to_ttf(&designspace).unwrap_err();
 
-    assert!(matches!(err, CompileError::Fontc(_)), "{err}");
-    assert!(format!("{err:?}").contains("NonIdenticalFea"), "{err:?}");
+    let CompileError::Preflight(findings) = err else {
+        panic!("{err}");
+    };
+    // One file is missing for two of the three masters, another for all three.
+    assert_eq!(findings.len(), 5, "{findings:#?}");
+    for finding in findings {
+        assert!(finding.problem.contains("cannot be found"), "{finding}");
+    }
+}
+
+#[test]
+#[ignore = "needs corpus: cargo xtask corpus fetch"]
+fn a_master_compiled_alone_needs_its_family_folder_as_the_shared_folder() {
+    let family = corpus("fontc-testdata/fea_include_resolve");
+    let master = family.join("sub/Bold.ufo");
+
+    let err = compile_to_ttf(&master).unwrap_err();
+    assert!(matches!(err, CompileError::Preflight(_)), "{err}");
+
+    let options = CompileOptions {
+        shared_features: Some(family),
+    };
+    compile_to_ttf_with(&master, &options).unwrap();
 }
 
 /// Copies `from` into `to`, leaving out every `features.fea`.

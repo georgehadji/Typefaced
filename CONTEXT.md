@@ -34,7 +34,7 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | Full architecture and roadmap | `docs/implementation-plan.md` |
 | Current work and what is left | `plans/` (status table) |
 | IPC command types | `crates/tf-commands/src/lib.rs` (`AppInfo`) → `packages/bindings/src/index.ts`; the command catalog (not exported in M1): `crates/tf-commands/src/command.rs`, `query.rs`, `registry.rs` |
-| Compiling a UFO or designspace to TTF, or a UFO to OTF | `crates/tf-compile/src/lib.rs` |
+| Compiling a UFO or designspace to TTF, or a UFO to OTF | `crates/tf-compile/src/lib.rs` (checks first: `preflight/`) |
 | Writing a `CFF ` table from cubic outlines | `crates/tf-cff/src/lib.rs` |
 | Tauri command registration | `apps/desktop/src-tauri/src/lib.rs` |
 | AI egress: API key storage, request policy, streaming proxy | `crates/tf-ai-host/src/` → `apps/desktop/src-tauri/src/ai.rs` |
@@ -90,8 +90,9 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `crates/tf-commands/src/snapshots/` | [CONTEXT.md](crates/tf-commands/src/snapshots/CONTEXT.md) | insta snapshots of the command and query schemas |
 | `crates/tf-compile/` | [CONTEXT.md](crates/tf-compile/CONTEXT.md) | Font compiler crate (adapter layer): UFO and designspace to TTF through fontc; TTF to OTF |
 | `crates/tf-compile/src/` | [CONTEXT.md](crates/tf-compile/src/CONTEXT.md) | Compile functions, OTF transplant, source outline reader, error type |
+| `crates/tf-compile/src/preflight/` | [CONTEXT.md](crates/tf-compile/src/preflight/CONTEXT.md) | Checks before a compile: components, numbers, includes |
 | `crates/tf-compile/examples/` | [CONTEXT.md](crates/tf-compile/examples/CONTEXT.md) | Timing programs for Spikes 1 and 2 |
-| `crates/tf-compile/tests/` | [CONTEXT.md](crates/tf-compile/tests/CONTEXT.md) | Fixture, corpus, designspace 5 and OTF tests |
+| `crates/tf-compile/tests/` | [CONTEXT.md](crates/tf-compile/tests/CONTEXT.md) | Fixture, preflight, corpus, designspace 5 and OTF tests |
 | `crates/tf-compile/tests/data/` | [CONTEXT.md](crates/tf-compile/tests/data/CONTEXT.md) | Input files for the tests |
 | `crates/tf-engine/` | [CONTEXT.md](crates/tf-engine/CONTEXT.md) | Document engine crate (application layer): reducers, history, transactions, sandboxes, the document actor and its journal |
 | `crates/tf-engine/benches/` | [CONTEXT.md](crates/tf-engine/benches/CONTEXT.md) | Commit gate and memory budgets |
@@ -327,6 +328,13 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── baseline.rs
 │   │   │   └── compile.rs
 │   │   ├── src/
+│   │   │   ├── preflight/
+│   │   │   │   ├── components.rs
+│   │   │   │   ├── graph.rs
+│   │   │   │   ├── includes.rs
+│   │   │   │   ├── mod.rs
+│   │   │   │   ├── numbers.rs
+│   │   │   │   └── project.rs
 │   │   │   ├── lib.rs
 │   │   │   ├── otf.rs
 │   │   │   └── source.rs
@@ -335,7 +343,8 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── compile_fixture.rs
 │   │   │   ├── corpus.rs
 │   │   │   ├── designspace_v5.rs
-│   │   │   └── otf.rs
+│   │   │   ├── otf.rs
+│   │   │   └── preflight.rs
 │   │   └── Cargo.toml
 │   ├── tf-engine/
 │   │   ├── benches/

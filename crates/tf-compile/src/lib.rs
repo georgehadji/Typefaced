@@ -4,6 +4,7 @@
 //! `FontCompiler` port comes in M2.
 
 mod otf;
+mod preflight;
 mod source;
 
 use std::any::Any;
@@ -13,6 +14,7 @@ use std::path::{Path, PathBuf};
 use fontc::{Input, Options};
 
 pub use otf::ttf_to_otf;
+pub use preflight::Finding;
 pub use source::SourceOutlines;
 
 /// Why a compile failed.
@@ -21,6 +23,10 @@ pub enum CompileError {
     /// The path is not a `.ufo` or `.designspace` source.
     #[error("unsupported source '{}': expected a .ufo or .designspace", .0.display())]
     UnsupportedSource(PathBuf),
+    /// The source has problems that would crash fontc or make it write another font than the
+    /// source describes: all of them, each with a fix. fontc did not run.
+    #[error("{}", preflight::summary(.0))]
+    Preflight(Vec<Finding>),
     /// fontc could not read or compile the source.
     #[error(transparent)]
     Fontc(#[from] fontc::Error),
@@ -55,14 +61,35 @@ pub enum CompileError {
     Write(#[from] write_fonts::BuilderError),
 }
 
+/// Choices for a compile; the defaults are the strict ones.
+#[derive(Clone, Debug, Default)]
+pub struct CompileOptions {
+    /// A folder outside the project whose files the feature code may include, such as the one
+    /// that holds the files an upright and an italic family share. Without it, feature code can
+    /// only include files from the folder that holds the source. Set it only to a folder the
+    /// user picked: a downloaded font must not choose what it reads.
+    pub shared_features: Option<PathBuf>,
+}
+
+/// [`compile_to_ttf_with`] the default options.
+pub fn compile_to_ttf(source: &Path) -> Result<Vec<u8>, CompileError> {
+    compile_to_ttf_with(source, &CompileOptions::default())
+}
+
 /// Compiles a `.ufo` or `.designspace` source (extension in any case) to TrueType bytes,
 /// static or variable, with fontc's default options (the same flags as its command line
 /// without arguments; unlike the command line, nothing is written to disk).
 ///
+/// The source is checked first ([`CompileError::Preflight`]): components, numbers and feature
+/// files. Open it through `tf-io` before, which refuses files that no parser can read safely.
+///
 /// This call blocks and uses several threads: async callers must run it on a blocking
 /// thread. The default panic hook still prints a caught panic to stderr, and a stack
 /// overflow or an abort cannot be caught.
-pub fn compile_to_ttf(source: &Path) -> Result<Vec<u8>, CompileError> {
+pub fn compile_to_ttf_with(
+    source: &Path,
+    options: &CompileOptions,
+) -> Result<Vec<u8>, CompileError> {
     let is_supported = source
         .extension()
         .and_then(|ext| ext.to_str())
@@ -72,13 +99,21 @@ pub fn compile_to_ttf(source: &Path) -> Result<Vec<u8>, CompileError> {
     if !is_supported {
         return Err(CompileError::UnsupportedSource(source.to_path_buf()));
     }
-    capture_panic(|| compile(source))
+    capture_panic(|| compile(source, options))
 }
 
-/// Compiles a `.ufo` to a CFF-based OTF: fontc's TTF with its outlines replaced by
-/// the UFO's cubic outlines (see [`ttf_to_otf`]). A `.designspace` is rejected: it
-/// compiles to a variable font, which ships as TTF (ADR-0007).
+/// [`compile_to_otf_with`] the default options.
 pub fn compile_to_otf(source: &Path) -> Result<Vec<u8>, CompileError> {
+    compile_to_otf_with(source, &CompileOptions::default())
+}
+
+/// Compiles a `.ufo` to a CFF-based OTF: fontc's TTF (with the same checks first) with its
+/// outlines replaced by the UFO's cubic outlines (see [`ttf_to_otf`]). A `.designspace` is
+/// rejected: it compiles to a variable font, which ships as TTF (ADR-0007).
+pub fn compile_to_otf_with(
+    source: &Path,
+    options: &CompileOptions,
+) -> Result<Vec<u8>, CompileError> {
     let is_ufo = source
         .extension()
         .and_then(|ext| ext.to_str())
@@ -89,7 +124,7 @@ pub fn compile_to_otf(source: &Path) -> Result<Vec<u8>, CompileError> {
             source.display()
         )));
     }
-    let ttf = compile_to_ttf(source)?;
+    let ttf = compile_to_ttf_with(source, options)?;
     ttf_to_otf(&ttf, &SourceOutlines::from_ufo(source)?)
 }
 
@@ -104,8 +139,14 @@ fn capture_panic<T>(
         .unwrap_or_else(|payload| Err(CompileError::Panicked(panic_message(payload.as_ref()))))
 }
 
-fn compile(source: &Path) -> Result<Vec<u8>, CompileError> {
-    let source = Input::new(source)?.create_source()?;
+fn compile(source: &Path, options: &CompileOptions) -> Result<Vec<u8>, CompileError> {
+    // Refuses a path that is not there or not a font source.
+    let input = Input::new(source)?;
+    let findings = preflight::check(source, options.shared_features.as_deref());
+    if !findings.is_empty() {
+        return Err(CompileError::Preflight(findings));
+    }
+    let source = input.create_source()?;
     Ok(fontc::generate_font(source, Options::default())?)
 }
 

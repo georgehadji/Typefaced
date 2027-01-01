@@ -4522,11 +4522,13 @@ dependencies = [
 name = "tf-compile"
 version = "0.1.0"
 dependencies = [
+ "fea-rs",
  "fontc",
  "kurbo",
  "norad",
  "skrifa",
  "tf-cff",
+ "tf-model",
  "thiserror 2.0.21",
  "write-fonts",
 ]
