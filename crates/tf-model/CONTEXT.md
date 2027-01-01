@@ -3,7 +3,7 @@
 Crate `tf-model`, layer `domain`: the domain model of a font project (implementation plan
 §5.1) on persistent `imbl` collections (ADR-0003, ADR-0017). Pure: no I/O, no serde. The
 crate-level rustdoc in `src/lib.rs` holds the inventory table that says where every norad
-0.18.4 field lives (the contract for `tf-io`). Up: [crates/CONTEXT.md](../CONTEXT.md).
+0.19.2 field lives (the contract for `tf-io`). Up: [crates/CONTEXT.md](../CONTEXT.md).
 
 | File | What it does |
 |---|---|

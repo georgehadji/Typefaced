@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::{
     ContourError, Designspace, Dimension, FontInfo, GlyphId, GlyphLayer, Guideline, Identifier,
     LayerId, LibDict, LibValue, Line, ModelError, Name, OBJECT_LIBS_KEY, ObjectOwner, Point,
-    PointKind, Source, SourceId, Transform, ValueError, keys,
+    PointKind, Source, SourceId, SubsetValue, Transform, ValueError, keys,
 };
 
 /// Checks that XML 1.0 can hold `text` (its `Char` rule). UFO files are XML: with any other
@@ -130,31 +130,55 @@ pub(crate) fn check_designspace(designspace: &Designspace) -> Result<(), ModelEr
             reason,
         }
     };
-    let all = |values: &[Option<f32>]| {
+    let all = |values: &[Option<f64>]| {
         let mut values = values.iter().flatten();
-        values.try_for_each(|value| check_finite(f64::from(*value)))
+        values.try_for_each(|value| check_finite(*value))
     };
     let location = |location: &[Dimension]| {
         let mut dimensions = location.iter();
         dimensions.try_for_each(|d| all(&[d.uservalue, d.xvalue, d.yvalue]))
     };
     let name = |name: &Option<String>| name.clone().unwrap_or_default();
-    all(&[Some(designspace.format)]).map_err(at("the format".into()))?;
+    all(&[Some(f64::from(designspace.format))]).map_err(at("the format".into()))?;
     for axis in &designspace.axes {
         let points = axis.map.iter().flatten();
         let values = axis.values.iter().flatten().copied();
-        let numbers: Vec<Option<f32>> = points
+        let numbers: Vec<Option<f64>> = points
             .flat_map(|point| [point.input, point.output])
             .chain(values)
             .chain([axis.default])
             .map(Some)
             .chain([axis.minimum, axis.maximum])
+            .chain(axis.axis_labels.iter().flat_map(|label| {
+                let range = [label.user_minimum, label.user_maximum];
+                [Some(label.user_value), label.linked_user_value]
+                    .into_iter()
+                    .chain(range)
+            }))
             .collect();
         all(&numbers).map_err(at(format!("axis {}", axis.name)))?;
     }
     for mapping in designspace.axis_mappings.iter().flat_map(|m| &m.mappings) {
         location(&mapping.input).map_err(at("a mapping".into()))?;
         location(&mapping.output).map_err(at("a mapping".into()))?;
+    }
+    for label in &designspace.location_labels {
+        location(&label.location).map_err(at(format!("label {}", label.name)))?;
+    }
+    for font in &designspace.variable_fonts {
+        let place = format!("variable font {}", font.name);
+        for subset in &font.axis_subsets {
+            let numbers = match subset.value {
+                SubsetValue::Range {
+                    minimum,
+                    default,
+                    maximum,
+                } => [minimum, default, maximum],
+                SubsetValue::Discrete(value) => [Some(value), None, None],
+            };
+            all(&numbers).map_err(at(place.clone()))?;
+        }
+        check_lib_numbers(&font.lib).map_err(at(place))?;
     }
     for rule in &designspace.rules.rules {
         let conditions = rule.condition_sets.iter().flat_map(|set| &set.conditions);
@@ -286,7 +310,7 @@ fn objects(data: &GlyphLayer) -> impl Iterator<Item = Object<'_>> {
         .chain(data.guidelines.iter().map(|g| (&g.identifier, &g.lib)))
 }
 
-/// Checks a contour's point sequence against the UFO rules, as norad 0.18.4 does on load:
+/// Checks a contour's point sequence against the UFO rules, as norad 0.19.2 does on load:
 /// `move` only first; no `line` after an off-curve; at most two off-curves before a `curve`
 /// (any number before a `qcurve`); in a closed contour trailing off-curves wrap around to the
 /// start; an open contour cannot end with off-curves. Also refused: empty contours and smooth

@@ -1,6 +1,6 @@
 # crates/tf-io/
 
-Crate `tf-io`, layer `adapter`: the anti-corruption layer between norad 0.18.4 and
+Crate `tf-io`, layer `adapter`: the anti-corruption layer between norad 0.19.2 and
 `tf-model` for UFO folders (implementation plan §5.17, ADR-0005). norad types never leave
 it. It checks untrusted UFOs before norad parses them, maps them to the model following the
 inventory table in `tf-model`'s crate docs, keeps the loaded `norad::Font` as a shadow so

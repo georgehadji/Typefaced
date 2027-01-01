@@ -24,13 +24,13 @@ linesweeper = "=0.4.0"
 # Each member chooses its own norad features (tf-compile: `kurbo`). tf-io (M1 Step 9) needs
 # `object-libs` to give an object a lib (`replace_lib`); it pulls `uuid` (`v4`), whose
 # licence `cargo deny check` must accept in that step.
-norad = { version = "=0.18.4", default-features = false }
+norad = { version = "=0.19.2", default-features = false }
 # tf-io parses `layercontents.plist` and `contents.plist` itself before norad (M1 Step 9);
-# the version norad 0.18.4 already uses.
+# the version norad already uses.
 plist = "1"
 proptest = "1"
 # tf-io checks the nesting of every XML file before norad or plist parses it. The version
-# plist already uses; norad still has 0.38, which two advisories cover (`deny.toml`).
+# both of them use, so all three read a file the same way.
 quick-xml = { version = "0.42", default-features = false }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }

@@ -62,7 +62,7 @@ pub fn corpus() -> Result<Vec<Case>, String> {
     Ok(cases)
 }
 
-/// Every glyph with contours in `tests/fixtures/min.ufo`. norad 0.18.4 rejects the XML
+/// Every glyph with contours in `tests/fixtures/min.ufo`. norad 0.19.2 rejects the XML
 /// comments these files carry, so each glyph is parsed with its comments stripped.
 pub fn fixtures() -> Result<Vec<Case>, String> {
     let ufo = tests_dir().join("fixtures/min.ufo");

@@ -1,4 +1,4 @@
-//! Validated names and identifiers, with the same rules as norad 0.18.4, so converting the
+//! Validated names and identifiers, with the same rules as norad 0.19.2, so converting the
 //! model to norad never fails on a name.
 
 use std::borrow::Borrow;

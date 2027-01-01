@@ -237,6 +237,7 @@ fn build_font(
                 filename: format!("master{}.ufo", id.0),
                 source: id,
                 layer: None,
+                localised_family_names: Vec::new(),
                 location: Vec::new(),
             })
             .collect();

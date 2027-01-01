@@ -1109,6 +1109,7 @@ mod tests {
             filename: format!("m{source}.ufo"),
             source: SourceId(source),
             layer: None,
+            localised_family_names: Vec::new(),
             location: Vec::new(),
         };
         theirs

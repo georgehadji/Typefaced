@@ -1,4 +1,4 @@
-//! Pure conversions between norad 0.18.4 and `tf-model`, following the inventory table in
+//! Pure conversions between norad 0.19.2 and `tf-model`, following the inventory table in
 //! `tf-model`'s crate docs. No I/O: [`font_from_norad`] reads a loaded `norad::Font` (or
 //! [`source_from_norad`] and [`glyphs_from_norad`] one source of a designspace),
 //! [`apply_to_norad`] writes one source into its session's shadow `norad::Font` (gate G10), and
@@ -14,11 +14,12 @@ use std::sync::Arc;
 
 use norad::designspace as ds;
 use tf_model::{
-    Anchor, Axis, AxisMapping, AxisMappingEntry, AxisMappings, Color, Component, Condition,
-    ConditionSet, Contour, Designspace, Dimension, FileStore, Font, FontInfo, Glyph, GlyphLayer,
-    Groups, Guideline, Identifier, Image, Instance, Kerning, LayerId, LibDict, LibValue, Line,
-    LocalizedString, Master, Name, Point, PointKind, Rule, RuleProcessing, Rules, Source, SourceId,
-    SourceLayer, Substitution, Transform, keys,
+    Anchor, Axis, AxisLabel, AxisMapping, AxisMappingEntry, AxisMappings, AxisSubset, Color,
+    Component, Condition, ConditionSet, Contour, Designspace, Dimension, FileStore, Font, FontInfo,
+    Glyph, GlyphLayer, Groups, Guideline, Identifier, Image, Instance, Kerning, LayerId, LibDict,
+    LibValue, Line, LocalizedString, LocationLabel, Master, Name, Point, PointKind, Rule,
+    RuleProcessing, Rules, Source, SourceId, SourceLayer, SubsetValue, Substitution, Transform,
+    VariableFont, keys,
 };
 
 /// A value one side cannot hold. The message names the place (file, glyph, key).
@@ -804,6 +805,7 @@ pub(crate) fn designspace_from_norad(
 ) -> Result<Designspace> {
     Ok(Designspace {
         format: doc.format,
+        elided_fallback_name: doc.elided_fallback_name.clone(),
         axes: doc.axes.iter().map(axis_from).collect(),
         axis_mappings: doc.axis_mappings.as_ref().map(|m| AxisMappings {
             description: m.description.clone(),
@@ -817,6 +819,17 @@ pub(crate) fn designspace_from_norad(
                 })
                 .collect(),
         }),
+        location_labels: doc
+            .location_labels
+            .iter()
+            .map(|l| LocationLabel {
+                name: l.name.clone(),
+                elidable: l.elidable,
+                older_sibling: l.older_sibling,
+                label_names: strings_from(&l.label_names),
+                location: l.location.iter().map(dimension_from).collect(),
+            })
+            .collect(),
         rules: Rules {
             processing: match doc.rules.processing {
                 ds::RuleProcessing::First => RuleProcessing::First,
@@ -859,6 +872,18 @@ pub(crate) fn designspace_from_norad(
                 .collect::<Result<_>>()?,
         },
         masters,
+        variable_fonts: doc
+            .variable_fonts
+            .iter()
+            .map(|f| {
+                Ok(VariableFont {
+                    name: f.name.clone(),
+                    filename: f.filename.clone(),
+                    axis_subsets: f.axis_subsets.iter().map(subset_from).collect(),
+                    lib: within("variable font lib", lib_from_plist(&f.lib))?,
+                })
+            })
+            .collect::<Result<_>>()?,
         instances: doc
             .instances
             .iter()
@@ -871,6 +896,15 @@ pub(crate) fn designspace_from_norad(
                     postscriptfontname: i.postscriptfontname.clone(),
                     stylemapfamilyname: i.stylemapfamilyname.clone(),
                     stylemapstylename: i.stylemapstylename.clone(),
+                    location_label: i.location_label.clone(),
+                    localised_style_names: strings_from(&i.localised_style_names),
+                    localised_family_names: strings_from(&i.localised_family_names),
+                    localised_style_map_style_names: strings_from(
+                        &i.localised_style_map_style_names,
+                    ),
+                    localised_style_map_family_names: strings_from(
+                        &i.localised_style_map_family_names,
+                    ),
                     location: i.location.iter().map(dimension_from).collect(),
                     lib: within("instance lib", lib_from_plist(&i.lib))?,
                 })
@@ -888,6 +922,7 @@ pub(crate) fn designspace_to_norad(
 ) -> Result<ds::DesignSpaceDocument> {
     Ok(ds::DesignSpaceDocument {
         format: designspace.format,
+        elided_fallback_name: designspace.elided_fallback_name.clone(),
         axes: designspace.axes.iter().map(axis_to).collect(),
         axis_mappings: designspace
             .axis_mappings
@@ -904,6 +939,17 @@ pub(crate) fn designspace_to_norad(
                     })
                     .collect(),
             }),
+        location_labels: designspace
+            .location_labels
+            .iter()
+            .map(|l| ds::LocationLabel {
+                name: l.name.clone(),
+                elidable: l.elidable,
+                older_sibling: l.older_sibling,
+                label_names: strings_to(&l.label_names),
+                location: l.location.iter().map(dimension_to).collect(),
+            })
+            .collect(),
         rules: ds::Rules {
             processing: match designspace.rules.processing {
                 RuleProcessing::First => ds::RuleProcessing::First,
@@ -955,7 +1001,20 @@ pub(crate) fn designspace_to_norad(
                     name: m.name.clone(),
                     filename: m.filename.clone(),
                     layer: layer_name(m)?,
+                    localised_family_names: strings_to(&m.localised_family_names),
                     location: m.location.iter().map(dimension_to).collect(),
+                })
+            })
+            .collect::<Result<_>>()?,
+        variable_fonts: designspace
+            .variable_fonts
+            .iter()
+            .map(|f| {
+                Ok(ds::VariableFont {
+                    name: f.name.clone(),
+                    filename: f.filename.clone(),
+                    axis_subsets: f.axis_subsets.iter().map(subset_to).collect(),
+                    lib: within("variable font lib", lib_to_plist(&f.lib))?,
                 })
             })
             .collect::<Result<_>>()?,
@@ -971,6 +1030,13 @@ pub(crate) fn designspace_to_norad(
                     postscriptfontname: i.postscriptfontname.clone(),
                     stylemapfamilyname: i.stylemapfamilyname.clone(),
                     stylemapstylename: i.stylemapstylename.clone(),
+                    location_label: i.location_label.clone(),
+                    localised_style_names: strings_to(&i.localised_style_names),
+                    localised_family_names: strings_to(&i.localised_family_names),
+                    localised_style_map_style_names: strings_to(&i.localised_style_map_style_names),
+                    localised_style_map_family_names: strings_to(
+                        &i.localised_style_map_family_names,
+                    ),
                     location: i.location.iter().map(dimension_to).collect(),
                     lib: within("instance lib", lib_to_plist(&i.lib))?,
                 })
@@ -997,12 +1063,20 @@ fn axis_from(a: &ds::Axis) -> Axis {
                 })
                 .collect()
         }),
-        label_names: a
-            .label_names
+        label_names: strings_from(&a.label_names),
+        axis_ordering: a.axis_ordering,
+        axis_labels: a
+            .axis_labels
             .iter()
-            .map(|l| LocalizedString {
-                language: l.language.clone(),
-                string: l.string.clone(),
+            .map(|l| AxisLabel {
+                name: l.name.clone(),
+                user_value: l.user_value,
+                user_minimum: l.user_minimum,
+                user_maximum: l.user_maximum,
+                elidable: l.elidable,
+                older_sibling: l.older_sibling,
+                linked_user_value: l.linked_user_value,
+                label_names: strings_from(&l.label_names),
             })
             .collect(),
     }
@@ -1025,14 +1099,74 @@ fn axis_to(a: &Axis) -> ds::Axis {
                 })
                 .collect()
         }),
-        label_names: a
-            .label_names
+        label_names: strings_to(&a.label_names),
+        axis_ordering: a.axis_ordering,
+        axis_labels: a
+            .axis_labels
             .iter()
-            .map(|l| ds::LocalizedString {
-                language: l.language.clone(),
-                string: l.string.clone(),
+            .map(|l| ds::AxisLabel {
+                name: l.name.clone(),
+                user_value: l.user_value,
+                user_minimum: l.user_minimum,
+                user_maximum: l.user_maximum,
+                elidable: l.elidable,
+                older_sibling: l.older_sibling,
+                linked_user_value: l.linked_user_value,
+                label_names: strings_to(&l.label_names),
             })
             .collect(),
+    }
+}
+
+pub(crate) fn strings_from(strings: &[ds::LocalizedString]) -> Vec<LocalizedString> {
+    let strings = strings.iter().map(|l| LocalizedString {
+        language: l.language.clone(),
+        string: l.string.clone(),
+    });
+    strings.collect()
+}
+
+fn strings_to(strings: &[LocalizedString]) -> Vec<ds::LocalizedString> {
+    let strings = strings.iter().map(|l| ds::LocalizedString {
+        language: l.language.clone(),
+        string: l.string.clone(),
+    });
+    strings.collect()
+}
+
+fn subset_from(subset: &ds::AxisSubset) -> AxisSubset {
+    AxisSubset {
+        name: subset.name.clone(),
+        value: match subset.value {
+            ds::SubsetValue::Range {
+                minimum,
+                default,
+                maximum,
+            } => SubsetValue::Range {
+                minimum,
+                default,
+                maximum,
+            },
+            ds::SubsetValue::Discrete(value) => SubsetValue::Discrete(value),
+        },
+    }
+}
+
+fn subset_to(subset: &AxisSubset) -> ds::AxisSubset {
+    ds::AxisSubset {
+        name: subset.name.clone(),
+        value: match subset.value {
+            SubsetValue::Range {
+                minimum,
+                default,
+                maximum,
+            } => ds::SubsetValue::Range {
+                minimum,
+                default,
+                maximum,
+            },
+            SubsetValue::Discrete(value) => ds::SubsetValue::Discrete(value),
+        },
     }
 }
 
