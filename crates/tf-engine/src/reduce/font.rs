@@ -427,12 +427,14 @@ pub(super) fn set_kerning_group(
     })
 }
 
-/// `features.setCode`: the source's `features.fea` text, verbatim. Control characters are
-/// refused as in the XML files: no feature syntax has them.
+/// `features.setCode`: the source's `features.fea` text, with line feeds as line ends, as the
+/// saved file will hold it. Control characters are refused as in the XML files: no feature
+/// syntax has them.
 pub(super) fn set_features(state: &DocState, p: &FeaturesSetCode) -> Result<Reduced, CommandError> {
     edit_source(state, p.source, |id, source, touched| {
-        if *source.features != *p.text {
-            source.features = Arc::from(map::text("the feature code", &p.text)?);
+        let text = tf_model::line_feeds(&p.text);
+        if *source.features != *text {
+            source.features = Arc::from(map::text("the feature code", &text)?);
             touched.insert(Touched::Features(id));
         }
         Ok(())
@@ -1008,6 +1010,15 @@ mod tests {
         );
         let next = DocState::new(reduced.state.font.clone(), Revision(0));
         assert!(set_features(&next, &p).unwrap().touched.is_empty());
+        // As the saved file will hold it, and so no change the second time.
+        let windows = FeaturesSetCode {
+            source: Some(Sid(1)),
+            text: "# a\r\n# b\r\n".into(),
+        };
+        let reduced = set_features(&next, &windows).unwrap();
+        assert_eq!(&*source(&reduced, 1).features, "# a\n# b\n");
+        let next = DocState::new(reduced.state.font.clone(), Revision(0));
+        assert!(set_features(&next, &windows).unwrap().touched.is_empty());
         for character in FORBIDDEN {
             let text = format!("# {character}");
             let p = FeaturesSetCode { source: None, text };
