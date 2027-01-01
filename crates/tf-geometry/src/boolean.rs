@@ -11,7 +11,7 @@ use std::fmt;
 
 use kurbo::BezPath;
 
-/// Why an engine refused its input.
+/// Why an engine returned no outline.
 ///
 /// Non-exhaustive: an engine may gain a reason to refuse input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,6 +23,8 @@ pub enum BooleanError {
     OpenContour,
     /// A coordinate is finite but larger than the engine handles reliably.
     OutOfRange,
+    /// The engine found no result that matches its input.
+    Unreliable,
 }
 
 impl fmt::Display for BooleanError {
@@ -31,11 +33,32 @@ impl fmt::Display for BooleanError {
             Self::NonFinite => "a coordinate is NaN or infinite",
             Self::OpenContour => "a contour is not closed",
             Self::OutOfRange => "a coordinate is too large for the engine",
+            Self::Unreliable => "the shapes could not be combined reliably",
         })
     }
 }
 
 impl std::error::Error for BooleanError {}
+
+/// A boolean operation on two outlines `a` and `b`. Removing the overlaps of an outline is
+/// its union with an empty one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BooleanOp {
+    Union,
+    Intersection,
+    Difference,
+}
+
+impl BooleanOp {
+    /// Whether the result fills a point, given whether `a` and `b` fill it.
+    pub fn fills(self, in_a: bool, in_b: bool) -> bool {
+        match self {
+            Self::Union => in_a || in_b,
+            Self::Intersection => in_a && in_b,
+            Self::Difference => in_a && !in_b,
+        }
+    }
+}
 
 /// Boolean operations on outlines under the non-zero fill rule.
 ///
@@ -58,7 +81,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn errors_say_what_is_wrong_with_the_input() {
+    fn errors_say_what_is_wrong() {
         assert_eq!(
             BooleanError::NonFinite.to_string(),
             "a coordinate is NaN or infinite"
@@ -71,5 +94,20 @@ mod tests {
             BooleanError::OutOfRange.to_string(),
             "a coordinate is too large for the engine"
         );
+        assert_eq!(
+            BooleanError::Unreliable.to_string(),
+            "the shapes could not be combined reliably"
+        );
+    }
+
+    #[test]
+    fn operations_fill_what_their_names_say() {
+        let table = |op: BooleanOp| {
+            [(false, false), (true, false), (false, true), (true, true)]
+                .map(|(a, b)| op.fills(a, b))
+        };
+        assert_eq!(table(BooleanOp::Union), [false, true, true, true]);
+        assert_eq!(table(BooleanOp::Intersection), [false, false, false, true]);
+        assert_eq!(table(BooleanOp::Difference), [false, true, false, false]);
     }
 }

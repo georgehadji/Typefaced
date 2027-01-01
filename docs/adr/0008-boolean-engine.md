@@ -49,3 +49,26 @@ Enforcement and triggers to revisit:
 - **Regression corpus** in `crates/tf-boolean/tests/` (cases and oracle ported from Spike 5 into `tests/common/`): 29 synthetic and 4 fixture cases run in every `cargo test`; the 548 Source Sans cases are an ignored test. Thin features are now checked locally: each sliver is measured inside its own bounding box at a 1e-6 flattening tolerance (it must be covered, or for the gap stay empty). Result on 2026-10-15: 581 cases, 0 crashes, 0 errors, 0 failing; worst area error 0.00165% (`tiny-circles-200`), 0.00126% on Source Sans (ExtraLight `Phi`); all four slivers survive. Every output must also have no clockwise-filled area, so a global direction flip fails. The debris filter is also checked at ten times the case size. Property tests compare union, intersection and difference with exact references built from the inputs (integer coordinates, counters, clockwise input), all areas measured on one scanline frame; a debris threshold of 150 unit² or reversed output makes them fail.
 - **Upgrade check** (rerun on every linesweeper upgrade): `cargo xtask corpus fetch`, then `cargo test -p tf-boolean --locked` and `cargo test -p tf-boolean --locked -- --ignored --nocapture`. Timings: `cargo bench -p tf-boolean`.
 - **linesweeper 0.5.0 exists and is not adopted.** Adopting it means changing the pin and passing the upgrade check above.
+
+## Amendment (2027-01-01): a changed copy of linesweeper, and every result is checked
+
+linesweeper 0.4.0 returns a wrong outline for some outlines that cross themselves, and never ends on a few. The 581 regression cases have none of them. Of 7,200 small random shapes, 534 came back wrong and 1 never ended. 0.5.0 has the same faults.
+
+- **A changed copy.** `vendor/linesweeper` is 0.4.0 with four fixes of about 60 lines: two for wrong results, two that turn an endless loop into an error. Its `CONTEXT.md` lists them. `[patch.crates-io]` puts it in place of the published crate. Of 24,000 random shapes, none comes back wrong now, and linesweeper's own 59 tests pass. Of 1,743 results on the 581 cases (remove overlap, intersection and difference), 1,741 are the same number for number, and 2 (`dzcurl`) differ by less than 0.00001 unit. The copy goes when a release has the fixes.
+- **Every result is checked.** Callers use `Checked<Linesweeper>`. `boolean_deviation` in `tf-geometry` cuts the input and the result with 256 scanlines and measures how far from an input edge they disagree. It needs no engine, so a fault of the engine cannot hide from it. Up to 0.1 unit is accepted.
+- **Two more tries.** When a result does not match, the same input is tried with x and y swapped, then with every segment cut into quarters. If nothing matches, the caller gets `BooleanError::Unreliable`, never a wrong outline. Of 1,200,000 random shapes, 35 needed a second try, 2 of them because linesweeper panicked; swapping x and y solved all 35.
+- **The same result everywhere.** No threads and no clock decide which try wins, so a command that uses a boolean stays deterministic (ADR-0003).
+
+Number of scanlines, on 10,000 results of the unchanged library of which 1,612 were wrong by more than half a unit:
+
+| Scanlines | Found | Found, of the 985 wrong by more than 5 units |
+|---|---|---|
+| 16 | 1,523 | 960 |
+| 32 | 1,589 | 979 |
+| 64 | 1,602 | 985 |
+| 128 | 1,609 | 985 |
+| **256** | **1,612** | **985** |
+
+Cost: on the 581 cases, remove overlap takes 0.15 ms per outline on average and its check another 0.09 ms (release build, Linux).
+
+Not seen by the check: differences thinner than 0.2 unit, and those that fall between two scanlines.

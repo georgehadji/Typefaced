@@ -13,8 +13,10 @@
 use kurbo::{CubicBez, Line, ParamCurveNearest, PathSeg, Point, QuadBez};
 
 pub mod boolean;
+mod deviation;
 
-pub use boolean::{BooleanEngine, BooleanError};
+pub use boolean::{BooleanEngine, BooleanError, BooleanOp};
+pub use deviation::boolean_deviation;
 
 /// Point flags: the low two bits are the point type, bit 2 marks a smooth point, bit 3 an
 /// open contour.

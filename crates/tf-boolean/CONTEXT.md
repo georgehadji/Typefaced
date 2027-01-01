@@ -1,7 +1,8 @@
 # crates/tf-boolean/
 
 Crate `tf-boolean`, layer `adapter`: the `BooleanEngine` port of `tf-geometry` on
-linesweeper, pinned `=0.4.0` (ADR-0008). It also holds the regression corpus that every
+linesweeper 0.4.0 with local fixes (`vendor/linesweeper`, ADR-0008), and the check of every
+result. It also holds the regression corpus that every
 linesweeper upgrade reruns: the 581 cases of Spike 5, checked against an
 engine-independent scanline oracle. Up: [crates/CONTEXT.md](../CONTEXT.md).
 
@@ -17,5 +18,6 @@ engine-independent scanline oracle. Up: [crates/CONTEXT.md](../CONTEXT.md).
 
 Upgrade check (ADR-0008): `cargo xtask corpus fetch`, then
 `cargo test -p tf-boolean --locked` (33 cases) and
-`cargo test -p tf-boolean --locked -- --ignored --nocapture` (548 cases). Each run prints one
-summary line per group: cases, crashes, errors, failing cases, worst area error.
+`cargo test -p tf-boolean --locked --release -- --ignored --nocapture` (548 cases, and 20,000
+random outlines). The regression runs print one summary line per group: cases, crashes, errors,
+failing cases, worst area error.

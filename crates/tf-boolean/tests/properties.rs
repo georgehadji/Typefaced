@@ -19,8 +19,11 @@ use common::cases::{circle, join, polygon, rect};
 use common::oracle;
 use kurbo::BezPath;
 use proptest::prelude::*;
-use tf_boolean::Linesweeper;
+use tf_boolean::{Checked, Linesweeper};
 use tf_geometry::BooleanEngine;
+
+/// The engine as the app uses it.
+const ENGINE: Checked<Linesweeper> = Checked(Linesweeper);
 
 /// A rectangle with integer corners, as in a drawn font outline.
 fn int_rect() -> impl Strategy<Value = (i32, i32, i32, i32)> {
@@ -126,9 +129,9 @@ proptest! {
         // dropped or added primitive is always above it.
         let tolerance = 1e-4 * area_ab + 2.0;
         let fail = |e: tf_geometry::BooleanError| TestCaseError::fail(e.to_string());
-        let union = Linesweeper.union(&a_in, &b_in).map_err(fail)?;
-        let inter = Linesweeper.intersection(&a_in, &b_in).map_err(fail)?;
-        let diff = Linesweeper.difference(&a_in, &b_in).map_err(fail)?;
+        let union = ENGINE.union(&a_in, &b_in).map_err(fail)?;
+        let inter = ENGINE.intersection(&a_in, &b_in).map_err(fail)?;
+        let diff = ENGINE.difference(&a_in, &b_in).map_err(fail)?;
 
         let e = xor(&a_or_b, &union);
         prop_assert!(e <= tolerance, "union differs from a ∪ b by {e}");

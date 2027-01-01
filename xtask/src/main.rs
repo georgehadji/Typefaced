@@ -155,10 +155,14 @@ fn run_coverage() -> Result<(), String> {
             gate.crates.join(", ")
         );
         let min = gate.min_lines_percent.to_string();
-        let mut args = vec!["llvm-cov", "report", "--fail-under-lines", &min];
-        if let Some(regex) = &gate.ignore_filename_regex {
-            args.extend(["--ignore-filename-regex", regex]);
-        }
+        let args = [
+            "llvm-cov",
+            "report",
+            "--fail-under-lines",
+            &min,
+            "--ignore-filename-regex",
+            &gate.ignore_filename_regex,
+        ];
         if cargo(&args).is_err() {
             failed.push(gate.label);
         }

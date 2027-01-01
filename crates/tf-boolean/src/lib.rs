@@ -1,10 +1,18 @@
-//! The `BooleanEngine` port of `tf-geometry` on linesweeper `=0.4.0` (ADR-0008).
+//! The `BooleanEngine` port of `tf-geometry` on linesweeper 0.4.0 with local fixes
+//! (`vendor/linesweeper`, ADR-0008).
 //!
-//! Every operation is one `linesweeper::binary_op` call under the non-zero fill rule;
+//! Callers use [`Checked`]`<`[`Linesweeper`]`>`, which compares every result with its input.
+//! In [`Linesweeper`] itself every operation is one `linesweeper::binary_op` call under the non-zero fill rule;
 //! remove-overlap is the union of a path with an empty path, the call Spike 5 measured
 //! and fontc #2070 uses. Input with a coordinate that is not finite, or larger than
 //! [`MAX_COORDINATE`], is refused first. The output then goes through a debris filter that
 //! drops contours below [`DEBRIS_AREA`].
+
+mod checked;
+
+pub use checked::Checked;
+
+use std::panic::catch_unwind;
 
 use kurbo::{BezPath, PathEl, Shape};
 use linesweeper::{BinaryOp, FillRule};
@@ -27,7 +35,7 @@ pub const DEBRIS_AREA: f64 = 1e-6;
 /// finite, and a huge finite coordinate can still overflow to infinity inside the sweep.
 pub const MAX_COORDINATE: f64 = 1e7;
 
-/// The linesweeper engine.
+/// The linesweeper engine, whose results are not checked: use [`Checked`] around it.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Linesweeper;
 
@@ -57,11 +65,16 @@ fn run(a: &BezPath, b: &BezPath, op: BinaryOp) -> Result<BezPath, BooleanError> 
     // inside it; what a release build does with it is not specified.
     check_input(a)?;
     check_input(b)?;
-    let contours = linesweeper::binary_op(a, b, FillRule::NonZero, op).map_err(|e| match e {
-        // Defensive: `check_input` already refuses what these two report.
-        linesweeper::Error::Infinity | linesweeper::Error::NaN => BooleanError::NonFinite,
-        linesweeper::Error::NonClosedPath(_) => BooleanError::OpenContour,
-    })?;
+    // linesweeper still panics on a few shapes (2 of 1,200,000 random ones, 2027-01-01). Both
+    // inputs are only read, so nothing is left half changed.
+    let contours = catch_unwind(|| linesweeper::binary_op(a, b, FillRule::NonZero, op))
+        .map_err(|_| BooleanError::Unreliable)?
+        .map_err(|e| match e {
+            // Defensive: `check_input` already refuses what these two report.
+            linesweeper::Error::Infinity | linesweeper::Error::NaN => BooleanError::NonFinite,
+            linesweeper::Error::NonClosedPath(_) => BooleanError::OpenContour,
+            linesweeper::Error::Endless => BooleanError::Unreliable,
+        })?;
     Ok(contours
         .contours()
         .filter(|c| c.path.area().abs() >= DEBRIS_AREA)

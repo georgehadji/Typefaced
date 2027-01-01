@@ -47,7 +47,7 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | Loading and saving a designspace project (masters, sparse layers, kept file bytes) | `crates/tf-io/src/designspace.rs` → `ufo.rs`; conversions in `mapping.rs` |
 | Opening and saving documents (`doc.new`, `doc.open`, `doc.save`, `doc.saveAs`, `doc.close`) | `crates/tf-engine/src/engine.rs` (`Engine::create`, the actor) → `files.rs`; the port in `crates/tf-ports/src/repository.rs`; the adapter in `crates/tf-io/src/repository.rs` |
 | The command line (`typefaced info`, `convert`) | `crates/tf-cli/src/main.rs` |
-| Boolean operations (remove overlap, union, intersection, difference) | `crates/tf-geometry/src/boolean.rs` (port) → `crates/tf-boolean/src/lib.rs` (linesweeper) |
+| Boolean operations (remove overlap, union, intersection, difference) | `crates/tf-geometry/src/boolean.rs` (port) → `crates/tf-boolean/src/checked.rs` (checks every result) → `lib.rs` (linesweeper, a changed copy in `vendor/linesweeper/`) |
 | Geometry kernel (hit testing, point edits) | `crates/tf-geometry/src/lib.rs` → `crates/tf-wasm/src/lib.rs` → `packages/geometry-wasm` |
 | UI code | `apps/desktop/src/` |
 | Repository gates (layering, licenses, coverage, corpus) | `xtask/src/` |
@@ -137,6 +137,11 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `tests/` | [CONTEXT.md](tests/CONTEXT.md) | Shared test data |
 | `tests/corpus/` | [CONTEXT.md](tests/corpus/CONTEXT.md) | Pinned, downloaded font corpus |
 | `tests/fixtures/` | [CONTEXT.md](tests/fixtures/CONTEXT.md) | Small committed fonts; also covers `min.ufo/` |
+| `vendor/` | [CONTEXT.md](vendor/CONTEXT.md) | Changed copies of third-party crates, outside the workspace |
+| `vendor/linesweeper/` | [CONTEXT.md](vendor/linesweeper/CONTEXT.md) | linesweeper 0.4.0 with four fixes: what changed and why |
+| `vendor/linesweeper/src/` | [CONTEXT.md](vendor/linesweeper/src/CONTEXT.md) | The library: entry points, topology, output positions |
+| `vendor/linesweeper/src/curve/` | [CONTEXT.md](vendor/linesweeper/src/curve/CONTEXT.md) | Order of two curves |
+| `vendor/linesweeper/src/sweep/` | [CONTEXT.md](vendor/linesweeper/src/sweep/CONTEXT.md) | The sweep line |
 | `xtask/` | [CONTEXT.md](xtask/CONTEXT.md) | Repository task runner crate (tool layer) |
 | `xtask/src/` | [CONTEXT.md](xtask/src/CONTEXT.md) | Gate implementations |
 
@@ -253,12 +258,15 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   └── Cargo.toml
 │   ├── tf-boolean/
 │   │   ├── benches/ops.rs
-│   │   ├── src/lib.rs
+│   │   ├── src/
+│   │   │   ├── checked.rs
+│   │   │   └── lib.rs
 │   │   ├── tests/
 │   │   │   ├── common/
 │   │   │   │   ├── cases.rs
 │   │   │   │   ├── mod.rs
 │   │   │   │   └── oracle.rs
+│   │   │   ├── checked.rs
 │   │   │   ├── properties.proptest-regressions
 │   │   │   ├── properties.rs
 │   │   │   └── regression.rs
@@ -377,6 +385,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   ├── benches/hit_test.rs
 │   │   ├── src/
 │   │   │   ├── boolean.rs
+│   │   │   ├── deviation.rs
 │   │   │   └── lib.rs
 │   │   └── Cargo.toml
 │   ├── tf-io/
@@ -533,6 +542,34 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │       ├── fontinfo.plist
 │       ├── layercontents.plist
 │       └── metainfo.plist
+├── vendor/linesweeper/
+│   ├── src/
+│   │   ├── curve/
+│   │   │   ├── line.rs
+│   │   │   ├── mod.rs
+│   │   │   ├── split_quad.rs
+│   │   │   └── transverse.rs
+│   │   ├── sweep/
+│   │   │   ├── mod.rs
+│   │   │   ├── output_event.rs
+│   │   │   ├── range.rs
+│   │   │   └── sweep_line.rs
+│   │   ├── arbitrary.rs
+│   │   ├── generators.rs
+│   │   ├── geom.rs
+│   │   ├── lib.rs
+│   │   ├── num.rs
+│   │   ├── order.rs
+│   │   ├── perturbation.rs
+│   │   ├── position.rs
+│   │   ├── segments.rs
+│   │   ├── topology.rs
+│   │   ├── treevec.rs
+│   │   └── typed_vec.rs
+│   ├── Cargo.toml
+│   ├── LICENSE-APACHE
+│   ├── LICENSE-MIT
+│   └── README.md
 ├── xtask/
 │   ├── src/
 │   │   ├── context.rs

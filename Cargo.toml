@@ -2,6 +2,8 @@
 resolver = "3"
 # Spikes are separate workspaces (see plans/), so they are not listed here.
 members = ["crates/*", "apps/desktop/src-tauri", "xtask"]
+# Changed copies of third-party crates: not ours to format, lint or cover.
+exclude = ["vendor"]
 
 [workspace.package]
 edition = "2024"
@@ -42,6 +44,10 @@ thiserror = "2"
 uuid = "1"
 # The `.typefaced` package (M1 Step 11): tf-io turns on the deflate backend only.
 zip = { version = "=9.0.5", default-features = false }
+
+# linesweeper with four fixes that no release has (ADR-0008, `vendor/linesweeper/CONTEXT.md`).
+[patch.crates-io]
+linesweeper = { path = "vendor/linesweeper" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
