@@ -4,8 +4,8 @@
 //!
 //! Load: the archive is untrusted (§5.17, §11.1). Every entry name is checked
 //! ([`check_relative_path`]: no root, drive, `..`, backslash, colon, trailing dot or space,
-//! device name), names may not collide ignoring case, symlink entries are refused, and the
-//! entry count, the total size and each entry's compression ratio are limited on the bytes
+//! device name), names have a maximum length and depth and may not collide ignoring case,
+//! symlink entries are refused, and the entry count, the total size and each entry's compression ratio are limited on the bytes
 //! actually read, never on the sizes the headers claim. The project entries are extracted
 //! one by one by this module into a work folder the caller gives (never
 //! `ZipArchive::extract`), then loaded by [`load_ufo`] or [`load_designspace`]; `assets/` and
@@ -17,6 +17,7 @@
 //! except already-compressed files, which are stored), so saving an unchanged project gives
 //! the same bytes.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
@@ -32,13 +33,18 @@ use crate::atomic::{self, AtomicFile};
 use crate::designspace::{DesignspaceSession, load_designspace, save_designspace};
 use crate::error::chain;
 use crate::incremental::{self, Stamp};
-use crate::limits::check_relative_path;
+use crate::limits::{MAX_DEPTH, check_relative_path};
 use crate::ufo::{UfoSession, load_ufo, save_ufo};
 
 /// The `formatVersion` this build writes.
 pub const FORMAT_VERSION: u32 = 1;
 /// Maximum number of entries in a package.
 pub const MAX_PACKAGE_ENTRIES: u64 = 100_000;
+/// Maximum length of an entry name in bytes.
+pub const MAX_ENTRY_NAME_BYTES: u64 = 1_024;
+/// Maximum number of parts of an entry name: a UFO may be [`MAX_DEPTH`] deep, and it lies in
+/// `masters/<name>.ufo/`.
+pub const MAX_ENTRY_NAME_DEPTH: u64 = MAX_DEPTH + 2;
 /// Maximum total uncompressed size of a package's entries.
 pub const MAX_PACKAGE_BYTES: u64 = 1 << 30;
 /// Maximum ratio of an entry's uncompressed to compressed size.
@@ -325,7 +331,8 @@ pub fn save_package(
 }
 
 /// Applies the load rules to what a save is about to write, so a save never produces a
-/// package that `load_package` refuses: the layout, case collisions, the count and the total.
+/// package that `load_package` refuses: the name limits, the layout, case collisions, the
+/// count and the total.
 /// (The ratio is handled by [`write_atomic`].)
 fn check_entries(entries: &BTreeMap<String, Content>) -> Result<(), String> {
     let count = u64::try_from(entries.len()).unwrap_or(u64::MAX);
@@ -337,6 +344,9 @@ fn check_entries(entries: &BTreeMap<String, Content>) -> Result<(), String> {
     let mut names = Names::default();
     let mut total = 0_u64;
     for (name, content) in entries {
+        if let Err((what, actual, limit)) = check_name_size(name) {
+            return Err(format!("{what} is {actual}, over the limit of {limit}"));
+        }
         check_relative_path(name).map_err(|r| format!("{name:?}: {r}"))?;
         check_layout(name, false).map_err(|m| format!("{name:?}: {m}"))?;
         names
@@ -522,6 +532,13 @@ fn extract<R: Read + Seek>(
             .name()
             .map_err(|e| invalid(path, format!("entry {index}: {}", chain(&e))))?
             .into_owned();
+        // Before any message that quotes the name.
+        check_name_size(&raw).map_err(|(what, actual, limit)| IoError::LimitExceeded {
+            path: path.to_path_buf(),
+            what,
+            actual,
+            limit,
+        })?;
         let bad = |message: String| invalid(path, format!("entry {raw:?}: {message}"));
         let outside = |reason: &str| IoError::PathOutsideProject {
             path: path.to_path_buf(),
@@ -609,6 +626,30 @@ fn is_kept(name: &str) -> bool {
         .is_some_and(|top| KEPT.contains(&top))
 }
 
+/// Checks the length and depth of an entry name; the error is what is over its limit, the
+/// value and the limit.
+fn check_name_size(name: &str) -> Result<(), (&'static str, u64, u64)> {
+    let size = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+    let bytes = size(name.len());
+    if bytes > MAX_ENTRY_NAME_BYTES {
+        return Err((
+            "the length of an entry name in bytes",
+            bytes,
+            MAX_ENTRY_NAME_BYTES,
+        ));
+    }
+    // A folder entry ends in `/`.
+    let depth = size(name.trim_end_matches('/').split('/').count());
+    if depth > MAX_ENTRY_NAME_DEPTH {
+        return Err((
+            "the folder depth of an entry name",
+            depth,
+            MAX_ENTRY_NAME_DEPTH,
+        ));
+    }
+    Ok(())
+}
+
 /// The G5 layout: `manifest.json` and `font.designspace` files, and everything else under
 /// `masters/`, `assets/` or `ai/`. A save sibling name where a save makes them (the top level
 /// and directly under `masters/`) is refused: the UFO load would treat it as an interrupted
@@ -637,32 +678,59 @@ fn check_layout(name: &str, is_dir: bool) -> Result<(), String> {
     }
 }
 
-/// Entry names and the folders they imply, by their lowercase form: two spellings of one
-/// path would be one file on Windows and macOS.
+/// Entry names and the folders they imply, compared ignoring case: two spellings of one path
+/// would be one file on Windows and macOS.
+///
+/// A tree with one node per part of a path, so its size follows the length of the names. The
+/// key is the parent's id and the part in lower case.
 #[derive(Default)]
-struct Names(BTreeMap<String, (String, bool)>);
+struct Names(BTreeMap<(usize, String), NameNode>);
+
+struct NameNode {
+    /// The top level is 0.
+    id: usize,
+    /// The part as it was first spelled, when that is not its lower case.
+    spelled: Option<Box<str>>,
+    is_dir: bool,
+}
 
 impl Names {
     fn add(&mut self, name: &str, is_dir: bool) -> Result<(), String> {
-        let parts: Vec<&str> = name.split('/').collect();
-        let mut prefix = String::new();
-        for (i, part) in parts.iter().enumerate() {
-            if i > 0 {
-                prefix.push('/');
-            }
-            prefix.push_str(part);
-            let last = i + 1 == parts.len();
-            let dir = !last || is_dir;
-            match self.0.get(&prefix.to_lowercase()) {
-                Some((seen, seen_dir)) if *seen != prefix || *seen_dir != dir => {
-                    return Err(format!("collides with {seen:?}"));
+        let mut parent = 0;
+        let mut rest = Some(name);
+        while let Some(path) = rest {
+            let (part, after) = match path.split_once('/') {
+                Some((part, after)) => (part, Some(after)),
+                None => (path, None),
+            };
+            let dir = after.is_some() || is_dir;
+            let next = self.0.len() + 1;
+            let lower = part.to_lowercase();
+            match self.0.entry((parent, lower)) {
+                Entry::Vacant(slot) => {
+                    let spelled = (*slot.key().1 != *part).then(|| part.into());
+                    slot.insert(NameNode {
+                        id: next,
+                        spelled,
+                        is_dir: dir,
+                    });
+                    parent = next;
                 }
-                Some(_) if last && !dir => return Err("appears twice".into()),
-                Some(_) => {}
-                None => {
-                    self.0.insert(prefix.to_lowercase(), (prefix.clone(), dir));
+                Entry::Occupied(slot) => {
+                    let node = slot.get();
+                    let seen = node.spelled.as_deref().unwrap_or(&slot.key().1);
+                    if seen != part || node.is_dir != dir {
+                        // Every part before this one is spelled as it was first.
+                        let folder = &name[..name.len() - path.len()];
+                        return Err(format!("collides with {:?}", format!("{folder}{seen}")));
+                    }
+                    if after.is_none() && !dir {
+                        return Err("appears twice".into());
+                    }
+                    parent = node.id;
                 }
             }
+            rest = after;
         }
         Ok(())
     }
@@ -703,6 +771,8 @@ fn invalid(path: &Path, message: String) -> IoError {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     const ID: &str = "0b6f2c4e-7d2a-4b8e-9f3c-1a2b3c4d5e6f";
@@ -803,6 +873,90 @@ mod tests {
                 matches!(&result, Err(e) if e.code() == "E_PACKAGE_INVALID"),
                 "{a} {b}: {result:?}"
             );
+        }
+    }
+
+    /// The rule [`Names`] must follow, written plainly: a map from the lower case of every
+    /// leading part of every name to its spelling. Its size grows with the square of a name's
+    /// length.
+    #[derive(Default)]
+    struct Prefixes(BTreeMap<String, (String, bool)>);
+
+    impl Prefixes {
+        fn add(&mut self, name: &str, is_dir: bool) -> Result<(), String> {
+            let parts: Vec<&str> = name.split('/').collect();
+            let mut prefix = String::new();
+            for (i, part) in parts.iter().enumerate() {
+                if i > 0 {
+                    prefix.push('/');
+                }
+                prefix.push_str(part);
+                let last = i + 1 == parts.len();
+                let dir = !last || is_dir;
+                match self.0.get(&prefix.to_lowercase()) {
+                    Some((seen, seen_dir)) if *seen != prefix || *seen_dir != dir => {
+                        return Err(format!("collides with {seen:?}"));
+                    }
+                    Some(_) if last && !dir => return Err("appears twice".into()),
+                    Some(_) => {}
+                    None => {
+                        self.0.insert(prefix.to_lowercase(), (prefix.clone(), dir));
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+
+    proptest! {
+        // Few letters, so that names often meet. `Σ` has two lower-case forms: `ς` ends a word.
+        #[test]
+        fn the_tree_of_names_answers_as_the_map_of_prefixes_does(
+            names in proptest::collection::vec(("[aAbΣσ]{1,2}(/[aAbΣσ]{1,2}){0,3}", any::<bool>()), 1..12)
+        ) {
+            let (mut tree, mut map) = (Names::default(), Prefixes::default());
+            for (name, is_dir) in &names {
+                let expected = map.add(name, *is_dir);
+                prop_assert_eq!(tree.add(name, *is_dir), expected.clone(), "{} in {:?}", name, names);
+                // A load or save stops at the first error.
+                if expected.is_err() {
+                    break;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn long_and_deep_names_are_refused() {
+        let package = |name: &str| archive(&[(MANIFEST, &good_manifest()), (name, b"x")]);
+        let parts = |n: u64| vec!["a"; usize::try_from(n).unwrap()].join("/");
+        let longest = usize::try_from(MAX_ENTRY_NAME_BYTES).unwrap() - "assets/".len();
+        for fits in [
+            format!("assets/{}", "x".repeat(longest)),
+            format!("assets/{}", parts(MAX_ENTRY_NAME_DEPTH - 1)),
+        ] {
+            // The load then fails later, on the missing UFO.
+            let result = load(&package(&fits), PACKAGE_LIMITS);
+            assert_refused(result, "E_PACKAGE_INVALID", "not in the package");
+            assert_eq!(check_name_size(&fits), Ok(()));
+        }
+        for (name, needle) in [
+            (format!("assets/{}", "x".repeat(longest + 1)), "length"),
+            (format!("assets/{}", "a/".repeat(longest)), "length"),
+            (
+                format!("assets/{}", parts(MAX_ENTRY_NAME_DEPTH)),
+                "folder depth",
+            ),
+        ] {
+            let error = load(&package(&name), PACKAGE_LIMITS).unwrap_err();
+            assert_eq!(error.code(), "E_LIMIT_EXCEEDED", "{needle}");
+            // The message does not repeat the name.
+            assert!(error.to_string().len() < 300, "{needle}");
+            assert!(error.to_string().contains(needle), "{error}");
+            // A save applies the same rule.
+            let content = Content::Bytes(Arc::from(&b"x"[..]));
+            let message = check_entries(&BTreeMap::from([(name, content)])).unwrap_err();
+            assert!(message.contains(needle), "{message}");
         }
     }
 

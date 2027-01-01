@@ -33,7 +33,7 @@
 //! | `Layer::color`, `Layer::lib` | [`SourceLayer::color`], [`SourceLayer::lib`] | typed, opaque | `layerinfo.plist`. The layer lib may hold `public.objectLibs`: norad leaves it alone there |
 //! | `Layer::glyphs` (by name) | [`GlyphTable`]: [`Glyph::layers`] keyed by [`LayerId`] | typed | One glyph entity across all layers and sources |
 //! | `Font::lib` | [`Source::lib`] | opaque | Never holds `public.objectLibs` ([`OBJECT_LIBS_KEY`]). norad strips it only while reading `fontinfo.plist`, so a UFO 3 with the key in `lib.plist` but no `fontinfo.plist` (or a UFO 1/2) keeps it and norad itself cannot save that font: `tf-io` drops the key on load (no object owns those entries) and the G1(d) loss report lists it (Step 9) |
-//! | plist `Uid` values (binary plists only) | none | — | [`LibValue`] has no `Uid` variant; UFO plists are XML, so `tf-io` refuses a binary-plist `Uid` (Step 9) |
+//! | plist `Uid` values (binary plists only) | none | — | [`LibValue`] has no `Uid` variant; UFO plists are XML, so `tf-io` refuses a binary plist (Step 9, ADR-0005) |
 //! | `Font::groups` | [`Source::groups`] (`imbl::OrdMap`) | typed | `kerning.setGroup`, `glyph.rename` |
 //! | `Font::kerning` | [`Source::kerning`] (`imbl::OrdMap<(Name, Name), f64>`) | typed | `kerning.*`, `glyph.rename`. A first side with no pairs (empty inner dict) has no home; `tf-io` restores it on save from the shadow |
 //! | `Font::features` | [`Source::features`] | typed (text) | `features.setCode` |

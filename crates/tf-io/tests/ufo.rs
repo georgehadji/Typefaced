@@ -329,16 +329,16 @@ fn a_file_symlink_inside_the_ufo_is_refused() {
 }
 
 #[test]
-fn a_binary_plist_uid_is_refused() {
-    let scratch = TempDir::new("uid");
+fn a_binary_plist_is_refused() {
+    let scratch = TempDir::new("binary-plist");
     let input = scratch.join("in.ufo");
     copy_dir(&min_ufo(), &input);
     let lib = plist::Value::Dictionary(plist_dict(&[(
-        "com.example.uid",
-        plist::Value::Uid(plist::Uid::new(7)),
+        "com.example.flag",
+        plist::Value::Boolean(true),
     )]));
     lib.to_file_binary(input.join("lib.plist")).unwrap();
-    assert_code(load_ufo(&input), "E_INVALID_FIELD", "com.example.uid");
+    assert_code(load_ufo(&input), "E_UFO_MALFORMED", "lib.plist");
 }
 
 #[test]
