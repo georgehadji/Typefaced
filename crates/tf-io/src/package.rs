@@ -129,6 +129,11 @@ impl PackageSession {
         &self.work
     }
 
+    /// The manifest fields this build does not know, which a save keeps.
+    pub(crate) fn unknown_fields(&self) -> &serde_json::Map<String, serde_json::Value> {
+        &self.manifest.other
+    }
+
     /// The UFO session of a single-UFO package and the UFO's folder name.
     #[must_use]
     pub(crate) fn ufo(&self) -> Option<(&str, &UfoSession)> {
@@ -177,12 +182,13 @@ pub(crate) enum NewProject {
 
 /// A session for a new package of `project`, to be written by [`save_package`]. `work`
 /// (an empty folder or none yet; its parent must exist) receives the project; the manifest
-/// gets `app_version` and `project_id`, or a new UUID.
+/// gets `app_version`, `project_id` or a new UUID, and the fields `other`.
 pub(crate) fn new_package(
     project: NewProject,
     work: &Path,
     app_version: &str,
     project_id: Option<&str>,
+    other: serde_json::Map<String, serde_json::Value>,
 ) -> Result<PackageSession, IoError> {
     let (entry, project) = match project {
         NewProject::Ufo { name, session } => {
@@ -207,7 +213,7 @@ pub(crate) fn new_package(
             app_version: app_version.to_owned(),
             project_id,
             entry,
-            other: serde_json::Map::new(),
+            other,
         },
         project,
         stamp: None,

@@ -126,3 +126,12 @@ Cost: a full load of InriaSans-Regular (591 glyphs) takes 14.7 ms instead of 12.
 - **Whole numbers in `fontinfo.plist` and `kerning.plist` fit in 32 bits.** norad writes them that way, so a command refuses a larger one.
 
 The rules are functions in `tf-model/src/validate.rs`; the last one, a limit of the file writer, is in `tf-engine/src/reduce/font.rs`.
+
+## Amendment (2027-01-01): what a save leaves out, and what it refuses
+
+- **A save says what the file does not hold.** `FontRepository::save` and `save_as` return one line for each kind of loss, with names; the engine passes them on as `Event::Warning`. A `.ufo` has no place for axes, sparse masters, instances, rules, a designspace lib or the files of a package; a `.designspace` has none for the files of a package. The save goes on: the source file keeps everything. What the format can hold is kept: a designspace with one master, saved as a UFO, keeps the unknown files and glyph file names of that UFO, and a copy of a package keeps manifest fields this build does not know. Files that no `contents.plist` lists are named when the font opens and again when a save drops them.
+- **A save writes nothing that a load refuses.** Before a full save replaces a UFO, the new folder passes the checks a load makes; an incremental save checks each `.glif` the same way. A failure is `E_SAVE_FAILED`, and the target is unchanged. The names of new `.glif` files are checked first, so that the message names the glyph: norad makes `com0.glif`, a Windows device name, and panics when over 99 glyphs need one file name. Choosing another name would mean patching `contents.plist` behind norad's back (gate G10), so the save asks for a rename.
+- **Numbers beyond 32 bits** in `fontinfo.plist` and `kerning.plist` are read as the number norad writes for them, 2,147,483,647 at most, with a warning at load. The document and a saved file then never differ.
+- **Two masters are one UFO when their paths lead to the same folder,** not when their names match ignoring case. `Bold.ufo` and `bold.ufo` are two masters on Linux; a load there warns that the project cannot be used on Windows and macOS.
+
+Cost: none that shows. 277 conversions of the corpus take 30 to 32 s before and after, and the files they write are byte-identical (release build, Linux, 2027-01-01).

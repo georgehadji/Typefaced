@@ -73,7 +73,8 @@ fn save_while_another_process_loads(label: &str, glyphs: usize) {
     let renamed = needs_full_save(&font);
     let session = repo
         .save_as(None, &font, Format::Ufo, text(&target), false)
-        .unwrap();
+        .unwrap()
+        .session;
     let first = files(&target);
 
     let mut child = Command::new(std::env::current_exe().unwrap())

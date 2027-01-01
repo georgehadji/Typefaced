@@ -144,11 +144,11 @@ mod tests {
     use tf_commands::command::{
         DocClose, DocNew, DocOpen, DocSave, DocSaveAs, GlyphId, GlyphSetWidth,
     };
-    use tf_ports::{JournalStore, Loaded};
+    use tf_ports::{JournalStore, Loaded, Saved};
 
     use super::*;
     use crate::journal::{Op, Record};
-    use crate::{Engine, EngineEvent, ExecCtx, MemoryJournal, Origin};
+    use crate::{Engine, EngineEvent, Event, ExecCtx, MemoryJournal, Origin};
 
     /// A repository in memory: path → font.
     #[derive(Default)]
@@ -185,10 +185,16 @@ mod tests {
             })
         }
 
-        fn save(&self, session: SessionId, font: &Font, _force: bool) -> Result<(), PortError> {
+        fn save(
+            &self,
+            session: SessionId,
+            font: &Font,
+            _force: bool,
+        ) -> Result<Vec<String>, PortError> {
             let path = self.sessions.lock().unwrap()[&session].clone();
+            let warnings = vec![format!("{path}: saved with a loss")];
             self.files.lock().unwrap().insert(path, font.clone());
-            Ok(())
+            Ok(warnings)
         }
 
         fn save_as(
@@ -198,7 +204,7 @@ mod tests {
             _format: Format,
             path: &str,
             overwrite: bool,
-        ) -> Result<SessionId, PortError> {
+        ) -> Result<Saved, PortError> {
             if self.font(path).is_some() && !overwrite {
                 return Err(PortError::new("E_TARGET_EXISTS", format!("{path} exists")));
             }
@@ -206,7 +212,10 @@ mod tests {
                 .lock()
                 .unwrap()
                 .insert(path.to_owned(), font.clone());
-            Ok(self.session(path))
+            Ok(Saved {
+                session: self.session(path),
+                warnings: vec![format!("{path}: saved as with a loss")],
+            })
         }
 
         fn resume(&self, path: &str, saved: &Font) -> Result<SessionId, PortError> {
@@ -341,18 +350,23 @@ mod tests {
         assert_eq!(created.warnings, ["a.ufo: a warning"]);
         assert!(!created.read_only);
         let handle = created.handle;
+        // What the repository says a file lacks reaches the caller.
+        let warning = |message: &str| {
+            let message = message.to_owned();
+            [Event::Warning { message }]
+        };
 
         widen(&handle);
-        handle
-            .execute(&cli(), &Command::DocSave(DocSave {}))
-            .unwrap();
+        let saved = handle.execute(&cli(), &Command::DocSave(DocSave {}));
+        assert_eq!(saved.unwrap().events, warning("a.ufo: saved with a loss"));
         assert_eq!(fake.font("a.ufo").unwrap(), handle.snapshot().font);
 
         assert_eq!(
             code(handle.execute(&cli(), &save_as("b.ufo", false))),
             ErrorCode::TargetExists
         );
-        handle.execute(&cli(), &save_as("b.ufo", true)).unwrap();
+        let saved = handle.execute(&cli(), &save_as("b.ufo", true)).unwrap();
+        assert_eq!(saved.events, warning("b.ufo: saved as with a loss"));
         assert_eq!(*fake.closed.lock().unwrap(), [SessionId(1)]);
 
         // Saved: closing needs no discard; afterwards every call fails.

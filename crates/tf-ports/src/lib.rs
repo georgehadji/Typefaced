@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 mod repository;
 
-pub use repository::{FontRepository, Format, Loaded, PortError, SessionId};
+pub use repository::{FontRepository, Format, Loaded, PortError, Saved, SessionId};
 
 /// An append-only store of opaque lines: the command journal of one document (ADR-0003).
 /// The engine writes one serialized entry per line and parses them itself; the store never

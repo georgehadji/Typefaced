@@ -17,7 +17,7 @@ use tf_commands::query::SandboxId;
 use tf_commands::{Command, CommandError, ErrorCode};
 use tf_io::{FileJournal, Repository};
 use tf_model::Font;
-use tf_ports::{FontRepository, Format, JournalStore, Loaded, PortError, SessionId};
+use tf_ports::{FontRepository, Format, JournalStore, Loaded, PortError, Saved, SessionId};
 
 use crate::journal::properties::{Step, op, step};
 use crate::journal::{JournalError, Op, Reply};
@@ -144,11 +144,11 @@ impl Desk {
         let loaded = self.repository.load(&self.designspace()).unwrap();
         let path = self.path("source.typefaced");
         let format = Format::Typefaced;
-        let session = self
+        let saved = self
             .repository
             .save_as(Some(loaded.session), &loaded.font, format, &path, false)
             .unwrap();
-        self.repository.close(session);
+        self.repository.close(saved.session);
         self.repository.close(loaded.session);
         path
     }
@@ -423,7 +423,7 @@ impl FontRepository for PoweredRepository {
         self.0.load(path)
     }
 
-    fn save(&self, session: SessionId, font: &Font, force: bool) -> Result<(), PortError> {
+    fn save(&self, session: SessionId, font: &Font, force: bool) -> Result<Vec<String>, PortError> {
         if !self.1.spend() {
             return Err(PortError::new("E_IO", "no power"));
         }
@@ -437,7 +437,7 @@ impl FontRepository for PoweredRepository {
         format: Format,
         path: &str,
         overwrite: bool,
-    ) -> Result<SessionId, PortError> {
+    ) -> Result<Saved, PortError> {
         if !self.1.spend() {
             return Err(PortError::new("E_IO", "no power"));
         }

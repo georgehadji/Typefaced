@@ -65,7 +65,7 @@ fn a_ufo_goes_to_a_package_and_back() {
             false,
         )
     };
-    let packaged = to_package(loaded.session).unwrap();
+    let packaged = to_package(loaded.session).unwrap().session;
     assert_ne!(packaged, loaded.session);
     assert_eq!(
         to_package(loaded.session).unwrap_err().code,
@@ -184,7 +184,8 @@ fn a_new_document_is_packaged_and_bad_paths_are_refused() {
     let package = dir.join("new.typefaced");
     let session = repo
         .save_as(None, &font, Format::Typefaced, text(&package), false)
-        .unwrap();
+        .unwrap()
+        .session;
     let reopened = repo.load(text(&package)).unwrap();
     assert_eq!(plain(&reopened.font), font);
     repo.save(session, &font, false).unwrap();
@@ -241,7 +242,7 @@ fn a_saved_file_is_resumed_with_the_ids_of_the_document() {
         if kind == "typefaced" {
             let to = Format::Typefaced;
             let session = repo.save_as(Some(loaded.session), &font, to, text(&path), false);
-            repo.close(session.unwrap());
+            repo.close(session.unwrap().session);
         } else {
             repo.save(loaded.session, &font, false).unwrap();
         }
