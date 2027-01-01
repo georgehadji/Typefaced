@@ -678,47 +678,47 @@ mod tests {
     #[test]
     #[ignore = "temporary: timing"]
     fn tmp_timing() {
-        let dir = scratch("timing");
-        let (mut font, mut session) = load_ufo(&fixture()).unwrap();
-        let id = font.glyphs().id_of("A").unwrap();
-        let mut glyph = (**font.glyph(id).unwrap()).clone();
-        Arc::make_mut(glyph.layers.get_mut(&font.default_layer()).unwrap()).codepoints.clear();
-        for n in 0..1500 {
-            glyph.name = Name::new(&format!("extra{n}")).unwrap();
-            font.insert_glyph(Arc::new(glyph.clone())).unwrap();
-        }
-        let target = dir.join("out.ufo");
-        let source = font.default_source();
-        for round in 0..4 {
-            for threads in [0_usize, 1, 8, 32] {
-                let mut sync = std::time::Duration::ZERO;
-                let start = std::time::Instant::now();
-                save_with(&font, source, &mut session, &target, &mut |op| match op {
-                    DiskOp::SyncFiles(files) => {
-                        let t = std::time::Instant::now();
-                        if threads > 0 {
-                            std::thread::scope(|s| {
-                                for share in files.chunks(files.len().div_ceil(threads)) {
-                                    s.spawn(move || {
-                                        for f in share {
-                                            std::fs::File::options().read(true).write(cfg!(windows)).open(f).unwrap().sync_all().unwrap();
-                                        }
-                                    });
-                                }
-                            });
-                        }
-                        sync = t.elapsed();
-                        Ok(())
-                    }
-                    other => atomic::disk(other),
-                })
-                .unwrap();
-                let save = start.elapsed();
-                let t = std::time::Instant::now();
-                load_ufo(&target).unwrap();
-                println!("TIMING round {round} threads {threads}: save {save:?} of which sync {sync:?}; load {:?}", t.elapsed());
+        for glyphs in [200, 1500] {
+            let dir = scratch("timing");
+            let (mut font, mut session) = load_ufo(&fixture()).unwrap();
+            let id = font.glyphs().id_of("A").unwrap();
+            let mut glyph = (**font.glyph(id).unwrap()).clone();
+            Arc::make_mut(glyph.layers.get_mut(&font.default_layer()).unwrap()).codepoints.clear();
+            for n in 0..glyphs {
+                glyph.name = Name::new(&format!("extra{n}")).unwrap();
+                font.insert_glyph(Arc::new(glyph.clone())).unwrap();
             }
+            let target = dir.join("out.ufo");
+            let source = font.default_source();
+            for threads in [0_usize, 1, 2, 8, 32] {
+                let (mut saves, mut syncs) = (Vec::new(), Vec::new());
+                for _ in 0..4 {
+                    let start = std::time::Instant::now();
+                    save_with(&font, source, &mut session, &target, &mut |op| match op {
+                        DiskOp::SyncFiles(files) => {
+                            let t = std::time::Instant::now();
+                            if threads > 0 {
+                                std::thread::scope(|s| {
+                                    for share in files.chunks(files.len().div_ceil(threads)) {
+                                        s.spawn(move || {
+                                            for f in share {
+                                                std::fs::File::options().read(true).write(cfg!(windows)).open(f).unwrap().sync_all().unwrap();
+                                            }
+                                        });
+                                    }
+                                });
+                            }
+                            syncs.push(t.elapsed().as_millis());
+                            Ok(())
+                        }
+                        other => atomic::disk(other),
+                    })
+                    .unwrap();
+                    saves.push(start.elapsed().as_millis());
+                }
+                eprintln!("TIMING debug={} glyphs {glyphs} threads {threads}: saves {saves:?} ms, syncs {syncs:?} ms", cfg!(debug_assertions));
+            }
+            std::fs::remove_dir_all(&dir).unwrap();
         }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
