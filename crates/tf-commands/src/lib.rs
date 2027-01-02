@@ -3,6 +3,7 @@
 //! §5.11). `AppInfo` is exported to TypeScript through tauri-specta; the catalog types
 //! derive `specta::Type` too, but nothing registers them with tauri-specta in M1.
 //!
+//! - [`build`]: the progress and the report of `export.build`;
 //! - [`command`]: the mutations ([`Command`]) and their payloads;
 //! - [`query`]: the reads ([`Query`]), their payloads and responses;
 //! - [`registry`]: one [`Descriptor`] per command and query, and their JSON Schemas;
@@ -71,6 +72,7 @@ macro_rules! id_type {
     };
 }
 
+pub mod build;
 pub mod command;
 pub mod error;
 pub mod packed;

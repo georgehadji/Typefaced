@@ -275,3 +275,86 @@ fn an_argument_that_is_not_unicode_is_a_usage_error() {
     assert!(stderr.contains("caf\u{fffd}.ufo"), "{stderr}");
     assert!(stderr.contains("usage: typefaced"), "{stderr}");
 }
+
+/// The names in `folder`, sorted.
+fn names(folder: &str) -> Vec<String> {
+    let entries = std::fs::read_dir(folder).unwrap();
+    let mut names: Vec<String> = entries
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn build_writes_the_fonts_of_each_static_profile_and_a_report() {
+    let scratch = Scratch::new("build");
+    let input = fixture().to_str().unwrap().to_owned();
+    let (desktop, web) = (scratch.path("desktop"), scratch.path("web"));
+
+    let out = typefaced(&["build", &input, &desktop]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let (ttf, otf) = ("TypefacedTest-Regular.ttf", "TypefacedTest-Regular.otf");
+    assert_eq!(names(&desktop), [otf, ttf, "build-report.json"]);
+    let listed: Vec<PathBuf> = text(&out.stdout).lines().map(PathBuf::from).collect();
+    assert_eq!(
+        listed,
+        [ttf, otf].map(|name| Path::new(&desktop).join(name))
+    );
+
+    let out = typefaced(&["build", "--profile", "web", &input, &web]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(
+        names(&web),
+        ["TypefacedTest-Regular.woff2", "build-report.json"]
+    );
+}
+
+#[test]
+fn build_replaces_files_only_with_force() {
+    let scratch = Scratch::new("build-force");
+    let input = fixture().to_str().unwrap().to_owned();
+    let folder = scratch.path("out");
+    assert!(typefaced(&["build", &input, &folder]).status.success());
+
+    let out = typefaced(&["build", &input, &folder]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("E_TARGET_EXISTS"));
+    let out = typefaced(&["build", &input, &folder, "--force"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+}
+
+#[test]
+fn build_says_why_it_cannot() {
+    let scratch = Scratch::new("build-refused");
+    let input = fixture().to_str().unwrap().to_owned();
+    let folder = scratch.path("out");
+    let missing = scratch.path("no-such-program");
+
+    for (arguments, code, expected) in [
+        (&["--profile", "variable"][..], 1, "E_PREFLIGHT_FAILED"),
+        (&["--hint", "--ttfautohint", &missing], 1, "E_TOOL_MISSING"),
+        (&["--profile", "proof"], 2, "unknown profile: proof"),
+        (&["--profile"], 2, "--profile needs a value"),
+        (&["--fast"], 2, "unknown option: --fast"),
+        (&["extra"], 2, "an input and an output folder"),
+    ] {
+        let arguments = [&["build", &input, &folder][..], arguments].concat();
+        let out = typefaced(&arguments);
+        assert_eq!(out.status.code(), Some(code), "{arguments:?}");
+        let stderr = text(&out.stderr);
+        assert!(stderr.contains(expected), "{arguments:?}: {stderr}");
+        assert!(!Path::new(&folder).exists(), "{arguments:?}");
+    }
+}
+
+#[test]
+fn build_makes_a_variable_font_of_a_designspace() {
+    let scratch = Scratch::new("build-variable");
+    let (input, folder) = (designspace(&scratch), scratch.path("out"));
+    let out = typefaced(&["build", &input, &folder, "--profile", "variable"]);
+    let stderr = text(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("warning: "), "{stderr}");
+    assert_eq!(names(&folder).len(), 3);
+}

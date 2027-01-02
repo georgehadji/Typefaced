@@ -20,6 +20,7 @@
 //! - `sandbox`: the three-way merge of a sandbox and its DTO mapping;
 //! - `map`: DTO ↔ model conversions and model errors → stable error codes.
 
+mod build;
 pub mod ctx;
 pub mod document;
 pub mod engine;
@@ -34,6 +35,7 @@ mod recovery;
 pub mod reduce;
 mod sandbox;
 
+pub use build::{BuildJob, BuildService};
 pub use ctx::{ExecCtx, Origin, Revision, TxnId};
 pub use document::{DocState, Document, Outcome};
 pub use engine::{Created, DocHandle, Engine, EngineEvent};

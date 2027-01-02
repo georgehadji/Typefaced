@@ -1,41 +1,21 @@
-//! How far a build is, and how to stop it (M2 gate G10).
+//! How to stop a build (M2 gate G10).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use kurbo::BezPath;
-use serde::Serialize;
 use tf_geometry::{BooleanEngine, BooleanError};
-
-/// What a build does: to one style at a time, and [`Write`](Self::Write) once for all.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Stage {
-    /// Makes the font of the style from the masters.
-    Instance,
-    /// Decomposes, removes overlaps, rounds and sets directions.
-    Prepare,
-    Compile,
-    Hint,
-    /// Packs as WOFF2.
-    Pack,
-    /// Writes every file. A cancel comes too late from here on.
-    Write,
-}
-
-/// Sent before each stage.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Progress {
-    pub stage: Stage,
-    /// Styles that are through this stage.
-    pub done: usize,
-    /// Styles in the build.
-    pub total: usize,
-}
 
 /// Stops the build it was given to, from any thread. Clones share one flag, which stays set.
 #[derive(Clone, Debug, Default)]
 pub struct CancelFlag(Arc<AtomicBool>);
+
+impl From<Arc<AtomicBool>> for CancelFlag {
+    /// `flag` cancels when it is `true`.
+    fn from(flag: Arc<AtomicBool>) -> Self {
+        Self(flag)
+    }
+}
 
 impl CancelFlag {
     /// The build ends before its next stage, or its next glyph while it removes overlaps.

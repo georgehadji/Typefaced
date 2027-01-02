@@ -20,7 +20,7 @@ pub struct ExportRequest {
     /// Replaces files that exist, also the report of an earlier export.
     pub overwrite: bool,
     /// The revision of the document, for the report.
-    pub revision: u64,
+    pub revision: u32,
 }
 
 impl ExportRequest {

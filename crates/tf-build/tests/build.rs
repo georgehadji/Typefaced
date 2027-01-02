@@ -529,7 +529,9 @@ fn two_styles_with_one_file_name_stop_the_build_before_any_compile() {
     assert!(message.contains("Semi Bold"), "{message}");
     assert!(message.contains("SemiBOLD"), "{message}");
     assert!(tools.calls().is_empty());
-    assert_eq!(CommandError::from(error).code, ErrorCode::PreflightFailed);
+    let error = CommandError::from(error);
+    assert_eq!(error.code, ErrorCode::PreflightFailed);
+    assert_eq!(error.message.lines().count(), 2, "{error}");
 }
 
 // --- the report and the files ---
@@ -820,7 +822,7 @@ fn every_stage_is_announced() {
     )
     .unwrap();
 
-    let stages = |stages: &[Stage]| -> Vec<(Stage, usize, usize)> {
+    let stages = |stages: &[Stage]| -> Vec<(Stage, u32, u32)> {
         let style = |done| stages.iter().map(move |stage| (*stage, done, 2));
         (0..2).flat_map(style).collect()
     };

@@ -1,13 +1,18 @@
 //! `typefaced`, the headless command line (implementation plan §5.18; M1 Step 13). It is a
 //! composition root: it gives an [`Engine`] the `tf-io` repository and reaches documents
 //! only through engine calls and catalog commands (`doc.open`, `doc.saveAs`, `doc.close`,
-//! `query.fontSummary`), never through `tf-io`'s load and save functions.
+//! `export.build`, `query.fontSummary`), never through `tf-io`'s load and save functions.
 //!
 //! - `typefaced info <path> [--json]`: family, units per em, glyph count, sources and axes.
 //! - `typefaced convert <input> <output> [--force]`: the format follows the output's
 //!   extension; `--force` replaces an existing output.
+//! - `typefaced build <input> <out-dir> [--profile desktop|web|variable] [--hint]
+//!   [--ttfautohint <path>] [--shared-features <dir>] [--force]`: builds fonts and
+//!   `build-report.json` (desktop unless given). `--ttfautohint` names the program for `--hint`;
+//!   without it, the one `cargo xtask tools fetch` downloads. `--shared-features` is another
+//!   folder that feature code may include files from.
 //!
-//! Warnings of a load and a save go to the error stream, one per line; `--json` puts them in
+//! Warnings of a load, a save and a build go to the error stream, one per line; `--json` puts them in
 //! its answer instead.
 //!
 //! Exit status: 0 on success, also with warnings or when the reader of the output stops early;
@@ -16,6 +21,8 @@
 //! Packages are extracted under a folder in the system temp dir, deleted on exit. Save locks
 //! go to the user's own state folder (see `lock_folder`), which every Typefaced program shares.
 
+mod export;
+
 use std::ffi::OsString;
 use std::fmt::{Display, Write as _};
 use std::io::{self, Write as _};
@@ -23,13 +30,25 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use tf_commands::command::{DocClose, DocFormat, DocOpen, DocSaveAs};
+use tf_commands::build::BuildReport;
+use tf_commands::command::{DocClose, DocFormat, DocOpen, DocSaveAs, ExportBuild, ExportOptions};
+use tf_commands::query::{ExportProfile, Severity};
 use tf_commands::{Command, CommandError};
 use tf_engine::{Created, Engine, Event, ExecCtx, MemoryJournal, Origin};
 use tf_io::Repository;
 
+use export::Exporter;
+
 const USAGE: &str = "usage: typefaced info <path> [--json]
-       typefaced convert <input> <output> [--force]";
+       typefaced convert <input> <output> [--force]
+       typefaced build <input> <out-dir> [--profile desktop|web|variable] [--hint]
+                       [--ttfautohint <path>] [--shared-features <dir>] [--force]";
+
+/// Where `cargo xtask tools fetch` puts ttfautohint (Windows only).
+const FETCHED_TTFAUTOHINT: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../.tools/ttfautohint-1.8.4/ttfautohint.exe"
+);
 
 /// What a command did: its result, and what the user should know in both cases.
 struct Report {
@@ -119,6 +138,10 @@ fn run(args: &[OsString], work: &Path) -> Report {
         ["convert", input, output, "--force"] | ["convert", "--force", input, output] => {
             convert(input, output, true, work)
         }
+        ["build", ref rest @ ..] => match build_arguments(rest) {
+            Ok((input, command, ttfautohint)) => build(input, command, ttfautohint, work),
+            Err(message) => Failure::Usage(message).into(),
+        },
         [] => Failure::Usage("no command given".into()).into(),
         _ => Failure::Usage(format!("unknown arguments: {}", args.join(" "))).into(),
     }
@@ -287,4 +310,80 @@ fn save_copy(
         _ => None,
     });
     Ok(lost.collect())
+}
+
+/// The input, the command and the hinter's path.
+fn build_arguments<'a>(args: &[&'a str]) -> Result<(&'a str, ExportBuild, PathBuf), String> {
+    let mut paths = Vec::new();
+    let mut profile = ExportProfile::Desktop;
+    let mut ttfautohint = PathBuf::from(FETCHED_TTFAUTOHINT);
+    let mut options = ExportOptions {
+        hint: false,
+        shared_features: None,
+    };
+    let mut overwrite = false;
+    let mut args = args.iter().copied();
+    while let Some(arg) = args.next() {
+        let mut value = || args.next().ok_or(format!("{arg} needs a value"));
+        match arg {
+            "--profile" => {
+                profile = match value()? {
+                    "desktop" => ExportProfile::Desktop,
+                    "web" => ExportProfile::Web,
+                    "variable" => ExportProfile::Variable,
+                    other => return Err(format!("unknown profile: {other}")),
+                }
+            }
+            "--hint" => options.hint = true,
+            "--ttfautohint" => ttfautohint = value()?.into(),
+            "--shared-features" => options.shared_features = Some(value()?.to_owned()),
+            "--force" => overwrite = true,
+            _ if arg.starts_with("--") => return Err(format!("unknown option: {arg}")),
+            path => paths.push(path),
+        }
+    }
+    let [input, destination] = paths[..] else {
+        return Err("build needs an input and an output folder".to_owned());
+    };
+    let command = ExportBuild {
+        profile,
+        destination: destination.to_owned(),
+        options,
+        overwrite,
+    };
+    Ok((input, command, ttfautohint))
+}
+
+/// `doc.open`, then `export.build`.
+fn build(input: &str, command: ExportBuild, ttfautohint: PathBuf, work: &Path) -> Report {
+    let engine = engine(work).with_builder(Arc::new(Exporter { ttfautohint }));
+    let created = match open(&engine, input) {
+        Ok(created) => created,
+        Err(failure) => return failure.into(),
+    };
+    let mut warnings = created.warnings;
+    let folder = PathBuf::from(&command.destination);
+    let cli = ExecCtx::new(Origin::Cli, 0);
+    let outcome = created.handle.execute(&cli, &Command::ExportBuild(command));
+    let result = outcome.map_err(Failure::Engine).map(|outcome| {
+        let mut out = String::new();
+        for event in outcome.events {
+            if let Event::Exported { report } = event {
+                warnings.extend(build_warnings(&report));
+                for file in &report.outputs {
+                    let _ = writeln!(out, "{}", folder.join(&file.name).display());
+                }
+            }
+        }
+        out
+    });
+    Report { result, warnings }
+}
+
+/// Notes stay in the report.
+fn build_warnings(report: &BuildReport) -> impl Iterator<Item = String> + '_ {
+    let warnings = report.findings.iter();
+    warnings
+        .filter(|finding| finding.severity == Severity::Warning)
+        .map(|finding| finding.message.clone())
 }

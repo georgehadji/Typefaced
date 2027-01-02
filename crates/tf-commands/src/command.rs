@@ -1,4 +1,4 @@
-//! The mutations of the catalog (gate G4: 31 commands) and their wire payloads (DTOs:
+//! The mutations of the catalog (gate G4, and `export.build`: 32 commands) and their wire payloads (DTOs:
 //! `u32` ids, plain structs, packed outlines; plan deviation 4). A [`Command`] serializes
 //! as `{"id": "glyph.create", "args": {…}}`.
 //!
@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::packed::PackedOutline;
+use crate::query::ExportProfile;
 
 id_type!(
     /// A glyph in the document's glyph table.
@@ -537,6 +538,31 @@ pub struct FeaturesSetCode {
     pub text: String,
 }
 
+/// `export.build`: build fonts from the document as it is now, saved or not, and write them
+/// with a build report.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExportBuild {
+    /// Which files to make.
+    pub profile: ExportProfile,
+    /// The folder for the files; it is made when it does not exist.
+    pub destination: String,
+    /// How to make them.
+    pub options: ExportOptions,
+    /// Replace existing files (destructive).
+    pub overwrite: bool,
+}
+
+/// The options of `export.build`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExportOptions {
+    /// Hint the TrueType fonts. Not for the variable profile.
+    pub hint: bool,
+    /// Another folder that feature code may include files from; only one the user picked.
+    pub shared_features: Option<String>,
+}
+
 catalog! {
     /// A command that changes the document or its files (kinds M, E and D).
     Command, CommandId {
@@ -602,15 +628,20 @@ catalog! {
         KerningSetGroup(KerningSetGroup) = "kerning.setGroup",
         /// `features.setCode`.
         FeaturesSetCode(FeaturesSetCode) = "features.setCode",
+        /// `export.build`.
+        ExportBuild(ExportBuild) = "export.build",
     }
 }
 
 impl Command {
     /// The side-effect kind of this command. It is the descriptor's kind, except that
-    /// `doc.saveAs` with `overwrite` is destructive (D).
+    /// `doc.saveAs` and `export.build` with `overwrite` are destructive (D).
     pub fn kind(&self) -> crate::registry::Kind {
         match self {
             Command::DocSaveAs(DocSaveAs {
+                overwrite: true, ..
+            })
+            | Command::ExportBuild(ExportBuild {
                 overwrite: true, ..
             }) => crate::registry::Kind::D,
             _ => crate::registry::command(self.id()).kind,
@@ -662,7 +693,7 @@ mod tests {
     }
 
     #[test]
-    fn save_as_with_overwrite_is_destructive() {
+    fn overwriting_is_destructive() {
         let save_as = |overwrite| {
             Command::DocSaveAs(DocSaveAs {
                 format: DocFormat::Ufo,
@@ -671,8 +702,22 @@ mod tests {
             })
         };
 
-        assert_eq!(save_as(false).kind(), crate::registry::Kind::E);
-        assert_eq!(save_as(true).kind(), crate::registry::Kind::D);
+        let export = |overwrite| {
+            Command::ExportBuild(ExportBuild {
+                profile: ExportProfile::Web,
+                destination: "out".to_owned(),
+                options: ExportOptions {
+                    hint: false,
+                    shared_features: None,
+                },
+                overwrite,
+            })
+        };
+
+        for command in [save_as, export] as [fn(bool) -> Command; 2] {
+            assert_eq!(command(false).kind(), crate::registry::Kind::E);
+            assert_eq!(command(true).kind(), crate::registry::Kind::D);
+        }
         assert_eq!(
             Command::DocUndo(DocUndo {}).kind(),
             crate::registry::Kind::M

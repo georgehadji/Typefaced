@@ -4471,7 +4471,6 @@ name = "tf-build"
 version = "0.1.0"
 dependencies = [
  "kurbo",
- "serde",
  "serde_json",
  "sha2",
  "skrifa",
@@ -4507,9 +4506,13 @@ version = "0.1.0"
 dependencies = [
  "norad",
  "serde_json",
+ "tf-boolean",
+ "tf-build",
  "tf-commands",
+ "tf-compile",
  "tf-engine",
  "tf-io",
+ "tf-ports",
 ]
 
 [[package]]
