@@ -49,7 +49,7 @@ After that, M3 (AI platform) can start; with a second contributor M3 may already
 | 6 | `tf-ops`: decompose, remove overlaps, round, direction | — | default | 1.5 d | DONE (#47) |
 | 7.1 | `tf-build`: plan, profiles and stages | 3, 4, 5.2, 6, 8 | strongest | 1.5 d | TODO |
 | 7.2 | `tf-build`: output sink, build report, real-adapter test | 7.1 | strongest | 1.5 d | TODO |
-| 8 | WOFF2 and the ttfautohint sidecar | — | default | 1.5 d | TODO |
+| 8 | WOFF2 and the ttfautohint sidecar | — | default | 1.5 d | DONE (#52) |
 | 9 | `tf-cff`: Top DICT FontInfo and operator merging | — | strongest | 1 d | DONE (#50) |
 | 10 | `export.build` and `typefaced build` | 7.2 | default | 1 d | TODO |
 | 11 | CI: corpus builds, OTS, `ttx`, fontspector, export budgets | 1, 9, 10 | default | 1.5 d | TODO |
@@ -971,3 +971,4 @@ cargo xtask coverage
 | 2027-01-02 | Step 5.1: masters with other anchor names are reported but still make an instance. Each anchor varies over the masters that have it, and an anchor the default master lacks is left out. Glyphs the default master lacks are left out too, as in fontc. Closed contours line up at their first on-curve point | 14 glyphs of Source Sans 3 differ in anchors and one is stored from another point; refusing them would stop Step 11 | Step 5.1 |
 | 2027-01-02 | Step 5.2: `instance(font, &tf_model::Instance)` instead of a location and `InstanceNames`. A kerning pair that a master lacks takes its group value there before 0. OS/2 weight and width class come from the `wght` and `wdth` axes. A rule swaps a glyph with its substitute, with the kerning, groups and components that refer to them; two glyphs with one substitute at the same location are refused. Localised instance names and the instance lib (`public.fontInfo`) are not used | The model's `Instance` already holds the location and the names; fontc fills missing pairs the same way; ufo2ft sets the classes and swaps the same way | Step 5.2 |
 | 2027-01-01 | Step 9 done. Inria Sans OTFs are 18–25% larger than the TTFs (36–42% before); sizes in ADR-0007, amendment M2 Step 9. `Weight` comes from `usWeightClass`, and texts that ASCII cannot hold are left out of the CFF | What the implementation settled | In review (#50) |
+| 2027-01-01 | Step 8 done. woofwoof 1.0.2 also decodes, so the round trip is tested in Rust. `E_WOFF2_FAILED` joins the two planned codes. The hinter takes an explicit path and does not search `PATH`. The ttfautohint pin is the SourceForge copy of the Windows build; its 7z archive is read with `sevenz-rust2` 0.30.0 (Apache-2.0), in `xtask` only | What the implementation settled | In review (#52) |
