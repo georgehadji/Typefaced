@@ -36,3 +36,18 @@ Source: [implementation plan](../implementation-plan.md) §2 (principle 1), §4.
 - **M3 exit criterion** (§14): Claude Code, through MCP, can add ligatures as a reviewable proposal.
 - **Review rule:** MCP tools come only from the command registry (§6.9); `CLAUDE.md` forbids back doors for MCP.
 - **Revisit** if users need access beyond localhost, or if "trusted automation" proves too broad.
+
+## Amendment (M3 Step 5, 2027-01-02)
+
+This settles the open point: how a person approves what a headless session did.
+
+- **The session leaves a proposal file** in the user's data folder: the recorded commands, the client's name, the agent's summary, the project's path, and the base they fit. A sandbox cannot be saved, but its commands can, and a replay equals the merge (ADR-0010).
+- **A person answers it on the command line:** `typefaced proposal list`, `show`, `accept` and `discard`. The app can read the same files later. MCP offers no tool to accept.
+- **`accept` needs a terminal** for its input and its output, shows the changes with deletions first, asks, and saves the project. There is no `--yes`.
+- **The base** is a SHA-256 over the names and bytes of every file of the project, and a hash of which glyph, layer and source each ID stands for. When either differs the proposal is refused (`E_STALE_BASE`), and so it is when the project changes while the person decides. Files that feature code includes from outside the project are not covered.
+- **The change list is not in the file.** `show` and `accept` compute it from the replay. A changed glyph says what differs in each layer, and one that loses its outline, components or code points comes right after the deletions.
+- **A file is untrusted data.** It may hold only commands that agents get, so nothing in it saves, opens or exports; the only path is the project's. A project at a network path is refused, because opening it signs the user in at another computer. Control characters and invisible characters are shown as escapes, values are in quotes, a text is cut after 200 characters (`show --json` has all of it), and the number of deletions stands beside the question.
+- **A failed save keeps the proposal.** In a designspace with several UFOs, those saved before the error stay changed, and the message says so.
+- **Limits:** 100 waiting proposals, 32 MB and 1,000 commands each.
+
+**What this guard is not.** It stops accidents, not a hostile agent: one that has a shell can edit the UFO files itself, or start a terminal of its own.

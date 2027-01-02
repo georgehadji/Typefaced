@@ -43,7 +43,7 @@ After that, M4 (editor MVP) can start.
 | 2.2 | `tf-ai-host`: grants, budgets, served model, provider rule | 2.1, 7 | strongest | 1.5 d | TODO |
 | 3 | `tf-shape`: `shape.test` and `features.editCode` | 1 | strongest | 2 d | DONE (#65) |
 | 4 | Agent sessions in the engine | 1, 2.1 | strongest | 2 d | DONE (#66) |
-| 5 | Proposal files and `typefaced proposal` | 4 | strongest | 1.5 d | TODO |
+| 5 | Proposal files and `typefaced proposal` | 4 | strongest | 1.5 d | DONE (#67) |
 | 6 | `tf-mcp` and `typefaced mcp` | 3, 5, 7 | strongest | 1.5 d | TODO |
 | 7 | Native key prompt | 2.1 | strongest | 1 d | DONE (#64) |
 | 8.1 | `@typefaced/ai`: SDK 1.x, generated tools and validators, playbooks | 1, 7 | strongest | 1 d | TODO |

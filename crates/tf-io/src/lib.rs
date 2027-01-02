@@ -40,6 +40,7 @@ mod losses;
 mod mapping;
 mod names;
 mod package;
+mod proposals;
 mod repository;
 mod scratch;
 mod sink;
@@ -57,6 +58,7 @@ pub use package::{
     MAX_PACKAGE_BYTES, MAX_PACKAGE_ENTRIES, PackageSession, RATIO_FREE_BYTES, load_package,
     save_package,
 };
+pub use proposals::ProposalFolder;
 pub use repository::Repository;
 pub use scratch::write_scratch;
 pub use sink::FolderSink;

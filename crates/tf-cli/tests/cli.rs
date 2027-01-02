@@ -358,3 +358,98 @@ fn build_makes_a_variable_font_of_a_designspace() {
     assert!(stderr.contains("warning: "), "{stderr}");
     assert_eq!(names(&folder).len(), 3);
 }
+
+/// A copy of the fixture with a proposal for it in the data folder `data`, and its ID.
+fn proposed(scratch: &Scratch) -> (String, String) {
+    use tf_commands::Command;
+    use tf_commands::command::{GlyphCreate, GlyphDelete, GlyphId};
+    use tf_engine::proposal;
+
+    let ufo = scratch.path("min.ufo");
+    let status = typefaced(&["convert", fixture().to_str().unwrap(), &ufo]).status;
+    assert!(status.success());
+    let repository = tf_io::Repository::new(scratch.path("work"), None, "0.1.0");
+    let engine = tf_engine::Engine::new().with_repository(std::sync::Arc::new(repository));
+    let (_, base) = proposal::open(&engine, &ufo).unwrap();
+    let commands = vec![
+        Command::GlyphCreate(GlyphCreate {
+            name: "f\u{202e}i".into(),
+            codepoints: vec![],
+            width: 500.0,
+        }),
+        Command::GlyphDelete(GlyphDelete {
+            ids: vec![GlyphId(2)],
+        }),
+    ];
+    let file = proposal::ProposalFile::new(
+        0,
+        "client \u{1b}[2J".into(),
+        ufo.clone(),
+        "Did it".into(),
+        base,
+        commands,
+    );
+    let store = tf_io::ProposalFolder::new(Path::new(&scratch.path("data")).join("proposals"));
+    (ufo, proposal::write(&store, &file).unwrap())
+}
+
+#[test]
+fn a_proposal_is_listed_shown_and_discarded() {
+    let scratch = Scratch::new("proposal");
+    let (_, id) = proposed(&scratch);
+    let data = scratch.path("data");
+    let proposal = |args: &[&str]| {
+        let args = [&["proposal"], args].concat();
+        let mut command = command(&args);
+        command.env("TYPEFACED_DATA_DIR", &data).output().unwrap()
+    };
+
+    let listed = proposal(&["list"]);
+    assert!(listed.status.success());
+    assert!(text(&listed.stderr).contains("TYPEFACED_DATA_DIR is set"));
+    let out = text(&listed.stdout);
+    assert!(out.starts_with(&id), "{out}");
+    assert!(out.contains(r"client \u{1b}[2J"), "{out}");
+
+    let shown = text(&proposal(&["show", &id]).stdout);
+    let (deleted, added) = (
+        shown.find("deleted glyph Aacute"),
+        shown.find("added glyph"),
+    );
+    assert!(deleted.unwrap() < added.unwrap(), "{shown}");
+    assert!(shown.contains(r#"added glyph "f\u{202e}i""#), "{shown}");
+    let json = proposal(&["show", &id, "--json"]);
+    let json: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(json["changes"][1]["what"], "glyph \"f\u{202e}i\"");
+
+    assert!(proposal(&["discard", &id]).status.success());
+    assert_eq!(text(&proposal(&["list"]).stdout), "no proposals\n");
+    let gone = proposal(&["show", &id]);
+    assert_eq!(gone.status.code(), Some(1));
+    assert!(text(&gone.stderr).contains("there is no proposal"));
+    assert_eq!(proposal(&["show"]).status.code(), Some(2));
+}
+
+#[test]
+fn a_proposal_is_not_accepted_without_a_terminal() {
+    let scratch = Scratch::new("proposal-pipe");
+    let (ufo, id) = proposed(&scratch);
+    let layer = Path::new(&ufo).join("glyphs/contents.plist");
+    let before = std::fs::read(&layer).unwrap();
+    let data = scratch.path("data");
+    let mut accept = command(&["proposal", "accept", &id])
+        .env("TYPEFACED_DATA_DIR", &data)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // It may have ended already.
+    let _ = std::io::Write::write_all(&mut accept.stdin.take().unwrap(), b"y\n");
+    let out = accept.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("run this in a terminal"));
+    assert!(before == std::fs::read(&layer).unwrap());
+    let yes = typefaced(&["proposal", "accept", &id, "--yes"]);
+    assert_eq!(yes.status.code(), Some(2));
+}

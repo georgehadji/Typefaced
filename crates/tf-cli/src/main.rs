@@ -11,6 +11,8 @@
 //!   `build-report.json` (desktop unless given). `--ttfautohint` names the program for `--hint`;
 //!   without it, the one `cargo xtask tools fetch` downloads. `--shared-features` is another
 //!   folder that feature code may include files from.
+//! - `typefaced proposal list`, `show <id> [--json]`, `accept <id>`, `discard <id>`: what an agent
+//!   did without the app, and a person's answer to it. `accept` asks, so it needs a terminal.
 //!
 //! Warnings of a load, a save and a build go to the error stream, one per line; `--json` puts them in
 //! its answer instead.
@@ -22,6 +24,7 @@
 //! go to the user's own state folder (see `lock_folder`), which every Typefaced program shares.
 
 mod export;
+mod proposal;
 
 use std::ffi::OsString;
 use std::fmt::{Display, Write as _};
@@ -44,7 +47,11 @@ use export::Exporter;
 const USAGE: &str = "usage: typefaced info <path> [--json]
        typefaced convert <input> <output> [--force]
        typefaced build <input> <out-dir> [--profile desktop|web|variable] [--hint]
-                       [--ttfautohint <path>] [--shared-features <dir>] [--force]";
+                       [--ttfautohint <path>] [--shared-features <dir>] [--force]
+       typefaced proposal list
+       typefaced proposal show <id> [--json]
+       typefaced proposal accept <id>
+       typefaced proposal discard <id>";
 
 /// Where `cargo xtask tools fetch` puts ttfautohint (Windows only).
 const FETCHED_TTFAUTOHINT: &str = concat!(
@@ -61,6 +68,8 @@ struct Report {
 enum Failure {
     Usage(String),
     Engine(CommandError),
+    /// Anything else, in words.
+    Refused(String),
 }
 
 impl From<Failure> for Report {
@@ -83,8 +92,7 @@ fn main() -> ExitCode {
     let _ = std::fs::remove_dir_all(&work);
     for warning in &report.warnings {
         // A name from a font can hold a line break or a terminal's control codes.
-        let line = warning.replace(char::is_control, " ");
-        print_error(format_args!("warning: {line}"));
+        print_error(format_args!("warning: {}", proposal::plain(warning)));
     }
     match report.result {
         Ok(text) => match print(&text) {
@@ -103,7 +111,12 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
         Err(Failure::Engine(error)) => {
-            print_error(format_args!("error {}: {}", error.code, error.message));
+            let message = proposal::plain(&error.message);
+            print_error(format_args!("error {}: {message}", error.code));
+            ExitCode::from(1)
+        }
+        Err(Failure::Refused(message)) => {
+            print_error(format_args!("error: {message}"));
             ExitCode::from(1)
         }
     }
@@ -144,6 +157,7 @@ fn run(args: &[OsString], work: &Path) -> Report {
             Ok((input, command, ttfautohint)) => build(input, command, ttfautohint, work),
             Err(message) => Failure::Usage(message).into(),
         },
+        ["proposal", ref rest @ ..] => proposal::run(rest, &engine(work)),
         [] => Failure::Usage("no command given".into()).into(),
         _ => Failure::Usage(format!("unknown arguments: {}", args.join(" "))).into(),
     }
@@ -224,7 +238,7 @@ fn summary_json(created: &Created) -> Result<String, Failure> {
 fn summary_text(created: &Created) -> String {
     let summary = tf_engine::query::font_summary(&created.handle.snapshot());
     let mut out = String::new();
-    let family = summary.family_name.as_deref().unwrap_or("-");
+    let family = proposal::plain(summary.family_name.as_deref().unwrap_or("-"));
     let _ = writeln!(out, "family: {family}");
     if let Some(upm) = summary.units_per_em {
         let _ = writeln!(out, "units per em: {upm}");
@@ -236,7 +250,7 @@ fn summary_text(created: &Created) -> String {
         let _ = writeln!(
             out,
             "  {}{default}: {} layers",
-            source.name,
+            proposal::plain(&source.name),
             source.layers.len()
         );
     }
@@ -248,7 +262,11 @@ fn summary_text(created: &Created) -> String {
             let _ = writeln!(
                 out,
                 "  {} {}: {} {} {}",
-                axis.tag, axis.name, axis.minimum, axis.default, axis.maximum
+                proposal::plain(&axis.tag),
+                proposal::plain(&axis.name),
+                axis.minimum,
+                axis.default,
+                axis.maximum
             );
         }
     }

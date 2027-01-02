@@ -348,37 +348,17 @@ impl AgentSession {
         let Some(work) = &self.work else {
             return Ok(None);
         };
-        let mut changes = self.handle.diff(work.sandbox)?.changes;
-        if changes.is_empty() {
-            self.discard();
-            return Ok(None);
-        }
-        // Stable, so each part keeps its order.
-        changes.sort_by_key(|change| change.change != Change::Removed);
-        let after = self.handle.sandbox_state(work.sandbox)?;
-        let features = changes
-            .iter()
-            .filter_map(|change| match &change.entity {
-                Entity::FontData {
-                    source,
-                    entity: FontEntity::Features,
-                } => Some(FeatureChange {
-                    source: *source,
-                    lines: line_diff::diff(
-                        features_of(&work.base, *source),
-                        features_of(&after, *source),
-                    ),
-                }),
-                _ => None,
-            })
-            .collect();
-        Ok(Some(Proposal {
+        let found = describe(
+            &self.handle,
+            work.sandbox,
+            &work.base,
+            &work.commands,
             summary,
-            changes,
-            features,
-            commands: work.commands.clone(),
-            base: work.base.revision.0,
-        }))
+        )?;
+        if found.is_none() {
+            self.discard();
+        }
+        Ok(found.map(|(proposal, _)| proposal))
     }
 
     /// Brings the selected changes into the document as one undo step: the user accepted them.
@@ -414,6 +394,45 @@ impl Drop for AgentSession {
         self.discard();
         self.handle.agents().open.fetch_sub(1, Ordering::Relaxed);
     }
+}
+
+/// What `sandbox` changed since `base`, for the user to review, and its state; `None` when
+/// nothing differs.
+pub(crate) fn describe(
+    handle: &DocHandle,
+    sandbox: SandboxId,
+    base: &DocState,
+    commands: &[Command],
+    summary: String,
+) -> Result<Option<(Proposal, Arc<DocState>)>, CommandError> {
+    let mut changes = handle.diff(sandbox)?.changes;
+    if changes.is_empty() {
+        return Ok(None);
+    }
+    // Stable, so each part keeps its order.
+    changes.sort_by_key(|change| change.change != Change::Removed);
+    let after = handle.sandbox_state(sandbox)?;
+    let features = changes
+        .iter()
+        .filter_map(|change| match &change.entity {
+            Entity::FontData {
+                source,
+                entity: FontEntity::Features,
+            } => Some(FeatureChange {
+                source: *source,
+                lines: line_diff::diff(features_of(base, *source), features_of(&after, *source)),
+            }),
+            _ => None,
+        })
+        .collect();
+    let proposal = Proposal {
+        summary,
+        changes,
+        features,
+        commands: commands.to_vec(),
+        base: base.revision.0,
+    };
+    Ok(Some((proposal, after)))
 }
 
 fn render(answer: Result<Value, CommandError>) -> ToolResult {

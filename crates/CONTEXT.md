@@ -11,7 +11,7 @@ pure: no I/O, no async runtime, no Tauri. Dependencies point inward only
 | `tf-boolean/` | adapter | [CONTEXT.md](tf-boolean/CONTEXT.md): boolean engine on linesweeper behind the `tf-geometry` port, with the regression corpus |
 | `tf-build/` | application | [CONTEXT.md](tf-build/CONTEXT.md): the export pipeline: validated plan, output styles, preparation, compile, hinting, WOFF2, files and build report, all behind ports |
 | `tf-cff/` | domain | [CONTEXT.md](tf-cff/CONTEXT.md): minimal CFF writer, cubic outlines to a `CFF ` table |
-| `tf-cli/` | driver | [CONTEXT.md](tf-cli/CONTEXT.md): the headless command line `typefaced` (`info`, `convert`) over the engine |
+| `tf-cli/` | driver | [CONTEXT.md](tf-cli/CONTEXT.md): the headless command line `typefaced` (`info`, `convert`, `build`, `proposal`) over the engine |
 | `tf-commands/` | application | [CONTEXT.md](tf-commands/CONTEXT.md): typed command catalog shared by UI, AI, MCP and CLI |
 | `tf-compile/` | adapter | [CONTEXT.md](tf-compile/CONTEXT.md): compiles UFO and designspace sources to TTF through fontc, in-process, and TTF to OTF; the `FontCompiler` adapter |
 | `tf-io/` | adapter | [CONTEXT.md](tf-io/CONTEXT.md): UFO, designspace and `.typefaced` load and save between norad and `tf-model`, with checks on untrusted input, the G10 shadow font and incremental saves; the `FontRepository` adapter; the command journal file; the folder of an export |

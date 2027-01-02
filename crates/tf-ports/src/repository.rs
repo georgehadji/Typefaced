@@ -95,6 +95,11 @@ pub trait FontRepository: Send + Sync {
     /// `.designspace` file, a `.typefaced` package).
     fn load(&self, path: &str) -> Result<Loaded, PortError>;
 
+    /// A hash of the content of every file of the document at `path`, in hex: it differs when
+    /// one byte does, and is the same in every version of the program. Files that feature code
+    /// includes from outside the document are not part of it.
+    fn fingerprint(&self, path: &str) -> Result<String, PortError>;
+
     /// Saves `font` where `session` was loaded or last saved, incrementally where it can.
     /// `force` overwrites files another program changed since. Returns what this save left out
     /// of the file, one line each.

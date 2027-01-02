@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::slice::from_ref;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use sha2::{Digest, Sha256};
 use tf_model::Font;
 use tf_ports::{FontRepository, Format, Loaded, PortError, Saved, SessionId};
 
@@ -21,9 +22,12 @@ use crate::IoError;
 use crate::atomic;
 use crate::designspace::{self, DesignspaceSession, load_designspace, save_designspace};
 use crate::incremental;
+use crate::limits::{LIMITS, MAX_FILE_BYTES, check_ufo};
 use crate::lock::{LockError, SaveLock};
 use crate::losses::{self, Target, losses};
-use crate::package::{self, NewProject, PackageSession, load_package, new_package, save_package};
+use crate::package::{
+    self, MAX_PACKAGE_BYTES, NewProject, PackageSession, load_package, new_package, save_package,
+};
 use crate::ufo::{self, UfoSession, load_ufo, save_ufo};
 
 /// The name of the UFO in a package made from a document that has none.
@@ -248,6 +252,51 @@ fn dropped(before: &BTreeSet<String>, after: &BTreeSet<String>) -> Option<String
     ))
 }
 
+fn unknown_format(path: &str) -> PortError {
+    PortError::new(
+        "E_IO",
+        format!("{path}: unknown format; expected .ufo, .designspace or .typefaced"),
+    )
+}
+
+/// Refuses what is not a file, or has more than `max` bytes, before anything reads it.
+fn check_file(path: &Path, max: u64) -> Result<(), PortError> {
+    let found = std::fs::metadata(path).map_err(|e| port(&IoError::io(path, &e)))?;
+    if found.is_file() && found.len() <= max {
+        return Ok(());
+    }
+    let megabytes = max >> 20;
+    Err(PortError::new(
+        "E_IO",
+        format!(
+            "{}: not a file, or larger than {megabytes} MB",
+            path.display()
+        ),
+    ))
+}
+
+/// Adds the file or the UFO folder at `path` to `hash`, as `name`.
+fn hash_all(path: &Path, name: &str, hash: &mut Sha256) -> std::io::Result<()> {
+    if path.is_dir() {
+        let mut names = Vec::new();
+        for entry in std::fs::read_dir(path)? {
+            names.push(entry?.file_name());
+        }
+        names.sort();
+        return names.iter().try_for_each(|file| {
+            let name = format!("{name}/{}", file.to_string_lossy());
+            hash_all(&path.join(file), &name, hash)
+        });
+    }
+    let mut content = Sha256::new();
+    std::io::copy(&mut std::fs::File::open(path)?, &mut content)?;
+    // With its length, so that no name runs into what follows it.
+    hash.update((name.len() as u64).to_le_bytes());
+    hash.update(name);
+    hash.update(content.finalize());
+    Ok(())
+}
+
 impl FontRepository for Repository {
     fn load(&self, path: &str) -> Result<Loaded, PortError> {
         let target = Path::new(path);
@@ -276,12 +325,7 @@ impl FontRepository for Repository {
                 let (font, session) = load_ufo(target).map_err(|e| port(&e))?;
                 (font, Entry::Ufo(target.into(), Box::new(session)), false)
             }
-            _ => {
-                return Err(PortError::new(
-                    "E_IO",
-                    format!("{path}: unknown format; expected .ufo, .designspace or .typefaced"),
-                ));
-            }
+            _ => return Err(unknown_format(path)),
         };
         let mut notes = load_notes(target, &entry);
         notes.extend(warnings(&font));
@@ -292,6 +336,47 @@ impl FontRepository for Repository {
             read_only,
             session: id,
         })
+    }
+
+    fn fingerprint(&self, path: &str) -> Result<String, PortError> {
+        let target = Path::new(path);
+        let _state = self.lock()?;
+        let format = extension(target);
+        let is_ufo = format == "ufo";
+        // A forged proposal can name any path: nothing else on the disk is read.
+        match format.as_str() {
+            "ufo" => {}
+            "designspace" => check_file(target, MAX_FILE_BYTES)?,
+            "typefaced" => check_file(target, MAX_PACKAGE_BYTES)?,
+            _ => return Err(unknown_format(path)),
+        }
+        let _lock = if is_ufo {
+            None
+        } else {
+            self.reading(target, &[target.into()])?
+        };
+        let mut ufos = match format.as_str() {
+            "ufo" => vec![target.to_path_buf()],
+            "designspace" => designspace::ufo_paths(target),
+            _ => Vec::new(),
+        };
+        // Sources can share a UFO.
+        let mut seen = BTreeSet::new();
+        ufos.retain(|ufo| seen.insert(ufo.clone()));
+        let _ufos = self.reading_ufos(target, &ufos)?;
+        let mut hash = Sha256::new();
+        let mut add = |file: &Path, name: &str| {
+            hash_all(file, name, &mut hash).map_err(|e| port(&IoError::io(file, &e)))
+        };
+        if !is_ufo {
+            add(target, "")?;
+        }
+        for (n, ufo) in ufos.iter().enumerate() {
+            // No links and no endless files.
+            check_ufo(ufo, LIMITS).map_err(|e| port(&e))?;
+            add(ufo, &n.to_string())?;
+        }
+        Ok(format!("{:x}", hash.finalize()))
     }
 
     fn save(&self, session: SessionId, font: &Font, force: bool) -> Result<Vec<String>, PortError> {

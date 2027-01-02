@@ -86,6 +86,11 @@ fn offered(descriptor: &Descriptor) -> bool {
     descriptor.ai_exposed && descriptor.kind != Kind::E
 }
 
+/// Whether agents may call the command.
+pub fn offers(command: CommandId) -> bool {
+    offered(&registry::command(command))
+}
+
 fn tool_name(id: &str) -> String {
     id.replace('.', "_")
 }
