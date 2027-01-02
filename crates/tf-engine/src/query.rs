@@ -1,15 +1,15 @@
 //! The catalog's queries, read from a [`DocState`] snapshot; they never change it.
 //! `query.fontSummary`, `query.listGlyphs`, `query.getGlyph`, `query.kerning` and
-//! `query.features` read a [`DocState`]; `query.diff` reads a sandbox of a [`Document`].
+//! `query.features` and `qa.run` read a [`DocState`]; `query.diff` reads a sandbox of a [`Document`].
 
 use std::collections::BTreeSet;
 
 use tf_commands::CommandError;
 use tf_commands::command::{GlyphId, KerningPair, KerningSide, LayerId, SourceId};
 use tf_commands::query::{
-    self as dto, AxisSummary, Features, FontSummary, GlyphDetail, GlyphField, GlyphPage,
-    GlyphSummary, Kerning, KerningGroup, LayerSummary, QueryDiff, QueryFeatures, QueryGetGlyph,
-    QueryKerning, QueryListGlyphs, SourceSummary,
+    self as dto, AxisSummary, Features, Findings, FontSummary, GlyphDetail, GlyphField, GlyphPage,
+    GlyphSummary, Kerning, KerningGroup, LayerSummary, QaRun, QueryDiff, QueryFeatures,
+    QueryGetGlyph, QueryKerning, QueryListGlyphs, SourceSummary,
 };
 use tf_commands::sandbox::ChangeSet;
 use tf_model::{
@@ -251,6 +251,13 @@ pub fn features(state: &DocState, p: &QueryFeatures) -> Result<Features, Command
     })
 }
 
+/// `qa.run`: what the checks of the export profile find.
+pub fn qa_run(state: &DocState, p: &QaRun) -> Findings {
+    Findings {
+        findings: tf_qa::run(&state.font, p.profile),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -347,6 +354,19 @@ mod tests {
         }))
         .unwrap();
         DocState::new(font, Revision(2))
+    }
+
+    #[test]
+    fn qa_run_checks_the_snapshot_for_the_profile() {
+        use tf_commands::query::{ExportProfile, Severity};
+        let run = |profile| qa_run(&state(), &QaRun { profile }).findings;
+        let stops = |check: &str, profile| {
+            let findings = run(profile);
+            let mut of_check = findings.iter().filter(|f| f.check == check);
+            of_check.any(|f| f.severity == Severity::Blocking)
+        };
+        assert!(stops("designspace", ExportProfile::Variable));
+        assert!(!stops("designspace", ExportProfile::Desktop));
     }
 
     #[test]

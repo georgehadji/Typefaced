@@ -15,7 +15,7 @@ Up: [tf-engine/CONTEXT.md](../CONTEXT.md).
 | `history.rs` | `History`: undo/redo stacks of `Arc<DocState>` with labels and touched entities, the cap (200 by default) and coalescing (`CoalesceKey`, 500 ms window, `User` commits only) |
 | `map.rs` | DTO ↔ model conversions (IDs, names a command writes and names it only looks up, texts, code points, finite units, glyph, glyph-layer and source lookup, packed outlines and point flags both ways, the open bit included, transforms both ways, wire counts) and `ModelError` → stable error code |
 | `patch.rs` | `patch`: the `tf_commands::Patch` for the UI replica, from the state and what a change touched: moved points only, whole outlines of changed layers, JSON ops for glyphs, layers, font data and the designspace |
-| `query.rs` | The catalog's queries: on a `DocState`, `query.fontSummary`, `listGlyphs` (glyph order: `public.glyphOrder`, then by ID), `getGlyph`, `kerning`, `features`; on a `Document`, `query.diff` (a sandbox's changes). The glyph summary and glyph-layer DTOs that patches reuse |
+| `query.rs` | The catalog's queries: on a `DocState`, `query.fontSummary`, `listGlyphs` (glyph order: `public.glyphOrder`, then by ID), `getGlyph`, `kerning`, `features`, and `qa.run`; on a `Document`, `query.diff` (a sandbox's changes). The glyph summary and glyph-layer DTOs that patches reuse |
 
 | Subfolder | Context |
 |---|---|

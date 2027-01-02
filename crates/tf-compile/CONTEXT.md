@@ -7,7 +7,7 @@ packs fonts as WOFF2, and hints static TTFs with ttfautohint (ADR-0018). Up: [cr
 
 | File | What it does |
 |---|---|
-| `Cargo.toml` | Crate manifest: depends on `fontc` (exact version pin, default features off, `rayon` on), `write-fonts`, `kurbo` and `norad` (exact pins, the versions in fontc's tree; norad with its `kurbo` feature), `fea-rs` (exact pin; the parser fontc uses, for the include check), `tf-model` (the rule for finite numbers), `tf-cff`, `tf-ports` (the ports it implements), `woofwoof` (exact pin; WOFF2), `tempfile` and `thiserror`; `skrifa` for tests and the bench; the binary `fake-hinter` for the hinting tests |
+| `Cargo.toml` | Crate manifest: depends on `fontc` (exact version pin, default features off, `rayon` on), `write-fonts`, `kurbo` and `norad` (exact pins, the versions in fontc's tree; norad with its `kurbo` feature), `fea-rs` (exact pin; the parser fontc uses, for the include check), `plist` (the numbers of norad's font info by key), `tf-qa` (the component and number rules), `tf-cff`, `tf-ports` (the ports it implements), `woofwoof` (exact pin; WOFF2), `tempfile` and `thiserror`; `skrifa` for tests and the bench; the binary `fake-hinter` for the hinting tests |
 
 | Subfolder | Context |
 |---|---|

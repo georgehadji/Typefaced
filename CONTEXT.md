@@ -51,6 +51,7 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | Preparing glyphs for export (decompose, remove overlaps, round, contour direction) | `crates/tf-ops/src/lib.rs` |
 | Geometry kernel (hit testing, point edits) | `crates/tf-geometry/src/lib.rs` → `crates/tf-wasm/src/lib.rs` → `packages/geometry-wasm` |
 | Instances of a designspace, master compatibility | `crates/tf-interp/src/instance.rs` (a static font) → `glyphs.rs`, `kerning.rs`, `info.rs`, `rules.rs` → `model.rs` (master weights); `compat.rs` (what stops a glyph) |
+| Checks before an export (`qa.run`) | `crates/tf-qa/src/lib.rs` (`CHECKS`) → `glyphs.rs`, `names.rs`, `designspace.rs`; rules shared with `tf-compile`: `export/` |
 | UI code | `apps/desktop/src/` |
 | Repository gates (layering, licenses, coverage, corpus) | `xtask/src/` |
 | Test fonts | `tests/fixtures/` (committed), `tests/corpus/` (downloaded) |
@@ -93,7 +94,7 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `crates/tf-compile/` | [CONTEXT.md](crates/tf-compile/CONTEXT.md) | Font compiler crate (adapter layer): UFO and designspace to TTF through fontc; TTF to OTF |
 | `crates/tf-compile/benches/` | [CONTEXT.md](crates/tf-compile/benches/CONTEXT.md) | Compile timing of one static style |
 | `crates/tf-compile/src/` | [CONTEXT.md](crates/tf-compile/src/CONTEXT.md) | Compile functions, OTF transplant, source outline reader, error type |
-| `crates/tf-compile/src/preflight/` | [CONTEXT.md](crates/tf-compile/src/preflight/CONTEXT.md) | Checks before a compile: components, numbers, includes |
+| `crates/tf-compile/src/preflight/` | [CONTEXT.md](crates/tf-compile/src/preflight/CONTEXT.md) | Checks before a compile: the files, the rules of `tf-qa`, includes |
 | `crates/tf-compile/examples/` | [CONTEXT.md](crates/tf-compile/examples/CONTEXT.md) | Timing programs for Spikes 1 and 2 |
 | `crates/tf-compile/tests/` | [CONTEXT.md](crates/tf-compile/tests/CONTEXT.md) | Fixture, preflight, corpus, designspace 5, OTF, WOFF2 and hinting tests |
 | `crates/tf-compile/tests/bin/` | [CONTEXT.md](crates/tf-compile/tests/bin/CONTEXT.md) | The stand-in for ttfautohint |
@@ -126,6 +127,10 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `crates/tf-ops/tests/` | [CONTEXT.md](crates/tf-ops/tests/CONTEXT.md) | The operations with the real boolean engine |
 | `crates/tf-ports/` | [CONTEXT.md](crates/tf-ports/CONTEXT.md) | Ports crate (application layer): `JournalStore`, `FontRepository` |
 | `crates/tf-ports/src/` | [CONTEXT.md](crates/tf-ports/src/CONTEXT.md) | The port traits |
+| `crates/tf-qa/` | [CONTEXT.md](crates/tf-qa/CONTEXT.md) | Export checks crate (application layer): `qa.run` |
+| `crates/tf-qa/src/` | [CONTEXT.md](crates/tf-qa/src/CONTEXT.md) | The list of checks and the checks |
+| `crates/tf-qa/src/export/` | [CONTEXT.md](crates/tf-qa/src/export/CONTEXT.md) | Component and number rules, shared with `tf-compile` |
+| `crates/tf-qa/tests/` | [CONTEXT.md](crates/tf-qa/tests/CONTEXT.md) | One font per check; corpus families |
 | `crates/tf-wasm/` | [CONTEXT.md](crates/tf-wasm/CONTEXT.md) | WebAssembly facade crate over `tf-geometry` (driver layer) |
 | `crates/tf-wasm/src/` | [CONTEXT.md](crates/tf-wasm/src/CONTEXT.md) | The exported WASM functions |
 | `docs/` | [CONTEXT.md](docs/CONTEXT.md) | Research, implementation plan, third-party notices |
@@ -329,6 +334,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   │   ├── kerning.removePairs.snap
 │   │   │   │   ├── kerning.setGroup.snap
 │   │   │   │   ├── kerning.setPairs.snap
+│   │   │   │   ├── qa.run.snap
 │   │   │   │   ├── query.diff.snap
 │   │   │   │   ├── query.features.snap
 │   │   │   │   ├── query.fontSummary.snap
@@ -351,11 +357,8 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   └── compile.rs
 │   │   ├── src/
 │   │   │   ├── preflight/
-│   │   │   │   ├── components.rs
-│   │   │   │   ├── graph.rs
 │   │   │   │   ├── includes.rs
 │   │   │   │   ├── mod.rs
-│   │   │   │   ├── numbers.rs
 │   │   │   │   └── project.rs
 │   │   │   ├── hint.rs
 │   │   │   ├── lib.rs
@@ -498,6 +501,22 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── lib.rs
 │   │   │   ├── packaging.rs
 │   │   │   └── repository.rs
+│   │   └── Cargo.toml
+│   ├── tf-qa/
+│   │   ├── src/
+│   │   │   ├── export/
+│   │   │   │   ├── components.rs
+│   │   │   │   ├── graph.rs
+│   │   │   │   ├── mod.rs
+│   │   │   │   └── numbers.rs
+│   │   │   ├── designspace.rs
+│   │   │   ├── glyphs.rs
+│   │   │   ├── lib.rs
+│   │   │   ├── names.rs
+│   │   │   └── subject.rs
+│   │   ├── tests/
+│   │   │   ├── checks.rs
+│   │   │   └── corpus.rs
 │   │   └── Cargo.toml
 │   └── tf-wasm/
 │       ├── src/lib.rs

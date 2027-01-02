@@ -72,6 +72,24 @@ pub fn instance(font: &Font, instance: &Instance) -> Result<Font, InterpError> {
     Ok(out)
 }
 
+/// Whether the designspace and the location and rules of `instance` allow [`instance`](fn@instance)
+/// to make it, without making it: only incompatible masters are left to
+/// [`check_compatibility`](crate::check_compatibility). An instance without a location is at the
+/// default location, so `Instance::default()` checks the designspace alone.
+pub fn check_instance(font: &Font, instance: &Instance) -> Result<(), InterpError> {
+    let designspace = font.designspace().ok_or(InterpError::NoDesignspace)?;
+    let mut masters = Masters::new(font, designspace, location(designspace, instance)?)?;
+    let all: Vec<(usize, ())> = (0..masters.layers.len()).map(|i| (i, ())).collect();
+    masters.weigh(&all)?;
+    let layer = masters.layers[masters.default];
+    let exists = |name: &Name| {
+        let glyph = font.glyphs().id_of(name).and_then(|id| font.glyph(id));
+        glyph.is_some_and(|glyph| glyph.layers.contains_key(&layer))
+    };
+    Swaps::new(designspace, &masters.target, exists)?;
+    Ok(())
+}
+
 /// The location of an instance, which may be that of a named location label.
 fn location<'a>(
     designspace: &'a Designspace,

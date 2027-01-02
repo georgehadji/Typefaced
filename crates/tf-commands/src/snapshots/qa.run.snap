@@ -1,0 +1,35 @@
+---
+source: crates/tf-commands/src/registry.rs
+---
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`qa.run`: check the font before an export.",
+  "properties": {
+    "profile": {
+      "anyOf": [
+        {
+          "const": "desktop",
+          "description": "A static TTF and a static OTF per style.",
+          "type": "string"
+        },
+        {
+          "const": "web",
+          "description": "A static WOFF2 per style.",
+          "type": "string"
+        },
+        {
+          "const": "variable",
+          "description": "One variable font, as TTF and WOFF2.",
+          "type": "string"
+        }
+      ],
+      "description": "The export to check for."
+    }
+  },
+  "required": [
+    "profile"
+  ],
+  "title": "QaRun",
+  "type": "object"
+}

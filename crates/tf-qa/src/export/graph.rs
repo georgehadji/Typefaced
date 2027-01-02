@@ -8,7 +8,7 @@ const LOOP_NODES: usize = 6;
 
 /// One thing and the things it uses, each with how often it uses it.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Node {
+pub struct Node {
     /// Its own size (points, bytes), without the things it uses.
     pub own: u64,
     pub uses: Vec<(usize, u64)>,
@@ -16,7 +16,7 @@ pub(super) struct Node {
 
 /// What [`measure`] finds out about one node.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct Extent {
+pub struct Extent {
     /// The node is part of a loop or uses one: `depth` and `total` then mean nothing.
     pub looped: bool,
     /// The longest chain of uses below the node; 0 when it uses nothing.
@@ -27,7 +27,7 @@ pub(super) struct Extent {
 
 /// A chain of uses that comes back to its start.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Loop {
+pub struct Loop {
     /// The first nodes of the loop, in order.
     pub nodes: Vec<usize>,
     /// How many nodes the loop has.
@@ -48,7 +48,7 @@ impl Loop {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct Measured {
+pub struct Measured {
     pub nodes: Vec<Node>,
     /// Every node, after all the nodes it uses (except around a loop).
     pub order: Vec<usize>,
@@ -78,7 +78,7 @@ impl Measured {
     }
 }
 
-pub(super) fn measure(nodes: Vec<Node>) -> Measured {
+pub fn measure(nodes: Vec<Node>) -> Measured {
     let mut state = vec![State::New; nodes.len()];
     let mut measured = Measured {
         order: Vec::with_capacity(nodes.len()),

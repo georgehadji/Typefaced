@@ -1,4 +1,5 @@
-//! The reads of the catalog (gate G4: 6 queries), their payloads and their responses.
+//! The reads of the catalog (gate G4: 6 queries; M2 adds `qa.run`), their payloads and their
+//! responses.
 //! A [`Query`] serializes as `{"id": "query.getGlyph", "args": {…}}`. The response of
 //! `query.diff` is the sandbox [`ChangeSet`](crate::sandbox::ChangeSet).
 
@@ -7,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::command::{
-    GlyphId, KerningPair, KerningPairKey, KerningSide, LayerId, SourceId, Transform,
+    Command, GlyphId, KerningPair, KerningPairKey, KerningSide, LayerId, SourceId, Transform,
 };
 use crate::packed::PackedOutline;
 
@@ -91,6 +92,26 @@ pub struct QueryDiff {
     pub sandbox: SandboxId,
 }
 
+/// What a font is exported as (M2 gate G4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum ExportProfile {
+    /// A static TTF and a static OTF per style.
+    Desktop,
+    /// A static WOFF2 per style.
+    Web,
+    /// One variable font, as TTF and WOFF2.
+    Variable,
+}
+
+/// `qa.run`: check the font before an export.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QaRun {
+    /// The export to check for.
+    pub profile: ExportProfile,
+}
+
 catalog! {
     /// A read-only query (kind Q).
     Query, QueryId {
@@ -106,6 +127,8 @@ catalog! {
         Features(QueryFeatures) = "query.features",
         /// `query.diff`.
         Diff(QueryDiff) = "query.diff",
+        /// `qa.run`.
+        QaRun(QaRun) = "qa.run",
     }
 }
 
@@ -269,6 +292,42 @@ pub struct Kerning {
 pub struct Features {
     /// The `features.fea` text; empty when the source has none.
     pub text: String,
+}
+
+/// How much a finding matters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum Severity {
+    /// The font cannot be exported.
+    Blocking,
+    /// The exported font has a flaw, or differs from what the user drew.
+    Warning,
+    /// Good to know.
+    Info,
+}
+
+/// One thing a check found.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Finding {
+    /// Id of the check, e.g. `contours`.
+    pub check: String,
+    /// How much it matters.
+    pub severity: Severity,
+    /// The glyph it is about, if it is about one.
+    pub glyph: Option<GlyphId>,
+    /// What is wrong and how to fix it.
+    pub message: String,
+    /// A command that fixes it, when one can.
+    pub fix: Option<Command>,
+}
+
+/// Response of `qa.run`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Findings {
+    /// The findings, the ones that stop an export first.
+    pub findings: Vec<Finding>,
 }
 
 #[cfg(test)]
