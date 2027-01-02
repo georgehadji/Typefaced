@@ -1,0 +1,30 @@
+[package]
+name = "tf-build"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The export pipeline: a validated plan, output styles, preparation, compile, hinting and WOFF2 behind ports (implementation plan §5.13)"
+
+[package.metadata.typefaced]
+layer = "application"
+
+[dependencies]
+kurbo = { workspace = true }
+# The findings of the preflight and the error codes.
+tf-commands = { path = "../tf-commands" }
+# The `BooleanEngine` trait.
+tf-geometry = { path = "../tf-geometry" }
+tf-interp = { path = "../tf-interp" }
+tf-model = { path = "../tf-model" }
+tf-ops = { path = "../tf-ops" }
+tf-ports = { path = "../tf-ports" }
+tf-qa = { path = "../tf-qa" }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tf-boolean = { path = "../tf-boolean" }
+
+[lints]
+workspace = true

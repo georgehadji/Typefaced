@@ -9,6 +9,7 @@ pure: no I/O, no async runtime, no Tauri. Dependencies point inward only
 |---|---|---|
 | `tf-ai-host/` | adapter | [CONTEXT.md](tf-ai-host/CONTEXT.md): AI egress host, the API key in the OS keychain and a streaming proxy that adds it |
 | `tf-boolean/` | adapter | [CONTEXT.md](tf-boolean/CONTEXT.md): boolean engine on linesweeper behind the `tf-geometry` port, with the regression corpus |
+| `tf-build/` | application | [CONTEXT.md](tf-build/CONTEXT.md): the export pipeline: validated plan, output styles, preparation, compile, hinting, WOFF2, all behind ports |
 | `tf-cff/` | domain | [CONTEXT.md](tf-cff/CONTEXT.md): minimal CFF writer, cubic outlines to a `CFF ` table |
 | `tf-cli/` | driver | [CONTEXT.md](tf-cli/CONTEXT.md): the headless command line `typefaced` (`info`, `convert`) over the engine |
 | `tf-commands/` | application | [CONTEXT.md](tf-commands/CONTEXT.md): typed command catalog shared by UI, AI, MCP and CLI |
@@ -17,7 +18,7 @@ pure: no I/O, no async runtime, no Tauri. Dependencies point inward only
 | `tf-model/` | domain | [CONTEXT.md](tf-model/CONTEXT.md): domain model of a font project on persistent collections (glyph table, sources, designspace) |
 | `tf-engine/` | application | [CONTEXT.md](tf-engine/CONTEXT.md): document engine, pure reducers, undo/redo history, transactions, sandboxes, the document actor and its command journal |
 | `tf-ops/` | domain | [CONTEXT.md](tf-ops/CONTEXT.md): pure operations that prepare a font for export (decompose, remove overlaps, round, contour direction) |
-| `tf-ports/` | application | [CONTEXT.md](tf-ports/CONTEXT.md): the ports adapters implement (`JournalStore`, `FontRepository`, `FontCompiler`) |
+| `tf-ports/` | application | [CONTEXT.md](tf-ports/CONTEXT.md): the ports adapters implement (`JournalStore`, `FontRepository`, `FontCompiler`, `Hinter`, `Woff2Codec`) |
 | `tf-qa/` | application | [CONTEXT.md](tf-qa/CONTEXT.md): checks of a font before an export (`qa.run`), and the component and number rules `tf-compile` shares |
 | `tf-interp/` | domain | [CONTEXT.md](tf-interp/CONTEXT.md): instances of a designspace as static fonts through the OpenType variation model, and the compatibility check of masters |
 | `tf-geometry/` | domain | [CONTEXT.md](tf-geometry/CONTEXT.md): geometry kernel on packed outlines (hit testing, point edits) |

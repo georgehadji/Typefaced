@@ -65,7 +65,7 @@ fn load(path: &Path) -> Font {
 fn from(source: &Path) -> CompileRequest {
     CompileRequest {
         source: Some(source.to_path_buf()),
-        shared_features: None,
+        ..CompileRequest::default()
     }
 }
 
@@ -281,6 +281,26 @@ fn includes_are_read_from_the_folder_of_the_font_and_from_its_ufo() {
 }
 
 #[test]
+fn a_font_made_from_one_master_includes_from_the_ufo_of_that_master() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("masters/Light.ufo");
+    // One file next to the UFO, and one in the folder of the designspace.
+    ufo(&path, "include(own.fea);\ninclude(../common.fea);");
+    let file = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+    file("masters/own.fea", "feature kern { pos A O -50; } kern;");
+    file("common.fea", "feature liga { sub A O by A; } liga;");
+    let request = CompileRequest {
+        master: Some("masters/Light.ufo".into()),
+        ..from(&dir.path().join("Test.designspace"))
+    };
+
+    let bytes = ttf(&load(&path), &request).unwrap();
+
+    assert!(FontRef::new(&bytes).unwrap().gpos().is_ok());
+    assert!(FontRef::new(&bytes).unwrap().gsub().is_ok());
+}
+
+#[test]
 fn an_include_from_outside_is_refused_unless_the_user_shares_its_folder() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("family/font.ufo");
@@ -327,8 +347,8 @@ fn a_font_that_was_never_saved_includes_only_from_the_shared_folder() {
     assert_eq!(error.code, "E_PREFLIGHT_FAILED", "{error}");
 
     let request = CompileRequest {
-        source: None,
         shared_features: Some(dir.path().to_path_buf()),
+        ..CompileRequest::default()
     };
     assert!(ttf(&font, &request).is_ok());
 }

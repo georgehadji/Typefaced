@@ -109,12 +109,7 @@ pub(crate) fn format_of(path: &str) -> Option<Format> {
 /// A repository error as a command error with the same stable code (`E_IO` for a code the
 /// catalog does not know).
 pub(crate) fn port_error(error: PortError) -> CommandError {
-    let code = ErrorCode::ALL
-        .iter()
-        .copied()
-        .find(|c| c.as_str() == error.code)
-        .unwrap_or(ErrorCode::Io);
-    CommandError::new(code, error.message)
+    CommandError::from_wire(error.code, error.message)
 }
 
 /// Whether two paths name the same file (resolved when both exist).

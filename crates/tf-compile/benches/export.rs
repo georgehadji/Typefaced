@@ -32,7 +32,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (font, _) = tf_io::load_ufo(&ufo)?;
     let request = CompileRequest {
         source: Some(ufo.clone()),
-        shared_features: None,
+        ..CompileRequest::default()
     };
     let port = Compiler::default();
     let formats: [(&str, Compile); 4] = [

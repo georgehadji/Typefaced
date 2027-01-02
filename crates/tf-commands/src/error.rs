@@ -97,6 +97,12 @@ error_codes! {
     CompileFailed = "E_COMPILE_FAILED",
     /// The font compiler crashed on the font.
     CompilerPanicked = "E_COMPILER_PANICKED",
+    /// The user cancelled the export.
+    ExportCancelled = "E_EXPORT_CANCELLED",
+    /// The masters of a glyph do not match, so nothing can be made between them.
+    IncompatibleMasters = "E_INCOMPATIBLE_MASTERS",
+    /// A location is outside the range of an axis.
+    LocationOutOfRange = "E_LOCATION_OUT_OF_RANGE",
 }
 
 impl std::fmt::Display for ErrorCode {
@@ -125,6 +131,12 @@ impl CommandError {
             message: message.into(),
         }
     }
+
+    /// The error of a port, which has its code as text. `E_IO` for a code not in the catalog.
+    pub fn from_wire(code: &str, message: impl Into<String>) -> Self {
+        let known = ErrorCode::ALL.iter().find(|c| c.as_str() == code);
+        Self::new(known.copied().unwrap_or(ErrorCode::Io), message)
+    }
 }
 
 #[cfg(test)]
@@ -137,7 +149,7 @@ mod tests {
     fn every_code_exists_once() {
         let codes: HashSet<&str> = ErrorCode::ALL.iter().map(|c| c.as_str()).collect();
 
-        assert_eq!(ErrorCode::ALL.len(), 32);
+        assert_eq!(ErrorCode::ALL.len(), 38);
         assert_eq!(codes.len(), ErrorCode::ALL.len());
         assert!(codes.iter().all(|c| c.starts_with("E_")));
     }
@@ -185,6 +197,9 @@ mod tests {
                 "E_PREFLIGHT_FAILED",
                 "E_COMPILE_FAILED",
                 "E_COMPILER_PANICKED",
+                "E_EXPORT_CANCELLED",
+                "E_INCOMPATIBLE_MASTERS",
+                "E_LOCATION_OUT_OF_RANGE",
             ]
         );
     }
