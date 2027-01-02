@@ -150,7 +150,7 @@ fn one_ufo_gives_desktop_and_web_fonts() {
     assert_eq!(report.outputs.len(), 2);
     for output in &report.outputs {
         let size = std::fs::metadata(desktop.join(&output.name)).unwrap().len();
-        assert_eq!(output.size as u64, size);
+        assert_eq!(u64::from(output.size), size);
     }
     let files = [
         (&desktop, "TypefacedTest-Regular.ttf", "glyf"),

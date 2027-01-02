@@ -53,7 +53,7 @@ pub struct Descriptor {
     pub description: &'static str,
     /// One complete example as JSON: `{"id": …, "args": {…}}`.
     pub example: &'static str,
-    /// Side-effect class. `doc.saveAs` with `overwrite` is D at run time
+    /// Side-effect class. `doc.saveAs` and `export.build` with `overwrite` are D at run time
     /// ([`crate::Command::kind`]).
     pub kind: Kind,
     /// The workspaces that expose it.
@@ -373,6 +373,15 @@ pub fn command(id: CommandId) -> Descriptor {
             "Replace the OpenType feature code (features.fea) of one source.",
             r#"{"id":"features.setCode","args":{"source":null,"text":"languagesystem DFLT dflt;\n"}}"#,
         ),
+        C::ExportBuild => entry(
+            s,
+            E,
+            BOTH,
+            true,
+            "Export fonts",
+            "Build fonts from the document as it is now and write them into a folder, with a report. desktop: a TTF and an OTF per style; web: a WOFF2 per style; variable: one variable font as TTF and WOFF2. Blocking findings of qa.run stop it. Replacing existing files needs overwrite: true and is destructive.",
+            r#"{"id":"export.build","args":{"profile":"desktop","destination":"C:/Fonts/Inria","options":{"hint":false,"sharedFeatures":null},"overwrite":false}}"#,
+        ),
     }
 }
 
@@ -664,12 +673,12 @@ mod tests {
     }
 
     #[test]
-    fn the_catalog_has_31_commands_and_7_queries_with_unique_ids() {
+    fn the_catalog_has_32_commands_and_7_queries_with_unique_ids() {
         let ids: HashSet<&str> = all().iter().map(|(d, _)| d.id).collect();
 
-        assert_eq!(CommandId::ALL.len(), 31);
+        assert_eq!(CommandId::ALL.len(), 32);
         assert_eq!(QueryId::ALL.len(), 7);
-        assert_eq!(ids.len(), 38);
+        assert_eq!(ids.len(), 39);
     }
 
     #[test]
@@ -742,6 +751,7 @@ mod tests {
                 C::DocNew | C::DocOpen | C::DocSave | C::DocSaveAs | C::DocClose => {
                     (Kind::E, false, BOTH)
                 }
+                C::ExportBuild => (Kind::E, true, BOTH),
                 C::DocUndo | C::DocRedo => (Kind::M, false, BOTH),
                 C::GlyphDelete => (Kind::D, true, BOTH),
                 C::GlyphMovePoints

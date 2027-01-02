@@ -6,4 +6,4 @@ Tests that run the `typefaced` binary (`CARGO_BIN_EXE_typefaced`) on
 
 | File | What it does |
 |---|---|
-| `cli.rs` | `info` as text and JSON; `convert` UFO → `.typefaced` → UFO reads back equal in norad; an existing output is `E_TARGET_EXISTS` (exit 1) until `--force`; a missing input exits 1 with `E_IO`; usage errors exit 2; load and save warnings on the error stream, and in the JSON; a closed pipe exits 0, a full disk 1 (Linux), an argument that is not Unicode 2 (Unix) |
+| `cli.rs` | `info` as text and JSON; `convert` UFO → `.typefaced` → UFO reads back equal in norad; an existing output is `E_TARGET_EXISTS` (exit 1) until `--force`; a missing input exits 1 with `E_IO`; `build` with each profile, existing files, a missing hinter and refused options; usage errors exit 2; load and save warnings on the error stream, and in the JSON; a closed pipe exits 0, a full disk 1 (Linux), an argument that is not Unicode 2 (Unix) |

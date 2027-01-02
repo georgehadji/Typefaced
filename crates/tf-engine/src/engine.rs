@@ -17,6 +17,7 @@
 //! [`Engine::recover`] opens the document it describes.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -24,13 +25,15 @@ use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use arc_swap::ArcSwap;
-use tf_commands::command::DocTemplate;
+use tf_commands::build::Progress;
+use tf_commands::command::{DocTemplate, ExportBuild};
 use tf_commands::query::SandboxId;
 use tf_commands::sandbox::{ChangeSelection, ChangeSet, MergeReport};
 use tf_commands::{Command, CommandError, ErrorCode, Patch};
 use tf_model::Font;
 use tf_ports::{FontRepository, JournalStore, PortError, SessionId};
 
+use crate::build::{self, BuildJob, BuildService};
 use crate::ctx::{ExecCtx, Revision, TxnId};
 use crate::document::{DocState, Document, Outcome};
 use crate::files::{self, Files};
@@ -55,12 +58,15 @@ pub enum EngineEvent {
     /// The change or the save stands and the document goes on, but without a journal: a later
     /// record would leave a gap that replay cannot cross.
     JournalFailed { message: String },
+    /// An `export.build` is about to start a stage.
+    BuildProgress(Progress),
 }
 
 /// Opens documents, each on its own actor thread.
 pub struct Engine {
     clock: Clock,
     repository: Option<Arc<dyn FontRepository>>,
+    builder: Option<Arc<dyn BuildService>>,
 }
 
 /// A document [`Engine::create`] or [`Engine::recover`] opened.
@@ -90,6 +96,7 @@ impl Engine {
         Self {
             clock: Arc::new(clock),
             repository: None,
+            builder: None,
         }
     }
 
@@ -97,6 +104,13 @@ impl Engine {
     #[must_use]
     pub fn with_repository(mut self, repository: Arc<dyn FontRepository>) -> Self {
         self.repository = Some(repository);
+        self
+    }
+
+    /// This engine with `builder` for `export.build`.
+    #[must_use]
+    pub fn with_builder(mut self, builder: Arc<dyn BuildService>) -> Self {
+        self.builder = Some(builder);
         self
     }
 
@@ -175,6 +189,7 @@ impl Engine {
         journal::write(store.as_mut(), &header)?;
         let files = Files {
             repository: self.repository.clone(),
+            builder: self.builder.clone(),
             session,
             detached: None,
             based: source.is_none(),
@@ -255,6 +270,7 @@ impl Engine {
         }
         let mut files = Files {
             repository: self.repository.clone(),
+            builder: self.builder.clone(),
             session,
             detached: None,
             // A save elsewhere ends it.
@@ -306,6 +322,7 @@ impl Engine {
     ) -> Result<DocHandle, JournalError> {
         let current = Arc::new(ArcSwap::new(Arc::clone(document.state())));
         let journaled = Arc::new(AtomicBool::new(true));
+        let cancel = Arc::new(AtomicBool::new(false));
         // Unbounded: callers block on their reply, so at most one call per caller waits.
         let (mailbox, inbox) = mpsc::channel();
         let actor = Actor {
@@ -315,6 +332,7 @@ impl Engine {
             clock: Arc::clone(&self.clock),
             current: Arc::clone(&current),
             subscribers: Vec::new(),
+            cancel: Arc::clone(&cancel),
             files,
         };
         thread::Builder::new()
@@ -324,6 +342,7 @@ impl Engine {
             mailbox,
             current,
             journaled,
+            cancel,
         })
     }
 }
@@ -340,6 +359,7 @@ pub struct DocHandle {
     mailbox: Sender<Message>,
     current: Arc<ArcSwap<DocState>>,
     journaled: Arc<AtomicBool>,
+    cancel: Arc<AtomicBool>,
 }
 
 impl DocHandle {
@@ -362,9 +382,20 @@ impl DocHandle {
         self.ask(|reply| Message::Subscribe { reply })
     }
 
+    /// Stops the `export.build` that another thread is waiting for; it ends with
+    /// `E_EXPORT_CANCELLED`, unless it already writes its files. Not a message: the mailbox is
+    /// read only after the build.
+    pub fn cancel_build(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
     /// [`Document::execute`], `doc.undo` and `doc.redo` included. The actor replaces
     /// `ctx.at_ms` with its clock's time.
     pub fn execute(&self, ctx: &ExecCtx, command: &Command) -> Result<Outcome, CommandError> {
+        if let Command::ExportBuild(_) = command {
+            // Here and not when the build starts: a cancel may come while it waits its turn.
+            self.cancel.store(false, Ordering::Relaxed);
+        }
         let op = Op::Command {
             origin: ctx.origin.clone(),
             txn: ctx.txn,
@@ -506,6 +537,8 @@ struct Actor {
     clock: Clock,
     current: Arc<ArcSwap<DocState>>,
     subscribers: Vec<Sender<EngineEvent>>,
+    /// Shared with the handles: stops the running build.
+    cancel: Arc<AtomicBool>,
     files: Files,
 }
 
@@ -590,7 +623,7 @@ impl Actor {
         Ok(reply)
     }
 
-    /// `doc.save`, `doc.saveAs` and `doc.close` ([`crate::files`]). What the saved file does not
+    /// `doc.save`, `doc.saveAs` and `doc.close` ([`crate::files`]), and `export.build`. What the saved file does not
     /// hold comes back as [`Event::Warning`]s.
     fn file_command(&mut self, command: &Command) -> Result<Outcome, CommandError> {
         let state = Arc::clone(self.document.state());
@@ -601,6 +634,7 @@ impl Actor {
             .ok_or_else(files::no_repository);
         let mut warnings = Vec::new();
         match command {
+            Command::ExportBuild(p) => return self.export(&state, p),
             Command::DocSave(_) => {
                 if self.files.read_only {
                     return Err(CommandError::new(
@@ -694,6 +728,27 @@ impl Actor {
                 .into_iter()
                 .map(|message| Event::Warning { message })
                 .collect(),
+            touched: BTreeSet::new(),
+        })
+    }
+
+    /// `export.build` ([`crate::build`]).
+    fn export(&mut self, state: &DocState, command: &ExportBuild) -> Result<Outcome, CommandError> {
+        let (builder, cancel) = (self.files.builder.clone(), Arc::clone(&self.cancel));
+        let source = self.files.path.clone();
+        let job = BuildJob {
+            font: &state.font,
+            revision: state.revision,
+            source: source.as_deref().map(Path::new),
+            command,
+        };
+        let mut progress = |progress| self.broadcast(EngineEvent::BuildProgress(progress));
+        let report = build::run(builder.as_deref(), job, &cancel, &mut progress)?;
+        Ok(Outcome {
+            revision: state.revision,
+            events: vec![Event::Exported {
+                report: Box::new(report),
+            }],
             touched: BTreeSet::new(),
         })
     }
@@ -911,7 +966,9 @@ mod tests {
                     assert_eq!(patch.revision, revision.0);
                     *revision
                 }
-                EngineEvent::JournalFailed { .. } => panic!("the journal works"),
+                EngineEvent::JournalFailed { .. } | EngineEvent::BuildProgress(_) => {
+                    panic!("the journal works and nothing is built")
+                }
             })
             .collect();
         assert_eq!(revisions, [Revision(1), Revision(2)]);
@@ -960,7 +1017,7 @@ mod tests {
             .iter()
             .map(|event| match event {
                 EngineEvent::Changed { revision, .. } => revision.0,
-                EngineEvent::JournalFailed { .. } => 0,
+                EngineEvent::JournalFailed { .. } | EngineEvent::BuildProgress(_) => 0,
             })
             .collect();
         assert_eq!(revisions, (1..=200).collect::<Vec<_>>());

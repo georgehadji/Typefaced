@@ -15,6 +15,7 @@ Up: [src/CONTEXT.md](../CONTEXT.md).
 | `doc.save.snap` | `doc.save` |
 | `doc.saveAs.snap` | `doc.saveAs` |
 | `doc.undo.snap` | `doc.undo` |
+| `export.build.snap` | `export.build` |
 | `features.setCode.snap` | `features.setCode` |
 | `font.setInfo.snap` | `font.setInfo` |
 | `font.setVerticalMetrics.snap` | `font.setVerticalMetrics` |

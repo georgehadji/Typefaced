@@ -11,6 +11,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use tf_commands::build::BuildReport;
 use tf_commands::{Command, CommandError, CommandId, ErrorCode};
 use tf_model::{Font, Glyph, GlyphId, GlyphLayer, LayerId, Name, SourceId};
 
@@ -55,6 +56,8 @@ pub enum Event {
     GlyphCreated { id: GlyphId, name: Name },
     /// The command succeeded, but something needs the user's attention.
     Warning { message: String },
+    /// `export.build` wrote these files.
+    Exported { report: Box<BuildReport> },
 }
 
 /// What a reducer returns: the next state, its events and the entities it changed. An
@@ -113,15 +116,18 @@ pub fn reduce(state: &DocState, command: &Command) -> Result<Reduced, CommandErr
     // No wildcard: a new catalog command must get an arm.
     match command {
         // File commands run on the engine and the actor (`crate::files`), never here.
-        C::DocNew(_) | C::DocOpen(_) | C::DocSave(_) | C::DocSaveAs(_) | C::DocClose(_) => {
-            Err(CommandError::new(
-                ErrorCode::NotImplemented,
-                format!(
-                    "{} reaches files: the engine runs it, not a reducer",
-                    command.id().as_str()
-                ),
-            ))
-        }
+        C::DocNew(_)
+        | C::DocOpen(_)
+        | C::DocSave(_)
+        | C::DocSaveAs(_)
+        | C::DocClose(_)
+        | C::ExportBuild(_) => Err(CommandError::new(
+            ErrorCode::NotImplemented,
+            format!(
+                "{} reaches files: the engine runs it, not a reducer",
+                command.id().as_str()
+            ),
+        )),
         C::DocUndo(_) | C::DocRedo(_) => Err(history_only(command.id())),
         C::GlyphCreate(p) => structure::create(state, p),
         C::GlyphDelete(p) => structure::delete(state, p),

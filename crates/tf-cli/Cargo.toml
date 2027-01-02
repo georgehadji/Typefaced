@@ -17,11 +17,16 @@ path = "src/main.rs"
 
 [dependencies]
 serde_json = { workspace = true }
+# The tools of `typefaced build`, behind the engine's build service.
+tf-boolean = { path = "../tf-boolean" }
+tf-build = { path = "../tf-build" }
 tf-commands = { path = "../tf-commands" }
+tf-compile = { path = "../tf-compile" }
 tf-engine = { path = "../tf-engine" }
-# Only to build the repository the engine is given (the composition root); the CLI never
+# Only for the repository and the output folder (the composition root); the CLI never
 # calls tf-io's load or save functions (AGENTS.md: no back doors).
 tf-io = { path = "../tf-io" }
+tf-ports = { path = "../tf-ports" }
 
 [dev-dependencies]
 # The convert test compares the round-tripped UFO with the fixture as norad reads both.

@@ -7,7 +7,7 @@ load and save functions. Up: [crates/CONTEXT.md](../CONTEXT.md).
 
 | File | What it does |
 |---|---|
-| `Cargo.toml` | Crate manifest: binary `typefaced`; `tf-engine`, `tf-commands`, `tf-io` (only to build the repository), `serde_json` (`info --json`); `norad` for the convert test |
+| `Cargo.toml` | Crate manifest: binary `typefaced`; `tf-engine`, `tf-commands`, `tf-io` (only to build the repository and the output folder), the tools of a build (`tf-build`, `tf-compile`, `tf-boolean`, `tf-ports`), `serde_json` (`info --json`); `norad` for the convert test |
 
 | Subfolder | Context |
 |---|---|

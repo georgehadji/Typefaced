@@ -1,6 +1,6 @@
 //! Why a build ends without fonts, with the stable error codes (implementation plan §10.1).
 
-use tf_commands::query::Finding;
+use tf_commands::query::{Finding, Severity};
 use tf_commands::{CommandError, ErrorCode};
 use tf_interp::InterpError;
 use tf_ports::PortError;
@@ -37,7 +37,15 @@ impl From<PortError> for BuildError {
 
 impl From<BuildError> for CommandError {
     fn from(error: BuildError) -> Self {
-        let message = error.to_string();
+        // All of them: the code and the message are all that a client gets.
+        let message = match &error {
+            BuildError::Preflight(findings) => {
+                let blocking = findings.iter().filter(|f| f.severity == Severity::Blocking);
+                let lines: String = blocking.map(|f| format!("\n- {}", f.message)).collect();
+                format!("the font has problems that stop the export:{lines}")
+            }
+            _ => error.to_string(),
+        };
         let code = match error {
             BuildError::Port(error) => return Self::from_wire(error.code, message),
             BuildError::HintedVariable => ErrorCode::InvalidField,

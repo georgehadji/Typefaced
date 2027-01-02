@@ -1,6 +1,6 @@
 //! The document commands that reach files (M1 Step 13, Appendix A kind E/D): `doc.new` and
 //! `doc.open` create a document ([`crate::Engine::create`]); `doc.save`, `doc.saveAs` and
-//! `doc.close` run on its actor. All of them go through the injected
+//! `doc.close` run on its actor, and so does `export.build` ([`crate::build`]). All of them go through the injected
 //! [`FontRepository`]. None is a reducer or is replayed: the journal only notes where the
 //! document was saved ([`crate::journal`]).
 
@@ -13,11 +13,14 @@ use tf_model::{
 };
 use tf_ports::{FontRepository, Format, PortError, SessionId};
 
+use crate::build::BuildService;
 use crate::map::model_error;
 
 /// What the actor knows about the document's files.
 pub(crate) struct Files {
     pub repository: Option<Arc<dyn FontRepository>>,
+    /// Runs `export.build`.
+    pub builder: Option<Arc<dyn BuildService>>,
     /// The repository's session for the document's file; `None` for a new document. While
     /// `detached` is set it is the session of the file the journal started from: it still
     /// gives `doc.saveAs` the file names and the files the model does not know.
@@ -46,6 +49,7 @@ pub(crate) fn is_file_command(command: &Command) -> bool {
             | Command::DocSave(_)
             | Command::DocSaveAs(_)
             | Command::DocClose(_)
+            | Command::ExportBuild(_)
     )
 }
 

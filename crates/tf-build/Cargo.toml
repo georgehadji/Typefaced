@@ -13,7 +13,6 @@ layer = "application"
 [dependencies]
 kurbo = { workspace = true }
 # The build report: JSON, with the SHA-256 of every file.
-serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = "0.10.9"
 # The findings of the preflight and the error codes.

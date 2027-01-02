@@ -13,8 +13,8 @@ use tf_ports::{CompileRequest, FontCompiler, Hinter, OutputSink, PortError, Woff
 use crate::names::file_stem;
 use crate::plan::styles;
 use crate::progress::Cancellable;
-use crate::report::{Hinting, REPORT_FILE, Timer};
-use crate::{BuildError, BuildReport, CancelFlag, ExportPlan, Output, Progress, Stage, Validated};
+use crate::report::{self, REPORT_FILE, Timer};
+use crate::{BuildError, BuildReport, CancelFlag, ExportPlan, Progress, Stage, Validated};
 
 /// The tools of a build.
 pub struct Build<'a, E> {
@@ -61,11 +61,16 @@ impl<E: BooleanEngine> Build<'_, E> {
         let profile = request.profile;
         let styles = styles(&font, profile);
         let total = styles.len();
+        let count = |styles| u32::try_from(styles).unwrap_or(u32::MAX);
         self.sink.check(REPORT_FILE, request.overwrite)?;
         let mut timer = Timer::new(self.clock);
         let mut start = |stage, done| {
             timer.start(stage);
-            progress(Progress { stage, done, total });
+            progress(Progress {
+                stage,
+                done: count(done),
+                total: count(total),
+            });
             match cancel.is_cancelled() {
                 true => Err(BuildError::Cancelled),
                 false => Ok(()),
@@ -137,7 +142,7 @@ impl<E: BooleanEngine> Build<'_, E> {
             } = font;
             let mut output = |extension, bytes: Vec<u8>| {
                 let name = format!("{stem}.{extension}");
-                files.push((Output::new(&name, &style, &bytes), bytes));
+                files.push((report::output(&name, &style, &bytes), bytes));
             };
             start(Stage::Compile, done)?;
             let mut ttf = self.compiler.compile_ttf(&ttf, &from)?;
@@ -169,7 +174,7 @@ impl<E: BooleanEngine> Build<'_, E> {
         let report = BuildReport {
             revision: request.revision,
             profile,
-            hinting: hinting.map(|options| Hinting::new(self.hinter.version(), options)),
+            hinting: hinting.map(|options| report::hinting(self.hinter.version(), options)),
             shared_features: request.compile.shared_features.is_some(),
             compiler: self.compiler.version(),
             findings,

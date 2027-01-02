@@ -1,0 +1,68 @@
+---
+source: crates/tf-commands/src/registry.rs
+---
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`export.build`: build fonts from the document as it is now, saved or not, and write them\nwith a build report.",
+  "properties": {
+    "destination": {
+      "description": "The folder for the files; it is made when it does not exist.",
+      "type": "string"
+    },
+    "options": {
+      "additionalProperties": false,
+      "description": "How to make them.",
+      "properties": {
+        "hint": {
+          "description": "Hint the TrueType fonts. Not for the variable profile.",
+          "type": "boolean"
+        },
+        "sharedFeatures": {
+          "description": "Another folder that feature code may include files from; only one the user picked.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "hint",
+        "sharedFeatures"
+      ],
+      "type": "object"
+    },
+    "overwrite": {
+      "description": "Replace existing files (destructive).",
+      "type": "boolean"
+    },
+    "profile": {
+      "anyOf": [
+        {
+          "const": "desktop",
+          "description": "A static TTF and a static OTF per style.",
+          "type": "string"
+        },
+        {
+          "const": "web",
+          "description": "A static WOFF2 per style.",
+          "type": "string"
+        },
+        {
+          "const": "variable",
+          "description": "One variable font, as TTF and WOFF2.",
+          "type": "string"
+        }
+      ],
+      "description": "Which files to make."
+    }
+  },
+  "required": [
+    "destination",
+    "options",
+    "overwrite",
+    "profile"
+  ],
+  "title": "ExportBuild",
+  "type": "object"
+}
