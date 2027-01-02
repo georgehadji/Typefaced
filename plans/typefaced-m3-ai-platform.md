@@ -320,9 +320,9 @@ cargo bench -p tf-engine --bench commit --locked
 - Agent sessions (Step 4) write an audit line per tool call, from the app and from MCP.
 
 **Tasks.**
-1. Create `tf-platform` with `AppDirs`: the per-user data folder, the same path Tauri gives the desktop (a test on Windows compares them). Tests and evals pass another folder; in the CLI that is the environment variable `TYPEFACED_DATA_DIR`, and the CLI says on stderr when it is set.
+1. Create `tf-platform` with `AppDirs`: the per-user data folder, the same path Tauri gives the desktop (a test on Windows compares them). Tests and evals pass another folder (the CLI's environment variable for it comes in Step 5).
 2. `AiSettings` in `ai-settings.json`: `enabled` (default false), the projects where AI is on (by canonical path), the budgets. Writes go through a temp file and a rename. A missing file means off. **A file that cannot be read means off**, with a message, and is never overwritten.
-3. A watch for long work: `AiSettings::revoked(project)` reads the file again when its time stamp changed. Callers ask it before each call and about once a second while something runs, so `typefaced ai off` in another process works too.
+3. A watch for long work: `AiSettingsFile::revoked(project)` reads the file each time: a time stamp could miss a change, or that the file can no longer be read. Callers ask it before each call and about once a second while something runs, so `typefaced ai off` in another process works too.
 4. The `AuditLog` port in `tf-ports` and its JSON-lines adapter: time, who (app session or MCP client), project, tool, input, result or error, duration. Inputs and results over 64 KB are cut with a mark. `UsageLedger` in `tf-ai-host` uses the same append code.
 5. Amend ADR-0009 (switch and opt-in).
 
@@ -362,7 +362,7 @@ cargo test -p tf-platform -p tf-ai-host
 1. `TaskGrant`: made in Rust for a live session, with project, playbook, models, `max_tokens` and budget, and a random id. `EgressHost::fetch` needs one and checks: the grant is live, AI is on, the project is opted in, the model and `max_tokens` are those of the playbook. `ai_fetch` takes the id and looks the grant up; with none it refuses. Change `ProxyRequest` or the command's arguments, the bindings and `tauriFetch.ts` together.
 2. Ask `revoked` while a request runs, and abort it when the answer is yes.
 3. Read the response stream as it passes: served model, token counts, OpenRouter's `usage.cost`. It must not delay, change or buffer the bytes the SDK gets, and must cope with events split over chunks. Write them to the ledger with the task.
-4. Budgets. **The rule:** one request in flight per task; a request starts only if what the task has spent is below its limit, and what the month (UTC) has spent plus the worst case of every *other* request in flight is below the monthly limit. So a task can pass its limit by one request at most (G8). A request whose cost never arrived counts with its worst case, from its size, `max_tokens` and a small price table, marked as an estimate. The app and the CLI share the ledger: hold a file lock for the check and the reservation.
+4. Budgets. **The rule:** one request in flight per task; a request starts only if what the task has spent is below its limit, and what the month (UTC) has spent plus the worst case of every *other* request in flight is below the monthly limit. So a task can pass its limit by one request at most (G8). A request whose cost never arrived counts with its worst case, from its size, `max_tokens` and a small price table, marked as an estimate. The app and the CLI share the ledger: hold a file lock for the check and the reservation, in a file of its own (`JsonLines` locks the ledger itself for each line, so a second handle that holds it would block the append), and take it outside the async worker.
 5. Add `provider: {"data_collection": "deny"}` in Rust after the body check (G4); one from the caller stays refused.
 6. Turn policy, budget and switch refusals into a response head with status 403 and an Anthropic-shaped error body.
 7. Amend ADR-0009 (grants, budgets, provider rule).
@@ -498,6 +498,7 @@ cargo bench -p tf-engine --bench memory --locked
 5. `typefaced proposal accept <id>`: open the project, compare the fingerprint before and after loading (`E_STALE_BASE` if it differs), replay into a sandbox, show the change list, ask on the terminal, merge all, `doc.save`, remove the file. Without a terminal it refuses and says so. Without a `--yes` option. A failed save keeps the proposal; read how `tf-io` saves a designspace with several UFOs and say in the message what may have been written.
 6. Treat a proposal file as untrusted: size and count limits, only AI-exposed commands of kind M or D, no path taken from it except the project's, which is shown before the question. Strip control characters from everything printed, or a glyph name could rewrite the terminal.
 7. Amend ADR-0012 with the answer to its open point and what the guard is not (G1).
+8. `tf-cli` takes its data folder from `AppDirs::for_user()`, or from the environment variable `TYPEFACED_DATA_DIR` when it is set, and says so on stderr (moved from Step 2.1: this is the first command that uses the folder).
 
 **Verification.**
 ```bash
@@ -937,3 +938,4 @@ cargo xtask coverage
 | 2027-01-02 | Revised after an adversarial review (PASS WITH FIXES: 3 critical, 8 high, 9 medium, 4 low; all fixed). Steps 2, 8 and 11 split. Requests need a grant made in Rust, so the webview cannot name the project or the task. `max_tokens` falls to 16,000, or the default budget would refuse the first request on Opus. Accepting is a library function, so the evals can use it. Steps 4 and 9 got their missing dependencies. A fixture without ligatures replaces Inria Sans, which has them. A running MCP server notices an accepted proposal. Accepting in the app asks natively. | Review | — |
 | 2027-01-02 | **G5 changed:** no `export.build` for agents in M3, in the app either. The engine refuses a build in a sandbox, and a build of the document would leave out the agent's changes. | Review | User |
 | 2027-01-02 | Step 3 gets tasks 9 and 10: the strict-tool limit, the *features* playbook, the dispatch of `shape.test`, and a test of include paths. | Found in Step 1 and its reviews | — |
+| 2027-01-02 | `TYPEFACED_DATA_DIR` moves from Step 2.1 to Step 5, and `revoked` reads the file each time instead of watching its time stamp. | No command of the CLI uses the folder before Step 5; with a time stamp, a file locked later would still mean on | — |

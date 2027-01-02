@@ -32,6 +32,7 @@ tauri = { version = "2.12.0", features = [] }
 tauri-specta = { version = "=2.0.0-rc.25" }
 tf-ai-host = { path = "../../../crates/tf-ai-host" }
 tf-commands = { path = "../../../crates/tf-commands" }
+tf-platform = { path = "../../../crates/tf-platform" }
 
 # The TypeScript exporter is needed only by the `export_bindings` test, so the
 # app binary never contains it and cannot export bindings at start-up.

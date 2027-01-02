@@ -1,12 +1,11 @@
 //! Usage ledger stub: one JSON line per forwarded request (request ID, model, status,
 //! duration, byte counts) in a file in the app-data folder. Never bodies, headers or keys.
 
-use std::fs::OpenOptions;
-use std::io::{self, Write};
+use std::io;
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
 
 use serde::Serialize;
+use tf_platform::JsonLines;
 
 /// Longest model name or request ID written, in characters.
 const MAX_FIELD_CHARS: usize = 128;
@@ -35,32 +34,19 @@ pub(crate) fn shorten(text: &str) -> String {
 /// An append-only JSONL file.
 #[derive(Debug)]
 pub struct UsageLedger {
-    path: PathBuf,
-    write: Mutex<()>,
+    lines: JsonLines,
 }
 
 impl UsageLedger {
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self {
-            path: path.into(),
-            write: Mutex::new(()),
+            lines: JsonLines::new(path),
         }
     }
 
     /// Appends `record` as one line, creating the file and its folder if needed.
     pub fn append(&self, record: &UsageRecord) -> io::Result<()> {
-        let mut line = serde_json::to_string(record)?;
-        line.push('\n');
-        // One writer at a time, so concurrent requests never interleave their lines.
-        let _guard = self.write.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)?
-            .write_all(line.as_bytes())
+        self.lines.append(record)
     }
 }
 
