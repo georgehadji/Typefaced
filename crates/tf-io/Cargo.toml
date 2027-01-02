@@ -21,6 +21,8 @@ tf-model = { path = "../tf-model" }
 # The `JournalStore` port that `FileJournal` implements (M1 Step 8).
 tf-ports = { path = "../tf-ports" }
 thiserror = { workspace = true }
+# The fingerprint of a project (M3 Step 5).
+sha2 = "0.10.9"
 # Package manifest; `uuid` checks a project id and makes new ones (`v4`, M1 Steps 11, 13).
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -658,6 +658,7 @@ This is what lets the AI create whole glyph sets reliably (§6.6).
 | `Shaper` | harfrust (core) | — |
 | `BinaryQa` | fontspector (not built in M2: CI runs the program) | — |
 | `OutputSink` | a folder, with atomic writes (`tf-io`) | — |
+| `ProposalStore` | a folder of the user, one file per proposal (`tf-io`) | — |
 | `Tracer` | vtracer | — |
 | `Rasterizer` | tiny-skia or vello_cpu (proof images, thumbnails, fitting) | — |
 | `CredentialVault` | OS keychain (`keyring`) | — |
@@ -742,7 +743,7 @@ pub trait EngineApi: Send + Sync {
 pub struct ExecCtx { pub origin: Origin /* User | Ai{session} | Mcp{client} | Cli */, pub txn: Option<TxnId>, pub sandbox: Option<SandboxId>, pub base: Option<Revision> }
 ```
 
-**As built in M3.** `tf_engine::agent::AgentSession` is the one way in for agents, in the app and over MCP: it owns the sandbox, checks each tool call, writes the audit line and makes the proposal (ADR-0010, amendment of M3 Step 4).
+**As built in M3.** `tf_engine::agent::AgentSession` is the one way in for agents, in the app and over MCP: it owns the sandbox, checks each tool call, writes the audit line and makes the proposal (ADR-0010, amendment of M3 Step 4). `tf_engine::proposal` keeps a proposal in a file for a person without the app, who answers it with `typefaced proposal` (ADR-0012, amendment of M3 Step 5).
 
 **Testing (test-driven development).**
 - Reducer unit tests.

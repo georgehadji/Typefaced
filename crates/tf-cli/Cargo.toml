@@ -23,9 +23,11 @@ tf-build = { path = "../tf-build" }
 tf-commands = { path = "../tf-commands" }
 tf-compile = { path = "../tf-compile" }
 tf-engine = { path = "../tf-engine" }
-# Only for the repository and the output folder (the composition root); the CLI never
+# Only for the repository, the output folder and the proposals folder (the composition root); the CLI never
 # calls tf-io's load or save functions (AGENTS.md: no back doors).
 tf-io = { path = "../tf-io" }
+# The data folder the app uses too, where proposals wait.
+tf-platform = { path = "../tf-platform" }
 tf-ports = { path = "../tf-ports" }
 # The engine's shaping service.
 tf-shape = { path = "../tf-shape" }

@@ -423,6 +423,10 @@ impl FontRepository for PoweredRepository {
         self.0.load(path)
     }
 
+    fn fingerprint(&self, path: &str) -> Result<String, PortError> {
+        self.0.fingerprint(path)
+    }
+
     fn save(&self, session: SessionId, font: &Font, force: bool) -> Result<Vec<String>, PortError> {
         if !self.1.spend() {
             return Err(PortError::new("E_IO", "no power"));

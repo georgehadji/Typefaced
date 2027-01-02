@@ -126,6 +126,11 @@ impl Engine {
         self
     }
 
+    /// The repository, or the error of a command that needs one.
+    pub(crate) fn repository(&self) -> Result<&dyn FontRepository, CommandError> {
+        self.repository.as_deref().ok_or_else(files::no_repository)
+    }
+
     /// Runs `doc.new` or `doc.open` and opens the document with a new journal in `store`
     /// (which must be empty). Any other command is refused (`E_INVALID_FIELD`): it needs a
     /// document, so it goes to [`DocHandle::execute`].

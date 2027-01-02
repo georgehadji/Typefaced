@@ -36,6 +36,11 @@ impl AppDirs {
         self.data.join("ai-audit.jsonl")
     }
 
+    /// The folder of the proposals that wait for a review.
+    pub fn proposals(&self) -> PathBuf {
+        self.data.join("proposals")
+    }
+
     pub fn ai_usage(&self) -> PathBuf {
         self.data.join("ai-usage.jsonl")
     }
@@ -48,7 +53,12 @@ mod tests {
     #[test]
     fn the_files_are_in_the_given_folder() {
         let dirs = AppDirs::at("data");
-        for file in [dirs.ai_settings(), dirs.ai_audit(), dirs.ai_usage()] {
+        for file in [
+            dirs.ai_settings(),
+            dirs.ai_audit(),
+            dirs.ai_usage(),
+            dirs.proposals(),
+        ] {
             assert_eq!(file.parent(), Some(dirs.data()));
         }
     }

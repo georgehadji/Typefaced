@@ -187,6 +187,10 @@ mod tests {
             })
         }
 
+        fn fingerprint(&self, path: &str) -> Result<String, PortError> {
+            Ok(path.to_owned())
+        }
+
         fn save(
             &self,
             session: SessionId,

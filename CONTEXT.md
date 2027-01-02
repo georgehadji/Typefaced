@@ -48,7 +48,8 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | Loading and saving a UFO; checks on untrusted UFO folders | `crates/tf-io/src/ufo.rs`, `crates/tf-io/src/limits.rs` |
 | Loading and saving a designspace project (masters, sparse layers, kept file bytes) | `crates/tf-io/src/designspace.rs` → `ufo.rs`; conversions in `mapping.rs` |
 | Opening and saving documents (`doc.new`, `doc.open`, `doc.save`, `doc.saveAs`, `doc.close`) | `crates/tf-engine/src/engine.rs` (`Engine::create`, the actor) → `files.rs`; the port in `crates/tf-ports/src/repository.rs`; the adapter in `crates/tf-io/src/repository.rs` |
-| The command line (`typefaced info`, `convert`) | `crates/tf-cli/src/main.rs` |
+| The command line (`typefaced info`, `convert`, `build`) | `crates/tf-cli/src/main.rs` |
+| Proposals that wait for a person (`typefaced proposal`) | `crates/tf-engine/src/proposal.rs`; the files in `crates/tf-io/src/proposals.rs`; the terminal in `crates/tf-cli/src/proposal.rs` |
 | Boolean operations (remove overlap, union, intersection, difference) | `crates/tf-geometry/src/boolean.rs` (port) → `crates/tf-boolean/src/checked.rs` (checks every result) → `lib.rs` (linesweeper, a changed copy in `vendor/linesweeper/`) |
 | Preparing glyphs for export (decompose, remove overlaps, round, contour direction) | `crates/tf-ops/src/lib.rs` |
 | Geometry kernel (hit testing, point edits) | `crates/tf-geometry/src/lib.rs` → `crates/tf-wasm/src/lib.rs` → `packages/geometry-wasm` |
@@ -92,7 +93,7 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `crates/tf-cff/` | [CONTEXT.md](crates/tf-cff/CONTEXT.md) | CFF writer crate (domain layer): cubic outlines to a `CFF ` table |
 | `crates/tf-cff/src/` | [CONTEXT.md](crates/tf-cff/src/CONTEXT.md) | Builder, charstring encoder, byte encodings |
 | `crates/tf-cff/tests/` | [CONTEXT.md](crates/tf-cff/tests/CONTEXT.md) | Tables built and read back with read-fonts and skrifa |
-| `crates/tf-cli/` | [CONTEXT.md](crates/tf-cli/CONTEXT.md) | Command-line crate (driver layer): `typefaced info` and `convert` over the engine |
+| `crates/tf-cli/` | [CONTEXT.md](crates/tf-cli/CONTEXT.md) | Command-line crate (driver layer): `typefaced info`, `convert`, `build` and `proposal` over the engine |
 | `crates/tf-cli/src/` | [CONTEXT.md](crates/tf-cli/src/CONTEXT.md) | The `typefaced` binary |
 | `crates/tf-cli/tests/` | [CONTEXT.md](crates/tf-cli/tests/CONTEXT.md) | Tests that run the binary |
 | `crates/tf-commands/` | [CONTEXT.md](crates/tf-commands/CONTEXT.md) | Typed command catalog crate (application layer) |
@@ -325,7 +326,8 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   ├── tf-cli/
 │   │   ├── src/
 │   │   │   ├── export.rs
-│   │   │   └── main.rs
+│   │   │   ├── main.rs
+│   │   │   └── proposal.rs
 │   │   ├── tests/cli.rs
 │   │   └── Cargo.toml
 │   ├── tf-commands/
@@ -438,11 +440,14 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── line_diff.rs
 │   │   │   ├── map.rs
 │   │   │   ├── patch.rs
+│   │   │   ├── proposal.rs
 │   │   │   ├── query.rs
 │   │   │   ├── recovery.rs
 │   │   │   ├── sandbox.rs
 │   │   │   └── shape.rs
-│   │   ├── tests/saved_files.rs
+│   │   ├── tests/
+│   │   │   ├── proposals.rs
+│   │   │   └── saved_files.rs
 │   │   └── Cargo.toml
 │   ├── tf-geometry/
 │   │   ├── benches/hit_test.rs
@@ -487,6 +492,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── mapping.rs
 │   │   │   ├── names.rs
 │   │   │   ├── package.rs
+│   │   │   ├── proposals.rs
 │   │   │   ├── repository.rs
 │   │   │   ├── scratch.rs
 │   │   │   ├── sink.rs
@@ -556,6 +562,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── lib.rs
 │   │   │   ├── output.rs
 │   │   │   ├── packaging.rs
+│   │   │   ├── proposal.rs
 │   │   │   └── repository.rs
 │   │   └── Cargo.toml
 │   ├── tf-qa/

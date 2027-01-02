@@ -18,6 +18,7 @@
 //! - [`query`]: the catalog's queries, read from a [`DocState`];
 //! - [`patch`]: the [`Patch`](tf_commands::Patch) for the UI replica, built from what a
 //!   change touched;
+//! - [`proposal`]: proposals that wait in a file for a person's yes;
 //! - `sandbox`: the three-way merge of a sandbox and its DTO mapping;
 //! - `line_diff`: the changed lines of a text, for a proposal;
 //! - `map`: DTO ↔ model conversions and model errors → stable error codes.
@@ -33,6 +34,7 @@ pub mod journal;
 mod line_diff;
 mod map;
 pub mod patch;
+pub mod proposal;
 pub mod query;
 #[cfg(test)]
 mod recovery;

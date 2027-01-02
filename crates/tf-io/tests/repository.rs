@@ -351,3 +351,67 @@ fn bad_em_sizes_and_texts_open_with_one_warning() {
         assert_eq!(load_ufo(&out).unwrap().0, loaded.font);
     }
 }
+
+#[test]
+fn a_fingerprint_covers_every_byte_and_every_name_of_a_project() {
+    let dir = TempDir::new("repo-fingerprint");
+    let repo = Repository::new(dir.join("work"), Some(dir.join("locks")), "0.1.0");
+    let print = |path: &Path| repo.fingerprint(text(path)).unwrap();
+    for ufo in ["masters/Light.ufo", "masters/Bold.ufo"] {
+        copy_dir(&min_ufo(), &dir.join(ufo));
+    }
+    let project = dir.join("min.designspace");
+    std::fs::write(&project, DESIGNSPACE).unwrap();
+
+    let ufo = print(&dir.join("masters/Bold.ufo"));
+    // Made once and written down: another value would orphan the proposals that wait.
+    assert_eq!(
+        ufo,
+        "4124ef29812cb33e1d30baba45c1f522ab4e80dc363946db02b7cdba9ca58d87"
+    );
+    assert_eq!(ufo, print(&dir.join("masters/Light.ufo")));
+    let whole = print(&project);
+    assert_eq!(whole, print(&project));
+
+    for file in ["min.designspace", "masters/Bold.ufo/glyphs/A_.glif"] {
+        let original = std::fs::read(dir.join(file)).unwrap();
+        std::fs::write(dir.join(file), [&original[..], b" "].concat()).unwrap();
+        assert_ne!(whole, print(&project), "{file}");
+        std::fs::write(dir.join(file), original).unwrap();
+        assert_eq!(whole, print(&project));
+    }
+    // A file that the program does not know counts too, and so does its name.
+    let note = dir.join("masters/Bold.ufo/data/note.txt");
+    std::fs::create_dir(note.parent().unwrap()).unwrap();
+    std::fs::write(&note, "x").unwrap();
+    let noted = print(&project);
+    assert_ne!(whole, noted);
+    std::fs::rename(&note, note.with_file_name("other.txt")).unwrap();
+    assert_ne!(noted, print(&project));
+
+    let package = dir.join("min.typefaced");
+    std::fs::write(&package, "one").unwrap();
+    let one = print(&package);
+    std::fs::write(&package, "two").unwrap();
+    assert_ne!(one, print(&package));
+    assert_eq!(
+        repo.fingerprint(text(&dir.join("none.ufo")))
+            .unwrap_err()
+            .code,
+        "E_IO"
+    );
+    // Any other folder or file is refused unread.
+    let folder = dir.join("folder.typefaced");
+    std::fs::create_dir(&folder).unwrap();
+    for (path, why) in [
+        (dir.join("masters"), "unknown format"),
+        (
+            dir.join("masters/Bold.ufo/fontinfo.plist"),
+            "unknown format",
+        ),
+        (folder, "not a file"),
+    ] {
+        let error = repo.fingerprint(text(&path)).unwrap_err();
+        assert!(error.message.contains(why), "{error:?}");
+    }
+}

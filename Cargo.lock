@@ -4526,6 +4526,7 @@ dependencies = [
  "tf-compile",
  "tf-engine",
  "tf-io",
+ "tf-platform",
  "tf-ports",
  "tf-shape",
 ]
@@ -4613,6 +4614,7 @@ dependencies = [
  "quick-xml",
  "serde",
  "serde_json",
+ "sha2",
  "tf-commands",
  "tf-model",
  "tf-ports",
