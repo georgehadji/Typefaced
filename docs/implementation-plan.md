@@ -53,7 +53,7 @@ The AI agent runs in the webview on the **official Anthropic TypeScript SDK**. T
 | AI | `@anthropic-ai/sdk` tool runner in TypeScript, against OpenRouter's Anthropic-compatible Messages API; Rust egress proxy + OS keychain; sandbox proposals; app-side model routes with OpenRouter fallbacks (ADR-0011) |
 | AI glyph generation | A parametric glyph engine (`tf-param`) driven by the AI, with visual self-critique |
 | Beginners (Studio) | Templates, "font from a description", handwriting import, auto-spacing, one-click export |
-| Professionals (Workbench) | Kerning groups, feature code, masters and variable fonts, imports from other editors |
+| Professionals (Workbench) | Kerning groups, feature code, masters and variable fonts, imports from other editors and from fonts embedded in PDFs |
 
 **Timeline estimate.**
 
@@ -209,7 +209,7 @@ typefaced/
 │  ├─ tf-qa/                  # application: QA rules engine
 │  ├─ tf-jobs/                # application: background job runtime
 │  ├─ tf-io/                  # adapter: UFO/designspace/.typefaced persistence
-│  ├─ tf-import/              # adapter: OTF/TTF/WOFF, SVG, .glyphs importers
+│  ├─ tf-import/              # adapter: OTF/TTF/WOFF, SVG, .glyphs, PDF importers
 │  ├─ tf-compile/             # adapter: fontc, CFF transplant, WOFF2, ttfautohint
 │  ├─ tf-shape/               # adapter: shaper-font builder, harfrust shaping
 │  ├─ tf-ai-host/             # adapter: egress proxy, key vault, budgets, audit log
@@ -649,7 +649,7 @@ This is what lets the AI create whole glyph sets reliably (§6.6).
 | Port | 1.0 adapter | Alternatives / future |
 |---|---|---|
 | `FontRepository` | UFO folder (norad); `.typefaced` package | — |
-| `Importer` | Binary fonts (read-fonts/skrifa); SVG (usvg); `.glyphs` (glyphslib-rs) | `.fontra`, `.sfd` (babelfont-rs) |
+| `Importer` | Binary fonts (read-fonts/skrifa); SVG (usvg); `.glyphs` (glyphslib-rs); fonts embedded in a PDF (`hayro-syntax`, `hayro-font`) | `.fontra`, `.sfd` (babelfont-rs) |
 | `FontCompiler` | fontc, in-process | fontmake sidecar (contingency) |
 | `CffWriter` | `tf-cff` | allsorts-based |
 | `BooleanEngine` | linesweeper, each result checked (ADR-008) | skia-safe PathOps (fallback) |
@@ -936,6 +936,31 @@ Every finding carries an explanation and, where possible, a quick-fix command.
 - **SVG** (usvg → kurbo): single glyphs and whole icon sets.
 - **`.glyphs` / `.glyphspackage`** via glyphslib-rs or babelfont-rs (MIT/Apache-2.0); the choice and its license are confirmed in M0.
 - **`.fontra` and `.sfd`** via babelfont-rs, behind a feature flag while it is young.
+- **PDF with live text:** the fonts embedded in the file, as described next.
+
+**PDF import (M7).** A PDF with live text normally carries the font programs it uses. The importer reads those programs, so it recovers the drawn outlines instead of tracing a picture of them. The result is a starting point to complete by hand, not a finished copy of the typeface.
+
+- **Flow:** list the embedded fonts with their glyph counts → the user picks one and confirms the right to use it (§11.4) → a new document opens with an `ImportReport`.
+- **Font programs read:** TrueType, Type 1, CFF (including CID-keyed) and OpenType. They go through the same outline mapping as the binary importer.
+- **Characters:** taken from the PDF's `ToUnicode` map, then from the font's encoding and glyph names. A glyph with no known character is kept without a codepoint and flagged. A glyph that stands for several characters (a ligature) gets a ligature name and no codepoint.
+- **Metrics:** advance widths, plus the ascender, descender and cap height when the PDF states them.
+- **Subsets:** one typeface can be embedded several times, each time with different glyphs. Subsets with the same base name are merged only if the glyphs they share are identical.
+
+What a PDF cannot supply, and what the report says about it:
+
+| Missing | Why | How the user fills the gap |
+|---|---|---|
+| Letters the document does not use | PDF programs usually embed only the glyphs on the pages | The report lists the basic Latin characters that are missing; they are drawn by hand |
+| Kerning | Kerning tables are usually dropped. The text positions on the page mix kerning with tracking and justification, so they are not read as kerning | Auto-kerning v1, then the kerning editor |
+| OpenType features, anchors | Usually dropped; a ligature or alternate survives only as a glyph | Features editor; composites from new anchors |
+| Other weights and styles | Each is a separate font, present only if the document uses it | Each embedded style is imported as its own document; the others are designed |
+| Source structure | Masters, guides and the original curves before export are never in the PDF | Clean-up operations (§5.3) |
+
+Not imported in 1.0, each with a clear message: scanned pages, text converted to outlines, Type 3 fonts, fonts that are named but not embedded (never replaced by a substitute), and encrypted PDFs. Scans would belong to `tf-vision` (§5.9).
+
+**PDF libraries.** Candidates are `hayro-syntax` (file structure) and `hayro-font` (font programs, character maps), both Apache-2.0 OR MIT, checked on 2027-01-02 at 0.10.0 and 0.6.0. They are young 0.x crates, so the M7 plan confirms the choice with a short spike, and `cargo deny check` covers their dependencies.
+
+**PDF testing.** Openly licensed corpus fonts are embedded in test PDFs, as full fonts and as subsets, in each font program type. The imported outlines and advance widths must equal those of the embedded font program.
 
 **Patterns.**
 - **Anti-Corruption Layer** per format.
@@ -943,10 +968,11 @@ Every finding carries an explanation and, where possible, a quick-fix command.
 - **Notification** — an `ImportReport` lists lossy mappings and warnings.
 - **Builder** — domain objects.
 
-**Security.** Fonts, SVG files and packages are untrusted input:
+**Security.** Fonts, SVG files, PDFs and packages are untrusted input:
 - `cargo-fuzz` targets run nightly;
 - limits on glyph count, component recursion depth, SVG size and nesting;
 - SVG external references disabled;
+- limits on PDF file size, object count and decompressed stream size; scripts, links and attachments in a PDF are ignored;
 - every import runs under a timeout.
 
 **M1 outcome (2026-10-21).** `tf-io` is the anti-corruption layer over norad 0.18.4:
@@ -1469,7 +1495,7 @@ These run in CI as benchmarks with regression alerts.
 
 | Threat | Controls |
 |---|---|
-| Malicious font, SVG or package files (parser exploits, zip-slip, decompression bombs) | Memory-safe Rust parsers; size, depth and time limits; zip-slip checks; nightly fuzzing; SVG external references disabled |
+| Malicious font, SVG, PDF or package files (parser exploits, zip-slip, decompression bombs) | Memory-safe Rust parsers; size, depth and time limits; zip-slip checks; nightly fuzzing; SVG external references disabled |
 | Webview XSS (e.g. via font names or AI markdown) | Strict Content-Security-Policy; no remote content; sanitised markdown; minimal Tauri capabilities; **no secrets in the webview** (until M3 the key crosses the webview once, when the user types it; ADR-009) |
 | API key theft | Key in the OS keychain; injected at the Rust egress; never logged; one allowlisted endpoint (OpenRouter's Messages API) with header, body-field and model checks. Accepted risks (ADR-009): webview script can replace or delete the stored key (until M3); a TLS-inspecting system proxy can see the key and the traffic (kept on purpose for corporate networks) |
 | Prompt injection via font data | Data labelled untrusted; E/D tools require confirmation; sandboxed writes; budgets |
@@ -1502,6 +1528,10 @@ These run in CI as benchmarks with regression alerts.
 - Typefaced claims no rights in fonts users make.
 - **Provenance is recorded per glyph** (drawn, traced, generated, imported) and shown in the UI.
 - **OFL imports:** Reserved Font Names are detected, and a rename is required before export.
+- **PDF imports:** a font embedded in a PDF is normally licensed only for viewing and printing that document.
+  - Before every import, the user confirms that they own the design, or that its license or age allows the reuse. The CLI needs an explicit flag for the same confirmation.
+  - The embedding permission (`OS/2.fsType`) is shown when the font still has it. Subsets often lose that table, so a missing value is reported as unknown, never as permission.
+  - Glyphs get the provenance `Imported { format: "pdf" }`. The original family name is not kept as the new name: a new one is required before export.
 - **Generated glyphs** come from Typefaced's own recipes, so no third-party font data is involved.
 - **User notice:** purely AI-generated designs may not be copyrightable in some jurisdictions (research §8).
 
@@ -1518,7 +1548,7 @@ These run in CI as benchmarks with regression alerts.
 | Contract | `insta` schema snapshots; strict-schema checks | Command catalog, IPC bindings, AI tool schemas |
 | Golden | Corpus fixtures | UFO round-trips, builds, imports |
 | Differential | fontmake / fontTools in CI | TTF/OTF output vs. the reference (`ttx` + rendering diffs) |
-| Fuzz | `cargo-fuzz` (nightly) | Font, SVG, package and `.fea` inputs |
+| Fuzz | `cargo-fuzz` (nightly) | Font, SVG, PDF, package and `.fea` inputs |
 | Visual | Playwright + pixelmatch | Canvas layers, proofs, UI components |
 | End-to-end | `tauri-driver` + WebDriver on Windows | Studio and Workbench flows, export, recovery |
 | AI evals | Recorded (CI) + live (nightly) | Playbook quality (§6.8) |
@@ -1592,7 +1622,7 @@ Estimates assume one developer working with AI assistance. Every milestone ends 
 | M4 | Editor MVP | 7 | `kit`, `store`, `canvas` (pointer, pen, pencil, knife, shapes; components, anchors, guides; metrics; multi-glyph edit line), glyph grid, font info (basic), preview (harfbuzzjs + shaper font), export dialog, recovery UI | A 26-letter font designed from scratch and exported as TTF/OTF; 60 fps drag; E2E green |
 | M5 | AI in the editor | 4 | Assistant panel, proposal review with visual diffs, QA explainer, feature assistant with live verification, spacing assistant (visual critique), cost/budget UI, privacy settings | Evals meet targets; 5-user usability test passed |
 | M6 | Studio (beginners) | 6 | `tf-param` v1 (3 families, basic Latin), "font from a description", handwriting wizard (`tf-vision`), SVG/icon-set import, auto-spacing v1, one-click export & install | A beginner makes an installable font in < 15 min (usability test); handwriting cell accuracy ≥ 95% |
-| M7 | Workbench (professionals) | 7 | Kerning editor + auto-kerning v1; features editor (CodeMirror + diagnostics); masters & variable fonts (designspace editor, compatibility checker, interpolation preview, VF export); imports (`.glyphs`, binaries, SVG); path operations; QA pro profile | An existing family is edited and exported as static OTF/TTF + VF, matching fontmake within tolerance |
+| M7 | Workbench (professionals) | 7 | Kerning editor + auto-kerning v1; features editor (CodeMirror + diagnostics); masters & variable fonts (designspace editor, compatibility checker, interpolation preview, VF export); imports (`.glyphs`, binaries, SVG, then fonts embedded in PDFs, §5.17); path operations; QA pro profile | An existing family is edited and exported as static OTF/TTF + VF, matching fontmake within tolerance; a font embedded in a PDF opens with its exact outlines and a report of what is missing |
 | M8 | Hardening & beta | 4 | Performance, fuzzing, security review, accessibility audit, i18n scaffolding, installers/signing/updater, docs & tutorials, beta programme | Windows beta shipped; no P0/P1 bugs; notices and SBOM complete |
 | M9 | 1.0 launch | 3 | Polish, onboarding, pricing/licensing, store listing, (gateway if chosen) | 1.0 in the Microsoft Store and as a direct download |
 
@@ -1620,6 +1650,8 @@ gantt
 ```
 
 **Total:** about 46 weeks, i.e. 1.0 around August–September 2027, with a ±25% range.
+
+**PDF import (added 2027-01-02).** It comes after the binary importer in M7, because it reuses its outline mapping. The 7 weeks of M7 have not been re-estimated; the M7 plan does that.
 
 **Parallelisation.** With a second contributor, M3 can run in parallel with M2, and M6 in parallel with M7, saving about 10 weeks.
 
@@ -1653,6 +1685,7 @@ gantt
 | R14 | Legal status of AI-generated designs; OFL rules | Low / High | Provenance; own recipes; Reserved Font Name checks; legal review before launch |
 | R15 | OpenRouter as a second party (added after Spike 4) | Medium / Medium | Prompts and font data go to whichever upstream provider OpenRouter selects; its availability and pricing also matter (it reserves credit for the full `max_tokens`). Controls: the user's OpenRouter privacy settings, now; whether to send `provider` data-collection or ZDR preferences is an open user decision; the `LlmClient` port keeps the provider swappable (ADR-009, accepted risk 3) |
 | R16 | Untrusted UFO input through norad (added after Spikes 1 and 5) | Medium / Medium | Two quick-xml advisories (RUSTSEC-2026-0194 and RUSTSEC-2026-0195) reach us through norad 0.18.4; they are ignored in `deny.toml` because the impact is denial of service on a crafted file. Remove the ignores when norad moves to quick-xml ≥ 0.41. Add limits on file size and parse time in `tf-io`. norad also rejects XML comments inside `<glyph>`, so the M1 UFO reader must decide how to handle them. **M1 (2026-10-21):** `tf-io` checks size, count, depth, links and plist names before norad parses; there is no parse-time limit (M1 deviation 8); XML comments in `<glyph>` refuse the UFO (gate G3). norad 0.19.2 (2026-10-12) depends on quick-xml 0.42: moving to it in M2 lets `deny.toml` drop both ignores, after a G1 corpus re-run. **M2 Step 2 (2027-01-01):** done: norad 0.19.2 is in, both ignores are gone, G1 is unchanged |
+| R17 | PDF import is used to copy typefaces without permission, or is mistaken for a complete font (added 2027-01-02) | Medium / High | Confirmation of rights before every import; provenance; a new family name before export (§11.4); a report of missing letters, kerning and styles (§5.17); included in the legal review before launch |
 
 ---
 
@@ -1774,6 +1807,7 @@ The ADRs themselves live in [docs/adr/](adr/README.md).
 | | `handwriting.import(images, template)` | M | ✓ |
 | | `image.trace(image, options)` | M | ✓ |
 | Import | `import.file(path, options)`, `import.svgSet(paths)` | M | — (UI picks the files) |
+| | `import.listPdfFonts(path)` | Q | — (UI picks the files) |
 | Build | `export.build(profile, destination)` | E | ✓ (confirmation) |
 | | `export.installForTesting(font)` | E | ✓ (confirmation) |
 | QA | `qa.fix(findingId)` | M | ✓ |
@@ -1885,3 +1919,4 @@ Use these for every change, especially when an AI assistant writes the code. The
 | 2027-01-02 | §5.4, §5.8, §5.10, §5.13, §5.15, §10.4 | M2 outcome notes: the instancer, the export pipeline, `qa.run` and the ports as built; the checks of OTFs in CI; the export budget as a gate | M2 Steps 3–12; `docs/milestones/m2-exit.md` |
 | 2027-01-02 | §15 | R2 is less likely: the three checks and the comparison with fontmake run on every change | M2 Steps 11 and 12 |
 | 2027-01-02 | Appendix B | M2 added no licence | M2 Step 13 |
+| 2027-01-02 | §0, §4.1, §5.10, §5.17, §11.1, §11.4, §12.1, §14, §15, Appendix A | PDF import added to M7: fonts embedded in PDFs with live text, not scans; what a PDF cannot supply; confirmation of rights; R17 | User decision 2027-01-02 |
