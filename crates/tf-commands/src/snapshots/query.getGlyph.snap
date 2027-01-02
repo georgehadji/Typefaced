@@ -7,12 +7,17 @@ source: crates/tf-commands/src/registry.rs
   "description": "`query.getGlyph`: one glyph with its layers.",
   "properties": {
     "fields": {
-      "description": "The optional parts to include; `null` includes all of them.",
+      "description": "The parts to include; `null` includes all but the outline.",
       "items": {
         "anyOf": [
           {
+            "const": "metrics",
+            "description": "Bounds, side bearings and counts.",
+            "type": "string"
+          },
+          {
             "const": "outline",
-            "description": "The contours, as a packed outline.",
+            "description": "The contours, as a packed outline. Every point, so only when asked for by name.",
             "type": "string"
           },
           {

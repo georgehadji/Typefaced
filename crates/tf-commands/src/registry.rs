@@ -7,8 +7,8 @@
 //! in `required`, and optional fields are nullable. They also leave out what Claude's strict
 //! tool schemas do not support: numeric and length constraints, `format` (schemars only
 //! writes number formats such as `uint32` here) and `oneOf` (written as `anyOf`). Serde
-//! still refuses a negative or too large integer. The strict-mode contract test against
-//! the Claude API limits comes in M3.
+//! still refuses a negative or too large integer. The contract test against the limits of
+//! the Claude API is in [`crate::tools`].
 
 use schemars::transform::RecursiveTransform;
 use schemars::{JsonSchema, Schema, generate::SchemaSettings};
@@ -415,8 +415,8 @@ pub fn query(id: QueryId) -> Descriptor {
             BOTH,
             true,
             "Get glyph",
-            "One glyph with every layer: width and height, plus the outline, components and anchors when requested.",
-            r#"{"id":"query.getGlyph","args":{"id":12,"fields":["outline","anchors"]}}"#,
+            "One glyph with every layer: width and height, plus the parts asked for. metrics: bounds, side bearings and counts of what it draws; outline: every point, long for a complex glyph. fields: null gives metrics, components and anchors.",
+            r#"{"id":"query.getGlyph","args":{"id":12,"fields":["metrics","anchors"]}}"#,
         ),
         Qu::Kerning => entry(
             s,
@@ -424,8 +424,8 @@ pub fn query(id: QueryId) -> Descriptor {
             BOTH,
             true,
             "Kerning",
-            "Kerning pairs (all, or the ones asked for) and kerning groups of one source.",
-            r#"{"id":"query.kerning","args":{"source":null,"pairs":[{"left":"T","right":"o"}]}}"#,
+            "One page of the kerning pairs (all, or the ones asked for) and of the kerning groups of one source; offset and limit count in each of the two lists.",
+            r#"{"id":"query.kerning","args":{"source":null,"pairs":[{"left":"T","right":"o"}],"offset":0,"limit":100}}"#,
         ),
         Qu::Features => entry(
             s,
@@ -451,8 +451,8 @@ pub fn query(id: QueryId) -> Descriptor {
             BOTH,
             true,
             "Check for export",
-            "Problems that would stop or spoil an export (desktop, web or variable), each with a suggested fix and, when one exists, the command that makes it.",
-            r#"{"id":"qa.run","args":{"profile":"desktop"}}"#,
+            "One page of the problems that would stop or spoil an export (desktop, web or variable), each with a suggested fix and, when one exists, the command that makes it.",
+            r#"{"id":"qa.run","args":{"profile":"desktop","offset":0,"limit":100}}"#,
         ),
     }
 }

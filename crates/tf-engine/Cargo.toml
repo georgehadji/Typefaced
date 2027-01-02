@@ -19,6 +19,7 @@ serde_json = { workspace = true }
 tf-commands = { path = "../tf-commands" }
 tf-geometry = { path = "../tf-geometry" }
 tf-model = { path = "../tf-model" }
+tf-ops = { path = "../tf-ops" }
 tf-ports = { path = "../tf-ports" }
 tf-qa = { path = "../tf-qa" }
 thiserror = { workspace = true }

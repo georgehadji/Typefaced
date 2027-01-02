@@ -27,9 +27,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use arc_swap::ArcSwap;
 use tf_commands::build::Progress;
 use tf_commands::command::{DocTemplate, ExportBuild};
-use tf_commands::query::SandboxId;
+use tf_commands::query::{QueryResponse, SandboxId};
 use tf_commands::sandbox::{ChangeSelection, ChangeSet, MergeReport};
-use tf_commands::{Command, CommandError, ErrorCode, Patch};
+use tf_commands::{Command, CommandError, ErrorCode, Patch, Query};
 use tf_model::Font;
 use tf_ports::{FontRepository, JournalStore, PortError, SessionId};
 
@@ -39,6 +39,7 @@ use crate::document::{DocState, Document, Outcome};
 use crate::files::{self, Files};
 use crate::journal::{self, Header, Initial, JournalError, Op, Record, Replayed, Reply};
 use crate::patch;
+use crate::query;
 use crate::reduce::Event;
 
 /// Milliseconds for [`ExecCtx::at_ms`].
@@ -364,9 +365,29 @@ pub struct DocHandle {
 
 impl DocHandle {
     /// The latest published state: one `ArcSwap::load`, never a lock or a message.
-    /// Queries other than `query.diff` read it ([`crate::query`]).
+    /// [`DocHandle::query`] reads it.
     pub fn snapshot(&self) -> Arc<DocState> {
         self.current.load_full()
+    }
+
+    /// Answers a query, on the caller's thread. Without a sandbox it reads the [`snapshot`]
+    /// and sends no message. With one it asks the actor for the sandbox's state, so it sees
+    /// what was changed there. `query.diff` names its own sandbox ([`DocHandle::diff`]).
+    ///
+    /// [`snapshot`]: DocHandle::snapshot
+    pub fn query(
+        &self,
+        query: &Query,
+        sandbox: Option<SandboxId>,
+    ) -> Result<QueryResponse, CommandError> {
+        if let Query::Diff(p) = query {
+            return self.diff(p.sandbox).map(QueryResponse::Diff);
+        }
+        let state = match sandbox {
+            None => self.snapshot(),
+            Some(sandbox) => self.ask(|reply| Message::SandboxState { sandbox, reply })??,
+        };
+        query::run(&state, query)
     }
 
     /// Whether every successful call so far is in the journal. After a failed append, or a
@@ -519,6 +540,10 @@ enum Message {
         sandbox: SandboxId,
         reply: Sender<Result<ChangeSet, CommandError>>,
     },
+    SandboxState {
+        sandbox: SandboxId,
+        reply: Sender<Result<Arc<DocState>, CommandError>>,
+    },
     Subscribe {
         reply: Sender<Receiver<EngineEvent>>,
     },
@@ -557,6 +582,14 @@ impl Actor {
                         self.document.diff(sandbox)
                     };
                     let _ = reply.send(diff);
+                }
+                Message::SandboxState { sandbox, reply } => {
+                    let state = if self.files.closed {
+                        Err(files::closed())
+                    } else {
+                        self.document.sandbox_state(sandbox).cloned()
+                    };
+                    let _ = reply.send(state);
                 }
                 Message::Subscribe { reply } => {
                     // Unbounded: a subscriber that stops reading grows its queue, but the
@@ -838,6 +871,7 @@ mod tests {
     use std::sync::atomic::AtomicU64;
 
     use tf_commands::command::{DocUndo, GlyphId, GlyphSetWidth, LayerId};
+    use tf_commands::query::{QueryDiff, QueryFontSummary, QueryGetGlyph};
 
     use super::*;
     use crate::MemoryJournal;
@@ -929,6 +963,51 @@ mod tests {
         assert_eq!(replayed.header, header);
         assert_eq!(replayed.document.state().as_ref(), doc.snapshot().as_ref());
         assert!(replayed.rolled_back.is_none());
+    }
+
+    #[test]
+    fn a_query_sees_the_sandbox_it_names_and_else_the_document() {
+        let (doc, journal) = open(&ticking());
+        let sandbox = doc.fork("AI").unwrap();
+        let in_sandbox = ExecCtx {
+            sandbox: Some(sandbox),
+            ..cli()
+        };
+        doc.execute(&in_sandbox, &width(1, 333.0)).unwrap();
+        let before = records(&journal).len();
+        let glyph = Query::GetGlyph(QueryGetGlyph {
+            id: GlyphId(1),
+            fields: None,
+        });
+        let width_of = |sandbox| match doc.query(&glyph, sandbox).unwrap() {
+            QueryResponse::Glyph(glyph) => glyph.layers[0].width,
+            other => panic!("{other:?}"),
+        };
+
+        assert_eq!(width_of(Some(sandbox)), 333.0);
+        assert_ne!(width_of(None), 333.0);
+        let diff = doc.query(&Query::Diff(QueryDiff { sandbox }), None);
+        assert_eq!(
+            diff.unwrap(),
+            QueryResponse::Diff(doc.diff(sandbox).unwrap())
+        );
+        assert_eq!(records(&journal).len(), before);
+
+        doc.discard(sandbox).unwrap();
+        let gone = doc.query(&glyph, Some(sandbox)).unwrap_err();
+        assert_eq!(gone.code, ErrorCode::SandboxNotFound);
+    }
+
+    #[test]
+    fn a_query_of_the_document_sends_no_message() {
+        let (doc, _) = open(&ticking());
+        // Nobody reads this mailbox.
+        let (mailbox, _) = mpsc::channel();
+        let deaf = DocHandle { mailbox, ..doc };
+        let summary = Query::FontSummary(QueryFontSummary {});
+
+        assert!(deaf.query(&summary, None).is_ok());
+        assert!(deaf.query(&summary, Some(SandboxId(0))).is_err());
     }
 
     #[test]

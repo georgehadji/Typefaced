@@ -61,6 +61,8 @@ error_codes! {
     NothingToUndo = "E_NOTHING_TO_UNDO",
     /// The redo stack is empty.
     NothingToRedo = "E_NOTHING_TO_REDO",
+    /// An agent called a tool that does not exist or is not offered.
+    UnknownTool = "E_UNKNOWN_TOOL",
     /// The command exists in the catalog but has no implementation yet.
     NotImplemented = "E_NOT_IMPLEMENTED",
     /// The document is read-only.
@@ -149,7 +151,7 @@ mod tests {
     fn every_code_exists_once() {
         let codes: HashSet<&str> = ErrorCode::ALL.iter().map(|c| c.as_str()).collect();
 
-        assert_eq!(ErrorCode::ALL.len(), 38);
+        assert_eq!(ErrorCode::ALL.len(), 39);
         assert_eq!(codes.len(), ErrorCode::ALL.len());
         assert!(codes.iter().all(|c| c.starts_with("E_")));
     }
@@ -179,6 +181,7 @@ mod tests {
                 "E_SANDBOX_NOT_FOUND",
                 "E_NOTHING_TO_UNDO",
                 "E_NOTHING_TO_REDO",
+                "E_UNKNOWN_TOOL",
                 "E_NOT_IMPLEMENTED",
                 "E_READ_ONLY",
                 "E_TARGET_EXISTS",

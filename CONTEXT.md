@@ -146,6 +146,7 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `packages/` | [CONTEXT.md](packages/CONTEXT.md) | Shared TypeScript packages |
 | `packages/ai/` | [CONTEXT.md](packages/ai/CONTEXT.md) | Claude client of the webview (Anthropic SDK, via OpenRouter, over the Rust egress proxy) |
 | `packages/ai/src/` | [CONTEXT.md](packages/ai/src/CONTEXT.md) | `tauriFetch`, client and agent loop, demo tools |
+| `packages/ai/src/generated/` | [CONTEXT.md](packages/ai/src/generated/CONTEXT.md) | Agent tools and playbook table, written from Rust |
 | `packages/bindings/` | [CONTEXT.md](packages/bindings/CONTEXT.md) | Generated IPC bindings package |
 | `packages/bindings/src/` | [CONTEXT.md](packages/bindings/src/CONTEXT.md) | The generated `index.ts` |
 | `packages/geometry-wasm/` | [CONTEXT.md](packages/geometry-wasm/CONTEXT.md) | Geometry kernel compiled to WebAssembly (`pkg/` is generated) |
@@ -375,7 +376,8 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── patch.rs
 │   │   │   ├── query.rs
 │   │   │   ├── registry.rs
-│   │   │   └── sandbox.rs
+│   │   │   ├── sandbox.rs
+│   │   │   └── tools.rs
 │   │   └── Cargo.toml
 │   ├── tf-compile/
 │   │   ├── benches/export.rs
@@ -597,6 +599,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 ├── packages/
 │   ├── ai/
 │   │   ├── src/
+│   │   │   ├── generated/tools.json
 │   │   │   ├── agent.test.ts
 │   │   │   ├── agent.ts
 │   │   │   ├── fakeProxy.ts
@@ -707,7 +710,8 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   ├── differential.rs
 │   │   ├── licenses.rs
 │   │   ├── main.rs
-│   │   └── tools.rs
+│   │   ├── tools.rs
+│   │   └── tools_json.rs
 │   └── Cargo.toml
 ├── .editorconfig
 ├── .gitattributes

@@ -32,8 +32,8 @@ use std::sync::Arc;
 
 use tf_commands::build::BuildReport;
 use tf_commands::command::{DocClose, DocFormat, DocOpen, DocSaveAs, ExportBuild, ExportOptions};
-use tf_commands::query::{ExportProfile, Severity};
-use tf_commands::{Command, CommandError};
+use tf_commands::query::{ExportProfile, QueryFontSummary, Severity};
+use tf_commands::{Command, CommandError, Query};
 use tf_engine::{Created, Engine, Event, ExecCtx, MemoryJournal, Origin};
 use tf_io::Repository;
 
@@ -201,7 +201,11 @@ fn info(path: &str, json: bool, work: &Path) -> Report {
 }
 
 fn summary_json(created: &Created) -> Result<String, Failure> {
-    let summary = tf_engine::query::font_summary(&created.handle.snapshot());
+    let query = Query::FontSummary(QueryFontSummary {});
+    let summary = created
+        .handle
+        .query(&query, None)
+        .map_err(Failure::Engine)?;
     let value = serde_json::json!({
         "summary": summary,
         "warnings": created.warnings,

@@ -412,6 +412,8 @@ cargo llvm-cov -p tf-ai-host --summary-only
 6. Variable sources: shape the named source (default source when null). Say what happens to one that fontc refuses.
 7. Add `features.editCode { source, find, replace }` with its reducer, descriptor, schema, journal replay and property-test coverage: no match or more than one is `E_TEXT_NOT_FOUND` or `E_TEXT_AMBIGUOUS`; line ends compare as line feeds. Add optional line ranges to `query.features`, so a long file is read in parts, with the total line count in the answer.
 8. Wire the service into `tf-cli`, where Step 6 uses it.
+9. Fit the new tools into `tf_commands::tools` (found in Step 1). `features.editCode` is the 21st write, and the fallback models take at most 20 strict tools and 16 union parameters per request (Step 1 uses 20 and 15), so the contract test fails until one write is sent without `strict`: choose it and say why in the module documentation. Add `shape_test` and `features_editCode` to the *features* playbook, then run `cargo xtask tools-json`. `query::run` sees only a `DocState`, so `DocHandle::query` dispatches `shape.test`, as it does `query.diff`.
+10. Test that an `include(...)` with an absolute path or `..` in a sandbox's feature code cannot read a file outside the folders `CompileRequest` names: the text comes from a model.
 
 **Verification.**
 ```bash
@@ -934,3 +936,4 @@ cargo xtask coverage
 | 2027-01-02 | Gates G1–G11 answered: the proposed default of each | The user took the defaults | User |
 | 2027-01-02 | Revised after an adversarial review (PASS WITH FIXES: 3 critical, 8 high, 9 medium, 4 low; all fixed). Steps 2, 8 and 11 split. Requests need a grant made in Rust, so the webview cannot name the project or the task. `max_tokens` falls to 16,000, or the default budget would refuse the first request on Opus. Accepting is a library function, so the evals can use it. Steps 4 and 9 got their missing dependencies. A fixture without ligatures replaces Inria Sans, which has them. A running MCP server notices an accepted proposal. Accepting in the app asks natively. | Review | — |
 | 2027-01-02 | **G5 changed:** no `export.build` for agents in M3, in the app either. The engine refuses a build in a sandbox, and a build of the document would leave out the agent's changes. | Review | User |
+| 2027-01-02 | Step 3 gets tasks 9 and 10: the strict-tool limit, the *features* playbook, the dispatch of `shape.test`, and a test of include paths. | Found in Step 1 and its reviews | — |

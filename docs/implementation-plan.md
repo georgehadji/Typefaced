@@ -1062,6 +1062,7 @@ Following the agent-design guidance in the Claude API reference, the agent gets 
 - **Read-only tools are parallel-safe.** When Claude asks for several in one turn, they run concurrently and **all results go back in a single user message**.
 - **Outputs are compact, deterministic JSON** (sorted keys, so prompt caching stays stable).
   - Long lists are **paginated explicitly** (`next_offset`), never silently truncated.
+- **As built (M3 Step 1).** `tf_commands::tools` makes the tools. `query.getGlyph` without `fields` gives bounds, side bearings, counts, components and anchors; an outline comes only when it is asked for by name. Writes are sent with `strict: true`, queries are not.
 - **Outlines are summarised.** `get_glyph` returns bounds, sidebearings, contour and point counts, and an SVG path only for small glyphs. The agent edits outlines through higher-level operations (transform, regenerate, adjust parameters) rather than by writing raw points.
 - **`render_proof` returns a PNG** (text, glyph grid or kerning strings at a chosen size) for visual critique.
 - **If the tool set grows past about 40**, switch to tool search. It appends schemas instead of swapping them, which preserves the cache.

@@ -6,6 +6,14 @@ source: crates/tf-commands/src/registry.rs
   "additionalProperties": false,
   "description": "`qa.run`: check the font before an export.",
   "properties": {
+    "limit": {
+      "description": "Largest number of findings to return.",
+      "type": "integer"
+    },
+    "offset": {
+      "description": "Number of findings to skip.",
+      "type": "integer"
+    },
     "profile": {
       "anyOf": [
         {
@@ -28,6 +36,8 @@ source: crates/tf-commands/src/registry.rs
     }
   },
   "required": [
+    "limit",
+    "offset",
     "profile"
   ],
   "title": "QaRun",
