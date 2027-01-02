@@ -621,7 +621,8 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   ├── typefaced-m0-foundations-and-spikes.md
 │   ├── typefaced-m1-fixes.md
 │   ├── typefaced-m1-headless-engine.md
-│   └── typefaced-m2-build-pipeline.md
+│   ├── typefaced-m2-build-pipeline.md
+│   └── typefaced-m3-ai-platform.md
 ├── spikes/
 │   ├── spike-boolean/
 │   │   ├── benches/engines.rs
