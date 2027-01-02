@@ -53,7 +53,7 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | Geometry kernel (hit testing, point edits) | `crates/tf-geometry/src/lib.rs` → `crates/tf-wasm/src/lib.rs` → `packages/geometry-wasm` |
 | Instances of a designspace, master compatibility | `crates/tf-interp/src/instance.rs` (a static font) → `glyphs.rs`, `kerning.rs`, `info.rs`, `rules.rs` → `model.rs` (master weights); `compat.rs` (what stops a glyph) |
 | Checks before an export (`qa.run`) | `crates/tf-qa/src/lib.rs` (`CHECKS`) → `glyphs.rs`, `names.rs`, `designspace.rs`; rules shared with `tf-compile`: `export/` |
-| Export pipeline (profiles, stages, cancel, file names, build report) | `crates/tf-build/src/build.rs`, `plan.rs`, `names.rs` and `report.rs`; the tools behind it are the ports in `crates/tf-ports/src/` |
+| Export pipeline (profiles, stages, cancel, file names, build report) | `crates/tf-build/src/build.rs`, `plan.rs`, `names.rs` and `report.rs`; the tools behind it are the ports in `crates/tf-ports/src/`; the command `export.build` in `crates/tf-engine/src/build.rs`; the wiring in `crates/tf-cli/src/export.rs` |
 | UI code | `apps/desktop/src/` |
 | Repository gates (layering, licenses, coverage, corpus) | `xtask/src/` |
 | Test fonts | `tests/fixtures/` (committed), `tests/corpus/` (downloaded) |
@@ -315,7 +315,9 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   ├── tests/read_back.rs
 │   │   └── Cargo.toml
 │   ├── tf-cli/
-│   │   ├── src/main.rs
+│   │   ├── src/
+│   │   │   ├── export.rs
+│   │   │   └── main.rs
 │   │   ├── tests/cli.rs
 │   │   └── Cargo.toml
 │   ├── tf-commands/
@@ -328,6 +330,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   │   ├── doc.save.snap
 │   │   │   │   ├── doc.saveAs.snap
 │   │   │   │   ├── doc.undo.snap
+│   │   │   │   ├── export.build.snap
 │   │   │   │   ├── features.setCode.snap
 │   │   │   │   ├── font.setInfo.snap
 │   │   │   │   ├── font.setVerticalMetrics.snap
@@ -359,6 +362,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   │   ├── query.getGlyph.snap
 │   │   │   │   ├── query.kerning.snap
 │   │   │   │   └── query.listGlyphs.snap
+│   │   │   ├── build.rs
 │   │   │   ├── command.rs
 │   │   │   ├── error.rs
 │   │   │   ├── lib.rs
@@ -411,6 +415,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   │   ├── outline.rs
 │   │   │   │   ├── parts.rs
 │   │   │   │   └── structure.rs
+│   │   │   ├── build.rs
 │   │   │   ├── ctx.rs
 │   │   │   ├── document.rs
 │   │   │   ├── engine.rs

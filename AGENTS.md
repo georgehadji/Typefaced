@@ -67,6 +67,7 @@ Build the WASM kernel, then the frontend, before any cargo command: the frontend
 | Test corpus (downloaded, not committed) | `cargo xtask corpus fetch` · `cargo xtask corpus verify` |
 | Corpus-backed compiler tests (after `corpus fetch`) | `cargo test -p tf-compile -- --ignored` |
 | CLI: summary or conversion of a `.ufo`, `.designspace` or `.typefaced` (the output extension picks the format) | `cargo run -p tf-cli -- info <path> [--json]` · `cargo run -p tf-cli -- convert <input> <output> [--force]` |
+| CLI: build fonts and `build-report.json` (`--hint` needs ttfautohint: `cargo xtask tools fetch` or `--ttfautohint <path>`) | `cargo run --release -p tf-cli -- build <input> <out-dir> [--profile desktop\|web\|variable] [--hint] [--shared-features <dir>] [--force]` |
 | Corpus-backed `tf-io` tests: G1 round trip of every corpus UFO and designspace, full-load timing (after `corpus fetch`) | `cargo test -p tf-io --release -- --ignored --nocapture` |
 | Corpus-backed boolean regression (after `corpus fetch`) | `cargo test -p tf-boolean -- --ignored --nocapture` |
 | Corpus-backed instancer tests (after `corpus fetch`) | `cargo test -p tf-interp --release -- --ignored` |

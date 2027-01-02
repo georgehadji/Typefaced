@@ -1,7 +1,7 @@
 //! The `typefaced` binary on `tests/fixtures/min.ufo` (M1 Step 13): `info` text and JSON,
 //! `convert` UFO → `.typefaced` → UFO back to what norad reads from the fixture, an existing
-//! output refused without `--force`, usage errors with exit status 2, warnings on the error
-//! stream, and output that cannot be written.
+//! output refused without `--force`, `build` with each profile, usage errors
+//! with exit status 2, warnings on the error stream, and output that cannot be written.
 
 // A test binary: helpers outside `#[test]` functions unwrap too (clippy.toml covers tests only).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
