@@ -70,7 +70,7 @@ impl FontCompiler for Compiler {
     }
 
     fn version(&self) -> String {
-        fontc::version()
+        format!("fontc {}", fontc::version())
     }
 }
 

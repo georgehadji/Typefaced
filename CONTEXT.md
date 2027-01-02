@@ -298,9 +298,13 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── build.rs
 │   │   │   ├── error.rs
 │   │   │   ├── lib.rs
+│   │   │   ├── names.rs
 │   │   │   ├── plan.rs
-│   │   │   └── progress.rs
-│   │   ├── tests/build.rs
+│   │   │   ├── progress.rs
+│   │   │   └── report.rs
+│   │   ├── tests/
+│   │   │   ├── adapters.rs
+│   │   │   └── build.rs
 │   │   └── Cargo.toml
 │   ├── tf-cff/
 │   │   ├── src/
@@ -466,6 +470,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── package.rs
 │   │   │   ├── repository.rs
 │   │   │   ├── scratch.rs
+│   │   │   ├── sink.rs
 │   │   │   └── ufo.rs
 │   │   ├── tests/
 │   │   │   ├── common/
@@ -480,6 +485,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── package.rs
 │   │   │   ├── repository.rs
 │   │   │   ├── saves.rs
+│   │   │   ├── sink.rs
 │   │   │   └── ufo.rs
 │   │   └── Cargo.toml
 │   ├── tf-model/
@@ -517,6 +523,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   ├── src/
 │   │   │   ├── compiler.rs
 │   │   │   ├── lib.rs
+│   │   │   ├── output.rs
 │   │   │   ├── packaging.rs
 │   │   │   └── repository.rs
 │   │   └── Cargo.toml

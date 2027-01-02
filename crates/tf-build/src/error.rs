@@ -5,7 +5,7 @@ use tf_commands::{CommandError, ErrorCode};
 use tf_interp::InterpError;
 use tf_ports::PortError;
 
-/// A build that made nothing.
+/// A build that did not finish.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum BuildError {
@@ -18,7 +18,7 @@ pub enum BuildError {
     /// A style cannot be made from the masters. The preflight finds these first.
     #[error(transparent)]
     Instance(#[from] InterpError),
-    /// The compiler, the hinter or the WOFF2 codec failed.
+    /// The compiler, the hinter, the WOFF2 codec or the output sink failed.
     #[error("{}", .0.message)]
     Port(PortError),
     #[error("the export was cancelled")]

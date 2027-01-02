@@ -17,16 +17,22 @@ pub struct ExportRequest {
     pub hint: Option<HintOptions>,
     /// Where feature code may include files from. The build sets `master` itself.
     pub compile: CompileRequest,
+    /// Replaces files that exist, also the report of an earlier export.
+    pub overwrite: bool,
+    /// The revision of the document, for the report.
+    pub revision: u64,
 }
 
 impl ExportRequest {
-    /// A request without hinting, for a font that was never saved.
+    /// A request without hinting or overwriting, for a font that was never saved.
     #[must_use]
     pub fn new(profile: ExportProfile) -> Self {
         Self {
             profile,
             hint: None,
             compile: CompileRequest::default(),
+            overwrite: false,
+            revision: 0,
         }
     }
 

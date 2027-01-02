@@ -1,16 +1,18 @@
 //! Ports: the traits the application layer calls and adapters implement (implementation
 //! plan §5.10), added as they are needed: [`JournalStore`] and [`FontRepository`] in M1,
-//! [`FontCompiler`], [`Woff2Codec`] and [`Hinter`] in M2. No engine type appears here; model
+//! [`FontCompiler`], [`Woff2Codec`], [`Hinter`] and [`OutputSink`] in M2. No engine type appears here; model
 //! types (`tf_model::Font`) do.
 
 use std::io;
 use std::path::PathBuf;
 
 mod compiler;
+mod output;
 mod packaging;
 mod repository;
 
 pub use compiler::{CompileRequest, FontCompiler};
+pub use output::OutputSink;
 pub use packaging::{HintOptions, Hinter, Woff2Codec};
 pub use repository::{FontRepository, Format, Loaded, PortError, Saved, SessionId};
 

@@ -4,10 +4,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use kurbo::BezPath;
+use serde::Serialize;
 use tf_geometry::{BooleanEngine, BooleanError};
 
-/// What a build does to one style at a time.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What a build does: to one style at a time, and [`Write`](Self::Write) once for all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Stage {
     /// Makes the font of the style from the masters.
     Instance,
@@ -17,9 +19,11 @@ pub enum Stage {
     Hint,
     /// Packs as WOFF2.
     Pack,
+    /// Writes every file. A cancel comes too late from here on.
+    Write,
 }
 
-/// Sent before each stage of each style.
+/// Sent before each stage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Progress {
     pub stage: Stage,
