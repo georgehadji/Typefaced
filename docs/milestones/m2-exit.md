@@ -158,9 +158,9 @@ Two known faults need no report: discrete axes panic ([fontc 836](https://github
 
 > fontc 3.0.0, UFO source. A glyph with a component whose base glyph does not exist compiles without that component and without a warning.
 
-## Agent instructions (proposal, not applied)
+## Agent instructions (applied 2027-01-02)
 
-Rows to add to the commands table of `AGENTS.md`:
+The user approved these changes to `AGENTS.md` on 2027-01-02. Rows added to the commands table:
 
 | Task | Command |
 |---|---|

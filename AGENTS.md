@@ -72,6 +72,12 @@ Build the WASM kernel, then the frontend, before any cargo command: the frontend
 | Corpus-backed boolean regression (after `corpus fetch`) | `cargo test -p tf-boolean -- --ignored --nocapture` |
 | Corpus-backed instancer tests (after `corpus fetch`) | `cargo test -p tf-interp --release -- --ignored` |
 | Corpus-backed export checks (after `corpus fetch`) | `cargo test -p tf-qa --release -- --ignored` |
+| Build the corpus fonts into `target/tmp/corpus-fonts` and check their outlines (after `corpus fetch`) | `cargo test -p tf-build --profile bench --test corpus -- --ignored` |
+| Check the built corpus fonts (OTS, `ttx`; fontspector in CI) | `python tests/ci/check_fonts.py target/tmp/corpus-fonts` |
+| Compare them with fontmake's (setup in `tests/differential/CONTEXT.md`) | `python tests/differential/build_reference.py target/fontmake` · `python tests/differential/compare_tables.py target/tmp/corpus-fonts target/fontmake` · `cargo xtask differential target/tmp/corpus-fonts target/fontmake` |
+| Export budget (TTF < 2 s, OTF < 3 s per 1,000 glyphs) | `cargo bench -p tf-build --bench export` |
+| Compiler timing (no budget) | `cargo bench -p tf-compile --bench export` |
+| ttfautohint for Windows: download and check; test with the real program | `cargo xtask tools fetch` · `cargo xtask tools verify` · `cargo test -p tf-compile --test hint -- --ignored` |
 | Model benchmarks (glyph table, kerning; 50 µs gates) | `cargo bench -p tf-model` |
 | Engine gates (commit p95 < 8 ms; memory) | `cargo bench -p tf-engine --bench commit` · `cargo bench -p tf-engine --bench memory` |
 | Boolean timings (no budget) | `cargo bench -p tf-boolean` |
@@ -91,7 +97,10 @@ GitHub Actions (`.github/workflows/ci.yml`) runs on every PR and on pushes to `m
   tests, the model benchmarks and the engine commit and memory gates, bindings diff, `pnpm lint && pnpm typecheck && pnpm test:ci` (TS coverage >= 80%),
   `cargo xtask check-deps`, no API keys, clean tree. On `main` also the debug app build.
 - `corpus` (ubuntu-latest): `cargo xtask corpus fetch` (cached), then
-  `cargo test -p tf-io --release -- --ignored --nocapture` (the G1 round trip on the corpus).
+  `cargo test -p tf-io --release -- --ignored --nocapture` (the G1 round trip on the corpus),
+  then the hinting test of `tf-compile` with Ubuntu's ttfautohint.
+- `build-corpus` (ubuntu-latest): builds the corpus fonts, then the export budget, OTS, `ttx`
+  and fontspector on every font, and the comparison with fontmake.
 - `gates` (ubuntu-latest): `cargo deny check`, `cargo xtask licenses-npm`,
   `cargo xtask context check`, clippy without the desktop crate and the `tf-cli` tests on Linux,
   `cargo xtask coverage`. It never builds the desktop crate.
