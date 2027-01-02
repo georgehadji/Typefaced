@@ -1,0 +1,13 @@
+# The tools `check_fonts.py` runs, in CI and locally (Python 3.12 on Linux or Windows, x86-64):
+#   pip install --require-hashes --only-binary :all: -r tests/ci/requirements.txt
+# They are not shipped. Licences: BSD-3-Clause, MIT, MIT. The hashes are those of PyPI, for the
+# Linux and the Windows wheel.
+opentype-sanitizer==9.2.0 \
+    --hash=sha256:e291475c692286a0dc952dbfb1fd7d21b41b1f2d9298986fd9c0297aa0c31c52 \
+    --hash=sha256:4638a4ba50fb1211004cbb2d620cfc0cc8aa936c42fef64efec8f07987c3210f
+fonttools==4.69.1 \
+    --hash=sha256:b5d90b9fac1989a85661c3e4b2a9d482f98b62b7fdc817178f117a26e7329118 \
+    --hash=sha256:fc373eed76df520e33cdc37709f0e86c2b519a54faa0e84e7d9f772ce88d063a
+brotli==1.2.1 \
+    --hash=sha256:4b9dd0173ca5e01d1eb307d3c184fe8c09bdc168ede560889b1018d216d38c61 \
+    --hash=sha256:f5342b8256476554b4045db8b7bf4dc4044d0405485f220f0cd80764bc0d7faf

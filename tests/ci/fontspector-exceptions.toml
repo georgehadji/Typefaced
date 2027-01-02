@@ -1,0 +1,8 @@
+# Results of fontspector that `check_fonts.py` accepts (M2 gate G6). Each one needs the user's
+# approval and a reason; one that no font needs any more fails the check.
+#
+# [[exception]]
+# check = "opentype/…"      # the ID of the check
+# code = "…"                # the code of the result
+# file = "InriaSans-*.otf"  # a pattern for the file name
+# reason = "…"

@@ -35,5 +35,9 @@ tf-compile = { path = "../tf-compile" }
 tf-io = { path = "../tf-io" }
 woofwoof = "=1.0.2"
 
+[[bench]]
+name = "export"
+harness = false
+
 [lints]
 workspace = true

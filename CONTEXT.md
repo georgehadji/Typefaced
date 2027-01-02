@@ -85,6 +85,7 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `crates/tf-boolean/tests/` | [CONTEXT.md](crates/tf-boolean/tests/CONTEXT.md) | Regression corpus, thin-feature, debris and property tests |
 | `crates/tf-boolean/tests/common/` | [CONTEXT.md](crates/tf-boolean/tests/common/CONTEXT.md) | Case set and scanline oracle |
 | `crates/tf-build/` | [CONTEXT.md](crates/tf-build/CONTEXT.md) | Export pipeline crate (application layer) |
+| `crates/tf-build/benches/` | [CONTEXT.md](crates/tf-build/benches/CONTEXT.md) | The export budget |
 | `crates/tf-build/src/` | [CONTEXT.md](crates/tf-build/src/CONTEXT.md) | Request, plan, pipeline, file names, report, progress, errors |
 | `crates/tf-build/tests/` | [CONTEXT.md](crates/tf-build/tests/CONTEXT.md) | The pipeline with recording fakes and with the real adapters |
 | `crates/tf-cff/` | [CONTEXT.md](crates/tf-cff/CONTEXT.md) | CFF writer crate (domain layer): cubic outlines to a `CFF ` table |
@@ -157,6 +158,7 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `spikes/spike-collections/src/` | [CONTEXT.md](spikes/spike-collections/src/CONTEXT.md) | Candidate glyph tables |
 | `spikes/spike-collections/benches/` | [CONTEXT.md](spikes/spike-collections/benches/CONTEXT.md) | Timing and memory benchmarks |
 | `tests/` | [CONTEXT.md](tests/CONTEXT.md) | Shared test data |
+| `tests/ci/` | [CONTEXT.md](tests/ci/CONTEXT.md) | Checks of built fonts with OTS, `ttx` and fontspector |
 | `tests/corpus/` | [CONTEXT.md](tests/corpus/CONTEXT.md) | Pinned, downloaded font corpus |
 | `tests/fixtures/` | [CONTEXT.md](tests/fixtures/CONTEXT.md) | Small committed fonts; also covers `min.ufo/` |
 | `vendor/` | [CONTEXT.md](vendor/CONTEXT.md) | Changed copies of third-party crates, outside the workspace |
@@ -294,6 +296,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   └── regression.rs
 │   │   └── Cargo.toml
 │   ├── tf-build/
+│   │   ├── benches/export.rs
 │   │   ├── src/
 │   │   │   ├── build.rs
 │   │   │   ├── error.rs
@@ -304,7 +307,8 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   └── report.rs
 │   │   ├── tests/
 │   │   │   ├── adapters.rs
-│   │   │   └── build.rs
+│   │   │   ├── build.rs
+│   │   │   └── corpus.rs
 │   │   └── Cargo.toml
 │   ├── tf-cff/
 │   │   ├── src/
@@ -635,6 +639,11 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │       ├── Cargo.lock
 │       └── Cargo.toml
 ├── tests/
+│   ├── ci/
+│   │   ├── check_fonts.py
+│   │   ├── fontspector-exceptions.toml
+│   │   ├── requirements.txt
+│   │   └── test_check_fonts.py
 │   ├── corpus/
 │   │   ├── .gitignore
 │   │   ├── SOURCES.md
