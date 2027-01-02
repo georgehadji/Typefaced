@@ -465,6 +465,8 @@ pub enum Provenance { Drawn, Traced { source: AssetId }, Generated { recipe: Rec
 - **Memoisation** — cached by (glyph revision, location).
 - **Specification** — compatibility rules, reported as findings with suggested fixes.
 
+**As built (M2 Steps 5.1 and 5.2).** The variation-model solver only, without a cache. Kerning interpolates over the union of the pairs, numeric font info interpolates, and rules swap glyphs at the instance's location. Incompatible masters and places outside an axis are refused. Blue values and stem widths are not interpolated.
+
 **Testing.** Property tests: interpolating at a master's location returns that master; results are linear along a single axis. Compatibility fixtures.
 
 ### 5.5 `tf-metrics` — spacing and kerning
@@ -612,8 +614,8 @@ This is what lets the AI create whole glyph sets reliably (§6.6).
 
 **Verification.** Three independent checks:
 1. Round-trip parse with `read-fonts`, then outline extraction with `skrifa`; outlines must equal the rounded source outlines exactly. Runs in CI. Spike 2 found 0 point differences on the fixture and on all six Inria Sans styles.
-2. `ttx` (fontTools) and OpenType Sanitizer. Run by hand in Spike 2; not yet in CI (M2).
-3. Rendering comparison against a fontmake-built OTF at several sizes. Not done in M0 (M2). Spike 2 checked rendering in Windows Font Viewer instead.
+2. `ttx` (fontTools) and OpenType Sanitizer, in CI on every change (M2 Step 11).
+3. Rendering comparison against a fontmake-built OTF at 12, 24 and 96 ppem, in CI on every change (M2 Step 12).
 
 **After 1.0.** Subroutinisation (smaller files). CFF2 for variable OTF is not planned: variable fonts ship as TTF.
 
@@ -650,11 +652,12 @@ This is what lets the AI create whole glyph sets reliably (§6.6).
 | `Importer` | Binary fonts (read-fonts/skrifa); SVG (usvg); `.glyphs` (glyphslib-rs) | `.fontra`, `.sfd` (babelfont-rs) |
 | `FontCompiler` | fontc, in-process | fontmake sidecar (contingency) |
 | `CffWriter` | `tf-cff` | allsorts-based |
-| `BooleanEngine` | skia-safe PathOps *or* linesweeper (chosen by spike, ADR-008) | — |
+| `BooleanEngine` | linesweeper, each result checked (ADR-008) | skia-safe PathOps (fallback) |
 | `Hinter` | ttfautohint sidecar (TTF only) | otfautohint (CFF, via Python) |
 | `Woff2Codec` | woofwoof | ttf2woff2 |
 | `Shaper` | harfrust (core) | — |
-| `BinaryQa` | fontspector | — |
+| `BinaryQa` | fontspector (not built in M2: CI runs the program) | — |
+| `OutputSink` | a folder, with atomic writes (`tf-io`) | — |
 | `Tracer` | vtracer | — |
 | `Rasterizer` | tiny-skia or vello_cpu (proof images, thumbnails, fitting) | — |
 | `CredentialVault` | OS keychain (`keyring`) | — |
@@ -815,6 +818,7 @@ flowchart LR
    - It also drops `cvt `, `fpgm`, `prep`, `hdmx`, `LTSH`, `VDMX`, `gasp` and `DSIG`, and keeps `post`'s italic angle, underline metrics and `isFixedPitch`.
    - A `.notdef` that fontc made up (the source has none) is taken from `glyf`, with its contours reversed.
    - Glyphs are keyed by fontc's production names in `post`.
+   - Every glyph gets a full `hmtx` metric; the OpenType recommendations do not let a CFF font leave out repeated advances (M2 Step 11).
    - It rejects variable fonts, fonts with `vmtx` (their top sidebearings would need recomputing), and fonts that already have `CFF ` or `CFF2`.
    - Speed: about 1.3 s per 1,000 glyphs for the whole OTF path, under the 3 s budget (release build without fat LTO, light machine load).
 7. **Hinting (optional).** TTF → ttfautohint sidecar, under the FreeType License. CFF output is unhinted in 1.0.
@@ -825,6 +829,12 @@ flowchart LR
    - Shape sample strings with harfrust and compare against expectations.
    - For OTF: check outline equality against the source.
 10. **Write** atomically; produce the build report. License and copyright metadata go into name IDs 0, 13 and 14.
+
+**As built (M2).**
+- A build runs on the document's actor (`export.build`), with progress events and a cancel handle; background jobs and the stage cache come with `tf-jobs`.
+- `ExportRequest::plan` gives a `Draft` and `validate` a `Validated` plan; there is no builder. Profiles: Desktop, Web, Variable.
+- The order is: preflight and preparation of every style, compile, hinting, WOFF2, verification, writing. All files are made before the first is written, and `build-report.json` comes last.
+- Verification parses each font and checks OTF outlines. fontspector, OpenType Sanitizer and `ttx` run in CI only; nothing is shaped yet.
 
 **Testing.**
 - Golden builds of the test corpus.
@@ -871,6 +881,8 @@ Every finding carries an explanation and, where possible, a quick-fix command.
 - **Registry** — checks are registered and looked up by ID.
 - **Command** — quick fixes are ordinary commands, so they are undoable and the AI can call them.
 - **Adapter** — fontspector for binary checks.
+
+**As built (M2 Step 4).** `qa.run` and the export preflight share one set of checks over the engine's `Font`: glyphs, names, components, number ranges, and what fontc cannot build. A finding carries a suggested fix, and the command that makes it when one exists. `qa.fix`, check profiles and binary checks come later.
 
 **Initial checks.**
 - **Outlines:** open contours, missing extreme points, wrong direction, overlaps in static output.
@@ -1439,7 +1451,7 @@ These run in CI as benchmarks with regression alerts.
 | Point drag | 60 fps: frame-time p95 within 2 ms of the display's empty-frame cadence (16.7 ms at 60 Hz); needs the layered drawing of §7.3 |
 | Commit (engine reducer + patch encode, measured in Rust) | < 8 ms at the 95th percentile. The UI never blocks on a commit. The page-side IPC round trip is recorded, not gated: an empty WebView2 `invoke` alone has p95 7.1–9.0 ms (Spike 3, ADR-002). Outline payloads are binary; commits and patches carry only the touched points |
 | Preview update after a feature/kerning edit | < 300 ms |
-| Export static TTF / OTF, 1,000 glyphs | < 2 s / < 3 s |
+| Export static TTF / OTF, 1,000 glyphs | < 2 s / < 3 s (a hard CI gate since M2; measured 0.2 s / 0.3 s) |
 | Auto-space a whole 1,000-glyph font | < 1 s |
 | Memory: 1,000-glyph project with 200 undo steps | < 500 MB |
 
@@ -1626,7 +1638,7 @@ gantt
 | # | Risk | Likelihood / impact | Mitigation |
 |---|---|---|---|
 | R1 | fontations/fontc API churn (pre-1.0 crates, monthly breaking changes) | High / Medium | Pin versions; isolate behind `FontCompiler` and import ports; upgrade monthly as one unit with contract tests |
-| R2 | CFF writer bugs produce broken OTFs | Medium / High | The three-way verification (§5.8); differential tests against fontmake; a fontmake sidecar adapter as contingency behind the same port |
+| R2 | CFF writer bugs produce broken OTFs | Low / High (since M2) | The three-way verification (§5.8) and differential tests against fontmake, all in CI on every change; a fontmake sidecar adapter as contingency behind the same port |
 | R3 | Canvas latency across IPC | Medium / High | Transient local previews + WASM kernel; binary payloads; asynchronous commits that the UI never waits for; layered drawing during gestures (§7.3). Spike 3 measured the WebView2 `invoke` floor at p95 7.1–9.0 ms, so the commit budget is now measured in Rust (§10.4). Fallback: move hot interaction state further into the UI |
 | R4 | AI glyph generation quality disappoints | Medium / High | Parametric backbone; visual critique loop; evals; human review; scope limited to basic Latin in 1.0 |
 | R5 | AI cost or privacy concerns deter users | Medium / Medium | Budgets and caching; opt-in; bring-your-own-key; gateway pricing decided before launch |
@@ -1870,3 +1882,6 @@ Use these for every change, especially when an AI assistant writes the code. The
 | 2027-01-01 | §5.2, §15 | A changed copy of linesweeper, and a check of every boolean result; R10 | ADR-008 amendment |
 | 2027-01-01 | §0, §5.13, §15 | fontc 3.0.0 and norad 0.19.2: what fontc builds and ignores now; masters with their own feature files; R16 closed for quick-xml | M2 Step 2; amendments to ADR-005 and ADR-006 |
 | 2027-01-01 | §5.8 | Merged charstring operators and the Top DICT FontInfo; OTF sizes | M2 Step 9; amendment to ADR-007 |
+| 2027-01-02 | §5.4, §5.8, §5.10, §5.13, §5.15, §10.4 | M2 outcome notes: the instancer, the export pipeline, `qa.run` and the ports as built; the checks of OTFs in CI; the export budget as a gate | M2 Steps 3–12; `docs/milestones/m2-exit.md` |
+| 2027-01-02 | §15 | R2 is less likely: the three checks and the comparison with fontmake run on every change | M2 Steps 11 and 12 |
+| 2027-01-02 | Appendix B | M2 added no licence | M2 Step 13 |
