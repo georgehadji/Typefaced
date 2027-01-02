@@ -21,14 +21,27 @@ kurbo = { workspace = true }
 norad = { workspace = true, features = ["kurbo"] }
 plist = { workspace = true }
 tf-cff = { path = "../tf-cff" }
+tf-ports = { path = "../tf-ports" }
 # The rules for components and numbers that the preflight of a document applies too.
 tf-qa = { path = "../tf-qa" }
+# The folder ttfautohint works in.
+tempfile = "3.27.0"
 thiserror = { workspace = true }
+# Google's woff2 library (C++) with a Rust Brotli.
+woofwoof = "=1.0.2"
 write-fonts = "=0.56.0"
 
 [dev-dependencies]
 # skrifa re-exports read-fonts as `skrifa::raw`; the version matches fontc's tree.
 skrifa = "=0.50.0"
+
+# Stands in for ttfautohint in `tests/hint.rs`.
+[[bin]]
+name = "fake-hinter"
+path = "tests/bin/fake_hinter.rs"
+test = false
+bench = false
+doc = false
 
 [[bench]]
 name = "export"

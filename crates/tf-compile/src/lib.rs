@@ -1,11 +1,14 @@
 //! Font compiler adapter: compiles UFO and designspace sources to TTF with fontc,
 //! linked in-process (ADR-0006), and turns a static TTF into a CFF-based OTF by
-//! transplanting a `CFF ` table built from the cubic sources (ADR-0007). The formal
+//! transplanting a `CFF ` table built from the cubic sources (ADR-0007). [`Woff2`] packs a font, and
+//! [`Ttfautohint`] hints one with a separate program (ADR-0018). The formal
 //! `FontCompiler` port comes in M2.
 
+mod hint;
 mod otf;
 mod preflight;
 mod source;
+mod woff2;
 
 use std::any::Any;
 use std::panic::UnwindSafe;
@@ -13,9 +16,11 @@ use std::path::{Path, PathBuf};
 
 use fontc::{Input, Options};
 
+pub use hint::Ttfautohint;
 pub use otf::ttf_to_otf;
 pub use preflight::Finding;
 pub use source::SourceOutlines;
+pub use woff2::Woff2;
 
 /// Why a compile failed.
 #[derive(Debug, thiserror::Error)]

@@ -5,4 +5,5 @@ Up: [tf-ports/CONTEXT.md](../CONTEXT.md).
 | File | What it does |
 |---|---|
 | `lib.rs` | Crate docs, `JournalStore` (append one opaque line, flush, read every complete line, `new_base_folder` for a copy of the document as it was opened, clear; a torn last line is dropped) and `complete_lines`, the line split that drops a torn tail |
+| `packaging.rs` | `Woff2Codec` (`encode` a font as WOFF2), `Hinter` (`hint_ttf` a static TTF, `version` for the build report) and `HintOptions` (the sizes to hint for) |
 | `repository.rs` | `FontRepository` (`load` by path, `save` in place with `force`, `save_as` to a format and path with `overwrite`, both with what the file does not hold, `resume` a saved file after a crash with the document's own IDs, `close`), `SessionId`, `Format`, `Loaded` (font, warnings, read-only, session), `Saved` (session, warnings), `PortError` (a stable code as text) |
