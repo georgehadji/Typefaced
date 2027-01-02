@@ -7,11 +7,11 @@ sandboxes. The actor runs each `Document` on a thread of its own, publishes snap
 `ArcSwap` and writes a command journal through the `tf-ports` `JournalStore` port; the file
 commands (`doc.open`, `doc.save`, …) go through the `FontRepository` port. The crate does no
 file or network I/O itself. Depends inward only, on `tf-model`, `tf-commands`,
-`tf-geometry` (point flags), `tf-ports` and `tf-qa` (`qa.run`). Up: [crates/CONTEXT.md](../CONTEXT.md).
+`tf-geometry` (point flags), `tf-ops` (glyph bounds), `tf-ports` and `tf-qa` (`qa.run`). Up: [crates/CONTEXT.md](../CONTEXT.md).
 
 | File | What it does |
 |---|---|
-| `Cargo.toml` | Crate manifest: `tf-model`, `tf-commands`, `tf-geometry`, `tf-ports`, `tf-qa`, `arc-swap` (snapshots), `serde` and `serde_json` (journal lines), `thiserror`; `proptest`, `tf-model`'s `testing` generators and `tf-io` (real files) for tests; the `commit` and `memory` benches (no harness) |
+| `Cargo.toml` | Crate manifest: `tf-model`, `tf-commands`, `tf-geometry`, `tf-ops`, `tf-ports`, `tf-qa`, `arc-swap` (snapshots), `serde` and `serde_json` (journal lines), `thiserror`; `proptest`, `tf-model`'s `testing` generators and `tf-io` (real files) for tests; the `commit` and `memory` benches (no harness) |
 
 | Subfolder | Context |
 |---|---|

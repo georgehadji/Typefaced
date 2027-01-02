@@ -14,3 +14,7 @@ Up: [ai/CONTEXT.md](../CONTEXT.md).
 | `agent.test.ts` | Tests for `runAgent` through `tauriFetch` with the IPC mocked and SSE fixtures replayed: request settings, routes and the egress rules (fields, model IDs, fallbacks, no beta), OpenRouter's stream comments and `[DONE]`, a tool call, invalid tool input, approval declined and given, refusal, a tool call and an answer that were cut off, iteration limit, abort |
 | `outcome.test.ts` | Table test for `nextStep`: every stop reason with and without a tool call, and the last turn |
 | `fontTools.test.ts` | Tests for the tools: definitions, schema validation, approval declined and given, store updates |
+
+| Subfolder | Context |
+|---|---|
+| `generated/` | [CONTEXT.md](generated/CONTEXT.md): the agent tools and playbook table, written from Rust |

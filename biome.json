@@ -9,6 +9,7 @@
     "includes": [
       "**",
       "!packages/bindings/src/index.ts",
+      "!packages/ai/src/generated",
       "!**/dist",
       "!**/target"
     ]

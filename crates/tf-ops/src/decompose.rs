@@ -1,9 +1,9 @@
 //! Components into contours, and components of components into plain ones.
 
-use kurbo::Affine;
+use kurbo::{Affine, Rect, Shape};
 use tf_model::{Component, Contour, Font, Glyph, GlyphId, GlyphLayer, LayerId};
 
-use crate::outline::{affine, placed, transform};
+use crate::outline::{affine, placed, to_path, transform};
 use crate::{Changed, OpError, edit_layers, export_layers};
 
 /// Deeper nesting is refused: it would only come from a broken source.
@@ -71,6 +71,25 @@ pub fn drawn(
     let mut expansion = Expansion::new(font, composites, glyph, layer, true);
     expansion.add(component, Affine::IDENTITY)?;
     Ok(expansion.contours)
+}
+
+/// The box around the curves that `layer` of `glyph` draws, components included; `None` if it
+/// draws nothing.
+pub fn layer_bounds(font: &Font, glyph: &Glyph, layer: LayerId) -> Result<Option<Rect>, OpError> {
+    let Some(data) = glyph.layers.get(&layer) else {
+        return Ok(None);
+    };
+    // Only asked when some components stay, and here none do.
+    let composites = Composites {
+        layers: Default::default(),
+        glyphs: Default::default(),
+    };
+    let mut expansion = Expansion::new(font, &composites, glyph, layer, true);
+    for component in &data.components {
+        expansion.add(component, Affine::IDENTITY)?;
+    }
+    let path = to_path(data.contours.iter().chain(&expansion.contours));
+    Ok((!path.is_empty()).then(|| path.bounding_box()))
 }
 
 /// The glyphs with components in a layer that reaches a font.
@@ -197,11 +216,9 @@ impl<'a> Expansion<'a> {
 mod tests {
     use super::ComponentPolicy::*;
     use super::*;
-    use crate::outline::to_path;
     use crate::test_fonts::{
         component, coords, font, get, id, layer, mirror, name, one_layer, scale, shift, square,
     };
-    use kurbo::Shape;
     use tf_model::{Identifier, Transform};
 
     fn area(layer: &GlyphLayer) -> f64 {
@@ -237,6 +254,37 @@ mod tests {
         let names = out.glyphs.iter().map(|&id| out.font.glyph(id).unwrap());
         let names = names.map(|g| g.name.as_str().to_owned()).collect();
         (out.font, names)
+    }
+
+    #[test]
+    fn the_bounds_of_a_layer_cover_its_contours_and_placed_components() {
+        let font = one_layer(vec![
+            ("a", layer(vec![square(0.0, 0.0, 10.0)], vec![])),
+            (
+                "b",
+                layer(
+                    vec![square(-5.0, 0.0, 5.0)],
+                    vec![component("a", shift(100.0, 20.0))],
+                ),
+            ),
+            ("space", layer(vec![], vec![])),
+            (
+                "loop",
+                layer(vec![], vec![component("loop", shift(0.0, 0.0))]),
+            ),
+        ]);
+        let bounds =
+            |n: &str, layer| layer_bounds(&font, font.glyph(id(&font, n)).unwrap(), LayerId(layer));
+        assert_eq!(
+            bounds("b", 0).unwrap(),
+            Some(Rect::new(-5.0, 0.0, 110.0, 30.0))
+        );
+        assert_eq!(bounds("space", 0).unwrap(), None);
+        assert_eq!(bounds("b", 9).unwrap(), None);
+        assert!(matches!(
+            bounds("loop", 0),
+            Err(OpError::ComponentCycle { .. })
+        ));
     }
 
     #[test]

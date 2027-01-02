@@ -11,6 +11,7 @@ use crate::command::{
     Command, GlyphId, KerningPair, KerningPairKey, KerningSide, LayerId, SourceId, Transform,
 };
 use crate::packed::PackedOutline;
+use crate::sandbox::ChangeSet;
 
 id_type!(
     /// An AI or MCP sandbox (ADR-0010).
@@ -21,7 +22,9 @@ id_type!(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum GlyphField {
-    /// The contours, as a packed outline.
+    /// Bounds, side bearings and counts.
+    Metrics,
+    /// The contours, as a packed outline. Every point, so only when asked for by name.
     Outline,
     /// The components.
     Components,
@@ -54,7 +57,7 @@ pub struct QueryListGlyphs {
 pub struct QueryGetGlyph {
     /// The glyph.
     pub id: GlyphId,
-    /// The optional parts to include; `null` includes all of them.
+    /// The parts to include; `null` includes all but the outline.
     #[serde(deserialize_with = "Option::deserialize")]
     #[specta(type = Option<Vec<GlyphField>>)]
     pub fields: Option<Vec<GlyphField>>,
@@ -72,6 +75,10 @@ pub struct QueryKerning {
     #[serde(deserialize_with = "Option::deserialize")]
     #[specta(type = Option<Vec<KerningPairKey>>)]
     pub pairs: Option<Vec<KerningPairKey>>,
+    /// Number of pairs, and of groups, to skip.
+    pub offset: u32,
+    /// Largest number of pairs, and of groups, to return.
+    pub limit: u32,
 }
 
 /// `query.features`: the `features.fea` text of one source.
@@ -110,6 +117,10 @@ pub enum ExportProfile {
 pub struct QaRun {
     /// The export to check for.
     pub profile: ExportProfile,
+    /// Number of findings to skip.
+    pub offset: u32,
+    /// Largest number of findings to return.
+    pub limit: u32,
 }
 
 catalog! {
@@ -232,6 +243,39 @@ pub struct Anchor {
     pub y: f64,
 }
 
+/// The box around what a glyph layer draws, in font units.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Bounds {
+    /// Left edge.
+    pub x_min: f64,
+    /// Lower edge.
+    pub y_min: f64,
+    /// Right edge.
+    pub x_max: f64,
+    /// Upper edge.
+    pub y_max: f64,
+}
+
+/// A glyph layer in numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GlyphMetrics {
+    /// The box around the curves, components included; `null` if the layer draws nothing or a
+    /// component cannot be drawn (`qa.run` says why).
+    pub bounds: Option<Bounds>,
+    /// From the origin to the left edge of the bounds.
+    pub left_side_bearing: Option<f64>,
+    /// From the right edge of the bounds to the advance width.
+    pub right_side_bearing: Option<f64>,
+    /// Number of contours of its own.
+    pub contours: u32,
+    /// Number of points of its own, off-curve points included.
+    pub points: u32,
+    /// Number of components.
+    pub components: u32,
+}
+
 /// One layer of a glyph.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -242,6 +286,8 @@ pub struct GlyphLayer {
     pub width: f64,
     /// Advance height.
     pub height: f64,
+    /// Bounds, side bearings and counts, when requested.
+    pub metrics: Option<GlyphMetrics>,
     /// The contours, when requested.
     pub outline: Option<PackedOutline>,
     /// The components, when requested.
@@ -280,9 +326,13 @@ pub struct KerningGroup {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Kerning {
-    /// The pairs.
+    /// Number of pairs that match.
+    pub total_pairs: u32,
+    /// The pairs of the page.
     pub pairs: Vec<KerningPair>,
-    /// Every kerning group of the source.
+    /// Number of kerning groups of the source.
+    pub total_groups: u32,
+    /// The kerning groups of the page.
     pub groups: Vec<KerningGroup>,
 }
 
@@ -326,8 +376,30 @@ pub struct Finding {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Findings {
-    /// The findings, the ones that stop an export first.
+    /// Number of findings.
+    pub total: u32,
+    /// The findings of the page, the ones that stop an export first.
     pub findings: Vec<Finding>,
+}
+
+/// The response of any query, on the wire as the bare response.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum QueryResponse {
+    /// Of `query.fontSummary`.
+    FontSummary(FontSummary),
+    /// Of `query.listGlyphs`.
+    Glyphs(GlyphPage),
+    /// Of `query.getGlyph`.
+    Glyph(GlyphDetail),
+    /// Of `query.kerning`.
+    Kerning(Kerning),
+    /// Of `query.features`.
+    Features(Features),
+    /// Of `query.diff`.
+    Diff(ChangeSet),
+    /// Of `qa.run`.
+    Findings(Findings),
 }
 
 #[cfg(test)]
@@ -358,6 +430,7 @@ mod tests {
                 layer: LayerId(0),
                 width: 200.0,
                 height: 0.0,
+                metrics: None,
                 outline: Some(PackedOutline {
                     coords: vec![0.0, 0.0, 10.0, 0.0, 10.0, 10.0],
                     flags: vec![1, 1, 1],

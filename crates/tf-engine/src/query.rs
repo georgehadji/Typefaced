@@ -1,17 +1,18 @@
-//! The catalog's queries, read from a [`DocState`] snapshot; they never change it.
+//! The catalog's queries, read from a [`DocState`] snapshot; they never change it. [`run`]
+//! dispatches them.
 //! `query.fontSummary`, `query.listGlyphs`, `query.getGlyph`, `query.kerning` and
 //! `query.features` and `qa.run` read a [`DocState`]; `query.diff` reads a sandbox of a [`Document`].
 
 use std::collections::BTreeSet;
 
-use tf_commands::CommandError;
 use tf_commands::command::{GlyphId, KerningPair, KerningSide, LayerId, SourceId};
 use tf_commands::query::{
-    self as dto, AxisSummary, Features, Findings, FontSummary, GlyphDetail, GlyphField, GlyphPage,
-    GlyphSummary, Kerning, KerningGroup, LayerSummary, QaRun, QueryDiff, QueryFeatures,
-    QueryGetGlyph, QueryKerning, QueryListGlyphs, SourceSummary,
+    self as dto, AxisSummary, Bounds, Features, Findings, FontSummary, GlyphDetail, GlyphField,
+    GlyphMetrics, GlyphPage, GlyphSummary, Kerning, KerningGroup, LayerSummary, QaRun, QueryDiff,
+    QueryFeatures, QueryGetGlyph, QueryKerning, QueryListGlyphs, QueryResponse, SourceSummary,
 };
 use tf_commands::sandbox::ChangeSet;
+use tf_commands::{CommandError, ErrorCode, Query};
 use tf_model::{
     Font, Glyph, GlyphId as ModelGlyphId, GlyphLayer as ModelGlyphLayer, LayerId as ModelLayerId,
     LibValue, Name,
@@ -22,6 +23,30 @@ use crate::map;
 
 /// Source lib key whose list orders the glyphs (`query.listGlyphs`).
 const GLYPH_ORDER_KEY: &str = "public.glyphOrder";
+
+/// The answer to any query but `query.diff`, which needs the [`Document`].
+pub fn run(state: &DocState, query: &Query) -> Result<QueryResponse, CommandError> {
+    Ok(match query {
+        Query::FontSummary(_) => QueryResponse::FontSummary(font_summary(state)),
+        Query::ListGlyphs(p) => QueryResponse::Glyphs(list_glyphs(state, p)),
+        Query::GetGlyph(p) => QueryResponse::Glyph(get_glyph(state, p)?),
+        Query::Kerning(p) => QueryResponse::Kerning(kerning(state, p)?),
+        Query::Features(p) => QueryResponse::Features(features(state, p)?),
+        Query::QaRun(p) => QueryResponse::Findings(qa_run(state, p)),
+        Query::Diff(_) => {
+            return Err(CommandError::new(
+                ErrorCode::InvalidField,
+                "query.diff compares a sandbox with its document; one state is not enough",
+            ));
+        }
+    })
+}
+
+/// The items of a page.
+fn page<T>(items: impl IntoIterator<Item = T>, offset: u32, limit: u32) -> Vec<T> {
+    let items = items.into_iter().skip(offset as usize);
+    items.take(limit as usize).collect()
+}
 
 /// `query.fontSummary`: family name and units per em of the default source, the glyph
 /// count, the sources with their layers, and the designspace axes.
@@ -119,10 +144,8 @@ pub fn list_glyphs(state: &DocState, p: &QueryListGlyphs) -> GlyphPage {
         .collect();
     GlyphPage {
         total: map::count(matching.len()),
-        glyphs: matching
+        glyphs: page(matching, p.offset, p.limit)
             .into_iter()
-            .skip(p.offset as usize)
-            .take(p.limit as usize)
             .map(|(id, glyph)| summary(font, id, glyph))
             .collect(),
     }
@@ -141,17 +164,23 @@ fn codepoints(chars: &[char]) -> Vec<u32> {
     chars.iter().map(|&c| u32::from(c)).collect()
 }
 
-/// `query.getGlyph`: a glyph with every layer; outline, components and anchors only when
-/// `fields` asks for them (`null`: all three).
+/// `query.getGlyph`: a glyph with every layer and the parts `fields` asks for; `null` asks for
+/// all but the outline, which can be thousands of points.
 pub fn get_glyph(state: &DocState, p: &QueryGetGlyph) -> Result<GlyphDetail, CommandError> {
     let font = &state.font;
     let id = map::glyph_id(p.id);
     let glyph = map::glyph(font, id)?;
-    let wants = |field| p.fields.as_ref().is_none_or(|f| f.contains(&field));
+    let wants = |field| match &p.fields {
+        Some(fields) => fields.contains(&field),
+        None => field != GlyphField::Outline,
+    };
     let layers = glyph
         .layers
         .iter()
-        .map(|(&layer, data)| glyph_layer(layer, data, wants))
+        .map(|(&layer, data)| dto::GlyphLayer {
+            metrics: wants(GlyphField::Metrics).then(|| metrics(font, glyph, layer, data)),
+            ..glyph_layer(layer, data, wants)
+        })
         .collect();
     Ok(GlyphDetail {
         id: p.id,
@@ -161,7 +190,30 @@ pub fn get_glyph(state: &DocState, p: &QueryGetGlyph) -> Result<GlyphDetail, Com
     })
 }
 
-/// One glyph layer with the fields `wants` asks for.
+/// Bounds, side bearings and counts of one glyph layer.
+fn metrics(
+    font: &Font,
+    glyph: &Glyph,
+    layer: ModelLayerId,
+    data: &ModelGlyphLayer,
+) -> GlyphMetrics {
+    let bounds = tf_ops::layer_bounds(font, glyph, layer).ok().flatten();
+    GlyphMetrics {
+        bounds: bounds.map(|b| Bounds {
+            x_min: b.x0,
+            y_min: b.y0,
+            x_max: b.x1,
+            y_max: b.y1,
+        }),
+        left_side_bearing: bounds.map(|b| b.x0),
+        right_side_bearing: bounds.map(|b| data.width - b.x1),
+        contours: map::count(data.contours.len()),
+        points: map::count(data.contours.iter().map(|c| c.points.len()).sum()),
+        components: map::count(data.components.len()),
+    }
+}
+
+/// One glyph layer with the fields `wants` asks for, except its metrics: they need the font.
 pub(crate) fn glyph_layer(
     layer: ModelLayerId,
     data: &ModelGlyphLayer,
@@ -171,6 +223,7 @@ pub(crate) fn glyph_layer(
         layer: LayerId(layer.0),
         width: data.width,
         height: data.height,
+        metrics: None,
         outline: wants(GlyphField::Outline).then(|| map::packed_outline(&data.contours)),
         components: wants(GlyphField::Components).then(|| {
             data.components
@@ -200,42 +253,51 @@ const SIDES: [(&str, KerningSide); 2] = [
     ("public.kern2.", KerningSide::Second),
 ];
 
-/// `query.kerning`: the source's kerning pairs (only the asked pairs it has, when `pairs`
-/// is given) and every kerning group. Groups that are not kerning groups are left out.
+/// `query.kerning`: a page of the source's kerning pairs (only the asked pairs it has, when
+/// `pairs` is given) and of its kerning groups. Groups that are not kerning groups are left out.
 pub fn kerning(state: &DocState, p: &QueryKerning) -> Result<Kerning, CommandError> {
     let (_, source) = map::source(&state.font, p.source)?;
-    let pair = |(left, right): &(Name, Name), value: f64| KerningPair {
-        left: left.to_string(),
-        right: right.to_string(),
-        value,
-    };
-    let pairs = match &p.pairs {
-        None => source.kerning.iter().map(|(k, v)| pair(k, *v)).collect(),
+    // Strings are made for the page only: a font can have tens of thousands of pairs.
+    let pairs: Vec<(&(Name, Name), &f64)> = match &p.pairs {
+        None => source.kerning.iter().collect(),
         Some(keys) => keys
             .iter()
             .filter_map(|key| {
                 // A side that is no valid name cannot be in the kerning.
                 let k = (Name::new(&key.left).ok()?, Name::new(&key.right).ok()?);
-                let value = *source.kerning.get(&k)?;
-                Some(pair(&k, value))
+                source.kerning.get_key_value(&k)
             })
             .collect(),
     };
-    let groups = source
+    let groups: Vec<_> = source
         .groups
         .iter()
         .filter_map(|(name, members)| {
-            let (prefix, side) = SIDES
-                .iter()
-                .find(|(pre, _)| name.as_str().starts_with(pre))?;
-            Some(KerningGroup {
-                side: *side,
-                name: name.as_str()[prefix.len()..].to_owned(),
-                members: members.iter().map(ToString::to_string).collect(),
-            })
+            let of_side = |&(prefix, side)| Some((side, name.as_str().strip_prefix(prefix)?));
+            let (side, name) = SIDES.iter().find_map(of_side)?;
+            Some((side, name, members))
         })
         .collect();
-    Ok(Kerning { pairs, groups })
+    Ok(Kerning {
+        total_pairs: map::count(pairs.len()),
+        pairs: page(pairs, p.offset, p.limit)
+            .into_iter()
+            .map(|((left, right), &value)| KerningPair {
+                left: left.to_string(),
+                right: right.to_string(),
+                value,
+            })
+            .collect(),
+        total_groups: map::count(groups.len()),
+        groups: page(groups, p.offset, p.limit)
+            .into_iter()
+            .map(|(side, name, members)| KerningGroup {
+                side,
+                name: name.to_owned(),
+                members: members.iter().map(ToString::to_string).collect(),
+            })
+            .collect(),
+    })
 }
 
 /// `query.diff`: the changes of a sandbox since its fork ([`Document::diff`]).
@@ -251,10 +313,12 @@ pub fn features(state: &DocState, p: &QueryFeatures) -> Result<Features, Command
     })
 }
 
-/// `qa.run`: what the checks of the export profile find.
+/// `qa.run`: a page of what the checks of the export profile find.
 pub fn qa_run(state: &DocState, p: &QaRun) -> Findings {
+    let findings = tf_qa::run(&state.font, p.profile);
     Findings {
-        findings: tf_qa::run(&state.font, p.profile),
+        total: map::count(findings.len()),
+        findings: page(findings, p.offset, p.limit),
     }
 }
 
@@ -262,7 +326,6 @@ pub fn qa_run(state: &DocState, p: &QaRun) -> Findings {
 mod tests {
     use std::sync::Arc;
 
-    use tf_commands::ErrorCode;
     use tf_commands::command::KerningPairKey;
     use tf_model::{
         Anchor, Axis, Contour, Designspace, LibDict, Master, Point, PointKind, SourceId as Sid,
@@ -359,7 +422,15 @@ mod tests {
     #[test]
     fn qa_run_checks_the_snapshot_for_the_profile() {
         use tf_commands::query::{ExportProfile, Severity};
-        let run = |profile| qa_run(&state(), &QaRun { profile }).findings;
+        let ask = |profile, offset, limit| {
+            let p = QaRun {
+                profile,
+                offset,
+                limit,
+            };
+            qa_run(&state(), &p)
+        };
+        let run = |profile| ask(profile, 0, u32::MAX).findings;
         let stops = |check: &str, profile| {
             let findings = run(profile);
             let mut of_check = findings.iter().filter(|f| f.check == check);
@@ -367,6 +438,12 @@ mod tests {
         };
         assert!(stops("designspace", ExportProfile::Variable));
         assert!(!stops("designspace", ExportProfile::Desktop));
+
+        let all = ask(ExportProfile::Variable, 0, u32::MAX);
+        assert!(all.total >= 2);
+        let second = ask(ExportProfile::Variable, 1, 1);
+        assert_eq!(second.total, all.total);
+        assert_eq!(second.findings, all.findings[1..2]);
     }
 
     #[test]
@@ -451,7 +528,11 @@ mod tests {
             &state,
             &QueryGetGlyph {
                 id: GlyphId(0),
-                fields: None,
+                fields: Some(vec![
+                    GlyphField::Outline,
+                    GlyphField::Components,
+                    GlyphField::Anchors,
+                ]),
             },
         )
         .unwrap();
@@ -463,6 +544,7 @@ mod tests {
         let layer = &full.layers[0];
         assert_eq!((layer.layer, layer.width), (LayerId(0), 600.0));
         assert_eq!(layer.outline.as_ref().unwrap().contour_ends, [2]);
+        assert!(layer.metrics.is_none());
         assert_eq!(layer.components.as_deref(), Some(&[][..]));
         let anchors = layer.anchors.as_ref().unwrap();
         assert_eq!(
@@ -495,6 +577,62 @@ mod tests {
         assert_eq!(missing.unwrap_err().code, ErrorCode::GlyphNotFound);
     }
 
+    #[test]
+    fn get_glyph_without_fields_gives_numbers_instead_of_points() {
+        let state = state();
+        let layer = |id| {
+            let fields = None;
+            let id = GlyphId(id);
+            let mut glyph = get_glyph(&state, &QueryGetGlyph { id, fields }).unwrap();
+            glyph.layers.remove(0)
+        };
+        let own = layer(0);
+        assert!(own.outline.is_none());
+        assert!(own.components.is_some() && own.anchors.is_some());
+        let metrics = own.metrics.unwrap();
+        let bounds = metrics.bounds.unwrap();
+        assert_eq!(metrics.left_side_bearing, Some(bounds.x_min));
+        assert_eq!(metrics.right_side_bearing, Some(own.width - bounds.x_max));
+        assert_eq!(
+            (metrics.contours, metrics.points, metrics.components),
+            (1, 3, 0)
+        );
+
+        // A composite is measured with what its components draw.
+        let composite = layer(2).metrics.unwrap();
+        assert_eq!((composite.contours, composite.components), (0, 2));
+        assert!(composite.bounds.is_some());
+        let space = layer(3).metrics.unwrap();
+        assert_eq!((space.bounds, space.left_side_bearing), (None, None));
+    }
+
+    #[test]
+    fn run_answers_every_query_but_the_diff() {
+        let state = state();
+        for &id in tf_commands::QueryId::ALL {
+            let example = tf_commands::registry::query(id).example;
+            // The fixture has no glyph 12.
+            let example = example.replace("\"id\":12", "\"id\":0");
+            let query: Query = serde_json::from_str(&example).unwrap();
+            let answer = run(&state, &query);
+            if id == tf_commands::QueryId::Diff {
+                assert_eq!(answer.unwrap_err().code, ErrorCode::InvalidField);
+            } else {
+                // On the wire it is the response itself.
+                let json = serde_json::to_value(answer.unwrap()).unwrap();
+                let key = match id {
+                    tf_commands::QueryId::FontSummary => "glyphCount",
+                    tf_commands::QueryId::ListGlyphs => "glyphs",
+                    tf_commands::QueryId::GetGlyph => "layers",
+                    tf_commands::QueryId::Kerning => "totalPairs",
+                    tf_commands::QueryId::Features => "text",
+                    _ => "findings",
+                };
+                assert!(json.get(key).is_some(), "{id:?}: {json}");
+            }
+        }
+    }
+
     fn key(left: &str, right: &str) -> KerningPairKey {
         KerningPairKey {
             left: left.into(),
@@ -511,6 +649,8 @@ mod tests {
                 &QueryKerning {
                     source: source.map(SourceId),
                     pairs,
+                    offset: 0,
+                    limit: u32::MAX,
                 },
             )
         };
@@ -545,6 +685,20 @@ mod tests {
                 value: -10.0
             }]
         );
+
+        let second = kerning(
+            &state,
+            &QueryKerning {
+                source: None,
+                pairs: None,
+                offset: 1,
+                limit: 1,
+            },
+        )
+        .unwrap();
+        assert_eq!((second.total_pairs, second.total_groups), (2, 2));
+        assert_eq!(second.pairs, all.pairs[1..]);
+        assert_eq!(second.groups, all.groups[1..]);
 
         let other = query(Some(1), None).unwrap();
         assert!(other.pairs.is_empty() && other.groups.is_empty());

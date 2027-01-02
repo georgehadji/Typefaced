@@ -1,0 +1,1303 @@
+{
+  "playbooks": [
+    {
+      "maxCostMicroUsd": 1000000,
+      "maxTokens": 16000,
+      "models": [
+        "anthropic/claude-opus-5.6",
+        "anthropic/claude-opus-5.5",
+        "anthropic/claude-sonnet-5.6"
+      ],
+      "name": "assistant",
+      "tools": [
+        "features_setCode",
+        "font_setInfo",
+        "font_setVerticalMetrics",
+        "glyph_addAnchor",
+        "glyph_addComponent",
+        "glyph_create",
+        "glyph_decompose",
+        "glyph_delete",
+        "glyph_duplicate",
+        "glyph_moveAnchor",
+        "glyph_removeAnchor",
+        "glyph_removeComponent",
+        "glyph_rename",
+        "glyph_setCodepoints",
+        "glyph_setOutline",
+        "glyph_setWidth",
+        "glyph_transform",
+        "kerning_removePairs",
+        "kerning_setGroup",
+        "kerning_setPairs",
+        "qa_run",
+        "query_features",
+        "query_fontSummary",
+        "query_getGlyph",
+        "query_kerning",
+        "query_listGlyphs"
+      ]
+    },
+    {
+      "maxCostMicroUsd": 1000000,
+      "maxTokens": 16000,
+      "models": [
+        "anthropic/claude-opus-5.6",
+        "anthropic/claude-opus-5.5",
+        "anthropic/claude-sonnet-5.6"
+      ],
+      "name": "features",
+      "tools": [
+        "features_setCode",
+        "qa_run",
+        "query_features",
+        "query_fontSummary",
+        "query_getGlyph",
+        "query_listGlyphs"
+      ]
+    },
+    {
+      "maxCostMicroUsd": 1000000,
+      "maxTokens": 16000,
+      "models": [
+        "anthropic/claude-sonnet-5.6",
+        "anthropic/claude-sonnet-5.5",
+        "anthropic/claude-opus-5.6"
+      ],
+      "name": "metadata",
+      "tools": [
+        "font_setInfo",
+        "font_setVerticalMetrics",
+        "qa_run",
+        "query_fontSummary",
+        "query_getGlyph",
+        "query_listGlyphs"
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "command": "features.setCode",
+      "description": "Replace the OpenType feature code (features.fea) of one source. Example arguments: {\"source\":null,\"text\":\"languagesystem DFLT dflt;\\n\"}",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`features.setCode`: replace the `features.fea` text of one source.",
+        "properties": {
+          "source": {
+            "description": "The source; `null` means the default source.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "text": {
+            "description": "The OpenType feature code.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "text"
+        ],
+        "title": "FeaturesSetCode",
+        "type": "object"
+      },
+      "kind": "M",
+      "name": "features_setCode",
+      "parallelSafe": false,
+      "strict": true
+    },
+    {
+      "command": "font.setInfo",
+      "description": "Set or remove fontinfo.plist keys of one source, by their UFO key name; a null value removes the key. Example arguments: {\"source\":null,\"fields\":[{\"key\":\"familyName\",\"value\":\"Inria Sans\"},{\"key\":\"openTypeOS2WeightClass\",\"value\":400},{\"key\":\"note\",\"value\":null}]}",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`font.setInfo`: set or remove `fontinfo.plist` keys of one source.",
+        "properties": {
+          "fields": {
+            "description": "The keys to change.",
+            "items": {
+              "additionalProperties": false,
+              "description": "One `fontinfo.plist` key to set or remove.",
+              "properties": {
+                "key": {
+                  "description": "The UFO key, e.g. `familyName` (the registry lists the accepted keys).",
+                  "type": "string"
+                },
+                "value": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "description": "A boolean.",
+                          "type": "boolean"
+                        },
+                        {
+                          "description": "An integer.",
+                          "type": "integer"
+                        },
+                        {
+                          "description": "A real number.",
+                          "type": "number"
+                        },
+                        {
+                          "description": "A string.",
+                          "type": "string"
+                        },
+                        {
+                          "description": "A list of integers (bit lists, Panose, family class).",
+                          "items": {
+                            "type": "integer"
+                          },
+                          "type": "array"
+                        },
+                        {
+                          "description": "A list of numbers (blue zones, stems).",
+                          "items": {
+                            "type": "number"
+                          },
+                          "type": "array"
+                        }
+                      ],
+                      "description": "A `fontinfo.plist` value: a boolean, an integer, a real number, a string or a list\nof numbers."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "The new value; `null` removes the key."
+                }
+              },
+              "required": [
+                "key",
+                "value"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "source": {
+            "description": "The source; `null` means the default source.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "fields",
+          "source"
+        ],
+        "title": "FontSetInfo",
+        "type": "object"
+      },
+      "kind": "M",
+      "name": "font_setInfo",
+      "parallelSafe": false,
+      "strict": true
+    },
+    {
+      "command": "font.setVerticalMetrics",
+      "description": "Set ascender, descender, x-height and cap height of one source; null leaves a value unchanged. Example arguments: {\"source\":null,\"ascender\":750,\"descender\":-250,\"xHeight\":500,\"capHeight\":null}",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`font.setVerticalMetrics`: set the vertical metrics of one source.",
+        "properties": {
+          "ascender": {
+            "description": "Ascender; `null` leaves it unchanged.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "capHeight": {
+            "description": "Cap height; `null` leaves it unchanged.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "descender": {
+            "description": "Descender (usually negative); `null` leaves it unchanged.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "source": {
+            "description": "The source; `null` means the default source.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "xHeight": {
+            "description": "x-height; `null` leaves it unchanged.",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "ascender",
+          "capHeight",
+          "descender",
+          "source",
+          "xHeight"
+        ],
+        "title": "FontSetVerticalMetrics",
+        "type": "object"
+      },
+      "kind": "M",
+      "name": "font_setVerticalMetrics",
+      "parallelSafe": false,
+      "strict": true
+    },
+    {
+      "command": "glyph.addAnchor",
+      "description": "Add a named anchor to a glyph layer. Example arguments: {\"id\":12,\"layer\":0,\"name\":\"top\",\"x\":300,\"y\":720}",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`glyph.addAnchor`: add a named anchor.",
+        "properties": {
+          "id": {
+            "description": "The glyph.",
+            "type": "integer"
+          },
+          "layer": {
+            "description": "The layer.",
+            "type": "integer"
+          },
+          "name": {
+            "description": "Anchor name, e.g. `top`.",
+            "type": "string"
+          },
+          "x": {
+            "description": "X in font units.",
+            "type": "number"
+          },
+          "y": {
+            "description": "Y in font units.",
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "layer",
+          "name",
+          "x",
+          "y"
+        ],
+        "title": "GlyphAddAnchor",
+        "type": "object"
+      },
+      "kind": "M",
+      "name": "glyph_addAnchor",
+      "parallelSafe": false,
+      "strict": true
+    },
+    {
+      "command": "glyph.addComponent",
+      "description": "Add a component that draws another glyph, by name, with a transform. Example arguments: {\"id\":40,\"layer\":0,\"base\":\"acute\",\"transform\":{\"xx\":1,\"xy\":0,\"yx\":0,\"yy\":1,\"dx\":180,\"dy\":0}}",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`glyph.addComponent`: add a component that refers to another glyph by name.",
+        "properties": {
+          "base": {
+            "description": "Name of the base glyph.",
+            "type": "string"
+          },
+          "id": {
+            "description": "The glyph.",
+            "type": "integer"
+          },
+          "layer": {
+            "description": "The layer.",
+            "type": "integer"
+          },
+          "transform": {
+            "additionalProperties": false,
+            "description": "Placement of the base glyph.",
+            "properties": {
+              "dx": {
+                "description": "`xOffset`, in font units.",
+                "type": "number"
+              },
+              "dy": {
+                "description": "`yOffset`, in font units.",
+                "type": "number"
+              },
+              "xx": {
+                "description": "`xScale`.",
+                "type": "number"
+              },
+              "xy": {
+                "description": "`xyScale`.",
+                "type": "number"
+              },
+              "yx": {
+                "description": "`yxScale`.",
+                "type": "number"
+              },
+              "yy": {
+                "description": "`yScale`.",
+                "type": "number"
+              }
+            },
+            "required": [
+              "dx",
+              "dy",
+              "xx",
+              "xy",
+              "yx",
+              "yy"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "base",
+          "id",
+          "layer",
+          "transform"
+        ],
+        "title": "GlyphAddComponent",
+        "type": "object"
+      },
+      "kind": "M",
+      "name": "glyph_addComponent",
+      "parallelSafe": false,
+      "strict": true
+    },
+    {
+      "command": "glyph.create",
+      "description": "Add an empty glyph with a unique name, its Unicode code points and an advance width, to every source. Example arguments: {\"name\":\"Aacute\",\"codepoints\":[193],\"width\":600}",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`glyph.create`: add a glyph to every source.",
+        "properties": {
+          "codepoints": {
+            "description": "Unicode code points (scalar values).",
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "name": {
+            "description": "Glyph name, unique in the font.",
+            "type": "string"
+          },
+          "width": {
+            "description": "Advance width in font units, in every layer.",
+            "type": "number"
+          }
+        },
+        "required": [
+          "codepoints",
+          "name",
+          "width"
+        ],
+        "title": "GlyphCreate",
+        "type": "object"
+      },
+      "kind": "M",
+      "name": "glyph_create",
+      "parallelSafe": false,
+      "strict": true
+    },
+    {
+      "command": "glyph.decompose",
+      "description": "Replace components with the contours they draw, nested components included. Example arguments: {\"id\":40,\"layer\":0,\"indices\":null}",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`glyph.decompose`: replace components with the contours they draw.",
+        "properties": {
+          "id": {
+            "description": "The glyph.",
+            "type": "integer"
+          },
+          "indices": {
+            "description": "Component indices; `null` decomposes all of them.",
+            "items": {
+              "type": "integer"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "layer": {
+            "description": "The layer.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "indices",
+          "layer"
+        ],
+        "title": "GlyphDecompose",
+        "type": "object"
+      },
+      "kind": "M",
+      "name": "glyph_decompose",
+      "parallelSafe": false,
+      "strict": true
+    },
+    {
+      "command": "glyph.delete",
+      "description": "Delete glyphs. Fails for a glyph that other glyphs use as a component. Example arguments: {\"ids\":[12,13]}",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`glyph.delete`: delete glyphs (destructive).",
+        "properties": {
+          "ids": {
+            "description": "The glyphs to delete.",
+            "items": {
+              "description": "A glyph in the document's glyph table.",
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "title": "GlyphDelete",
+        "type": "object"
+      },
+      "kind": "D",
+      "name": "glyph_delete",
+      "parallelSafe": false,
+      "strict": true
+    },
+    {
+      "command": "glyph.duplicate",
+      "description": "Copy a glyph, with all its layers, under a new name. The copy has no code points. Example arguments: {\"id\":12,\"name\":\"A.ss01\"}",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`glyph.duplicate`: copy a glyph under a new name.",
+        "properties": {
+          "id": {
+            "description": "The glyph to copy.",
+            "type": "integer"
+          },
+          "name": {
+            "description": "The name of the copy.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "GlyphDuplicate",
+        "type": "object"
+      },
+      "kind": "M",
+      "name": "glyph_duplicate",
+      "parallelSafe": false,
+      "strict": true
+    },
+    {
+      "command": "glyph.moveAnchor",
+      "description": "Move an anchor, by its index, to a new absolute position. Example arguments: {\"id\":12,\"layer\":0,\"index\":0,\"x\":310,\"y\":720}",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`glyph.moveAnchor`: move an anchor to an absolute position.",
+        "properties": {
+          "id": {
+            "description": "The glyph.",
+            "type": "integer"
+          },
+          "index": {
+            "description": "Anchor index.",
+            "type": "integer"
+          },
+          "layer": {
+            "description": "The layer.",
+            "type": "integer"
+          },
+          "x": {
+            "description": "New x in font units.",
+            "type": "number"
+          },
+          "y": {
+            "description": "New y in font units.",
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "index",
+          "layer",
+          "x",
+          "y"
+        ],
+        "title": "GlyphMoveAnchor",
+        "type": "object"
+      },
+      "kind": "M",
+      "name": "glyph_moveAnchor",
+      "parallelSafe": false,
+      "strict": true
+    },
+    {
+      "command": "glyph.removeAnchor",
+      "description": "Remove an anchor by its index. Example arguments: {\"id\":12,\"layer\":0,\"index\":0}",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`glyph.removeAnchor`: remove one anchor.",
+        "properties": {
+          "id": {
+            "description": "The glyph.",
+            "type": "integer"
+          },
+          "index": {
+            "description": "Anchor index.",
+            "type": "integer"
+          },
+          "layer": {
+            "description": "The layer.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "index",
+          "layer"
+        ],
+        "title": "GlyphRemoveAnchor",
+        "type": "object"
+      },
+      "kind": "M",
+      "name": "glyph_removeAnchor",
+      "parallelSafe": false,
+      "strict": true
+    },
+    {
+      "command": "glyph.removeComponent",
+      "description": "Remove a component by its index. Example arguments: {\"id\":40,\"layer\":0,\"index\":1}",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`glyph.removeComponent`: remove one component.",
+        "properties": {
+          "id": {
+            "description": "The glyph.",
+            "type": "integer"
+          },
+          "index": {
+            "description": "Component index.",
+            "type": "integer"
+          },
+          "layer": {
+            "description": "The layer.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "index",
+          "layer"
+        ],
+        "title": "GlyphRemoveComponent",
+        "type": "object"
+      },
+      "kind": "M",
+      "name": "glyph_removeComponent",
+      "parallelSafe": false,
+      "strict": true
+    },
+    {
+      "command": "glyph.rename",
+      "description": "Rename a glyph and update components, kerning, groups and glyph order that refer to it. Example arguments: {\"id\":12,\"name\":\"A.alt\"}",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`glyph.rename`: rename a glyph and update the references to it.",
+        "properties": {
+          "id": {
+            "description": "The glyph.",
+            "type": "integer"
+          },
+          "name": {
+            "description": "The new name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "GlyphRename",
+        "type": "object"
+      },
+      "kind": "M",
+      "name": "glyph_rename",
+      "parallelSafe": false,
+      "strict": true
+    },
+    {
+      "command": "glyph.setCodepoints",
+      "description": "Replace the Unicode code points of a glyph. A code point another glyph has is refused. Example arguments: {\"id\":12,\"codepoints\":[65]}",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`glyph.setCodepoints`: replace a glyph's code points.",
+        "properties": {
+          "codepoints": {
+            "description": "Unicode code points; empty removes them all.",
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "id": {
+            "description": "The glyph.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "codepoints",
+          "id"
+        ],
+        "title": "GlyphSetCodepoints",
+        "type": "object"
+      },
+      "kind": "M",
+      "name": "glyph_setCodepoints",
+      "parallelSafe": false,
+      "strict": true
+    },
+    {
+      "command": "glyph.setOutline",
+      "description": "Replace the contours of a glyph layer with a packed outline: coords [x0, y0, …], one flag per point (0 off-curve, 1 line, 2 curve, 3 qcurve, +4 smooth) and the index of each contour's last point. Example arguments: {\"id\":12,\"layer\":0,\"outline\":{\"coords\":[0,0,500,0,250,700],\"flags\":[1,1,1],\"contourEnds\":[2]}}",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`glyph.setOutline`: replace the contours of one glyph layer.",
+        "properties": {
+          "id": {
+            "description": "The glyph.",
+            "type": "integer"
+          },
+          "layer": {
+            "description": "The layer.",
+            "type": "integer"
+          },
+          "outline": {
+            "additionalProperties": false,
+            "description": "The new contours.",
+            "properties": {
+              "contourEnds": {
+                "description": "The index of the last point of each contour, strictly increasing; the last one is\nthe last point, so the contours cover every point.",
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "coords": {
+                "description": "Interleaved `[x0, y0, x1, y1, …]` in font units; finite.",
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              "flags": {
+                "description": "One byte per point: the point type (`0` off-curve, `1` line, `2` curve,\n`3` qcurve), plus `4` for a smooth on-curve point, plus `8` on the first point of\nan open contour (a line point; UFO `move`).",
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "contourEnds",
+              "coords",
+              "flags"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "layer",
+          "outline"
+        ],
+        "title": "GlyphSetOutline",
+        "type": "object"
+      },
+      "kind": "M",
+      "name": "glyph_setOutline",
+      "parallelSafe": false,
+      "strict": true
+    },
+    {
+      "command": "glyph.setWidth",
+      "description": "Set the advance width of a glyph in one layer. Example arguments: {\"id\":12,\"layer\":0,\"width\":640}",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`glyph.setWidth`: set the advance width of one glyph layer.",
+        "properties": {
+          "id": {
+            "description": "The glyph.",
+            "type": "integer"
+          },
+          "layer": {
+            "description": "The layer.",
+            "type": "integer"
+          },
+          "width": {
+            "description": "Advance width in font units.",
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "layer",
+          "width"
+        ],
+        "title": "GlyphSetWidth",
+        "type": "object"
+      },
+      "kind": "M",
+      "name": "glyph_setWidth",
+      "parallelSafe": false,
+      "strict": true
+    },
+    {
+      "command": "glyph.transform",
+      "description": "Apply an affine transform to a whole glyph layer, or to selected points, components and anchors. Example arguments: {\"id\":12,\"layer\":0,\"matrix\":{\"xx\":1,\"xy\":0,\"yx\":0.2,\"yy\":1,\"dx\":0,\"dy\":0},\"selection\":null}",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`glyph.transform`: apply an affine transform to a glyph layer or part of it.",
+        "properties": {
+          "id": {
+            "description": "The glyph.",
+            "type": "integer"
+          },
+          "layer": {
+            "description": "The layer.",
+            "type": "integer"
+          },
+          "matrix": {
+            "additionalProperties": false,
+            "description": "The transform.",
+            "properties": {
+              "dx": {
+                "description": "`xOffset`, in font units.",
+                "type": "number"
+              },
+              "dy": {
+                "description": "`yOffset`, in font units.",
+                "type": "number"
+              },
+              "xx": {
+                "description": "`xScale`.",
+                "type": "number"
+              },
+              "xy": {
+                "description": "`xyScale`.",
+                "type": "number"
+              },
+              "yx": {
+                "description": "`yxScale`.",
+                "type": "number"
+              },
+              "yy": {
+                "description": "`yScale`.",
+                "type": "number"
+              }
+            },
+            "required": [
+              "dx",
+              "dy",
+              "xx",
+              "xy",
+              "yx",
+              "yy"
+            ],
+            "type": "object"
+          },
+          "selection": {
+            "additionalProperties": false,
+            "description": "The parts to transform; `null` transforms every point, component and anchor.",
+            "properties": {
+              "anchors": {
+                "description": "Anchor indices.",
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "components": {
+                "description": "Component indices.",
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "points": {
+                "description": "Point indices into the layer's packed outline; order and repeats do not matter.",
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "anchors",
+              "components",
+              "points"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "layer",
+          "matrix",
+          "selection"
+        ],
+        "title": "GlyphTransform",
+        "type": "object"
+      },
+      "kind": "M",
+      "name": "glyph_transform",
+      "parallelSafe": false,
+      "strict": true
+    },
+    {
+      "command": "kerning.removePairs",
+      "description": "Remove kerning pairs of one source. Example arguments: {\"source\":null,\"pairs\":[{\"left\":\"T\",\"right\":\"public.kern2.o\"}]}",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`kerning.removePairs`: remove kerning pairs of one source.",
+        "properties": {
+          "pairs": {
+            "description": "The pairs to remove.",
+            "items": {
+              "additionalProperties": false,
+              "description": "A kerning pair without its value.",
+              "properties": {
+                "left": {
+                  "description": "First (left) side.",
+                  "type": "string"
+                },
+                "right": {
+                  "description": "Second (right) side.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "left",
+                "right"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "source": {
+            "description": "The source; `null` means the default source.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "pairs",
+          "source"
+        ],
+        "title": "KerningRemovePairs",
+        "type": "object"
+      },
+      "kind": "M",
+      "name": "kerning_removePairs",
+      "parallelSafe": false,
+      "strict": true
+    },
+    {
+      "command": "kerning.setGroup",
+      "description": "Set the members of a kerning group of one source; empty members remove the group. Example arguments: {\"source\":null,\"side\":\"second\",\"name\":\"o\",\"members\":[\"o\",\"oacute\",\"ograve\"]}",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`kerning.setGroup`: set the members of a kerning group of one source.",
+        "properties": {
+          "members": {
+            "description": "Glyph names; empty removes the group.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "description": "Group name without the `public.kern1.`/`public.kern2.` prefix.",
+            "type": "string"
+          },
+          "side": {
+            "anyOf": [
+              {
+                "const": "first",
+                "description": "Left side: the group is stored as `public.kern1.<name>`.",
+                "type": "string"
+              },
+              {
+                "const": "second",
+                "description": "Right side: the group is stored as `public.kern2.<name>`.",
+                "type": "string"
+              }
+            ],
+            "description": "The kerning side."
+          },
+          "source": {
+            "description": "The source; `null` means the default source.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "members",
+          "name",
+          "side",
+          "source"
+        ],
+        "title": "KerningSetGroup",
+        "type": "object"
+      },
+      "kind": "M",
+      "name": "kerning_setGroup",
+      "parallelSafe": false,
+      "strict": true
+    },
+    {
+      "command": "kerning.setPairs",
+      "description": "Add or change kerning pairs of one source. A side is a glyph name or a public.kern1./public.kern2. group. Example arguments: {\"source\":null,\"pairs\":[{\"left\":\"T\",\"right\":\"public.kern2.o\",\"value\":-60}]}",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`kerning.setPairs`: add or change kerning pairs of one source.",
+        "properties": {
+          "pairs": {
+            "description": "The pairs and their values.",
+            "items": {
+              "additionalProperties": false,
+              "description": "A kerning pair and its value. A side is a glyph name or a kerning group name\n(`public.kern1.*` on the left, `public.kern2.*` on the right).",
+              "properties": {
+                "left": {
+                  "description": "First (left) side.",
+                  "type": "string"
+                },
+                "right": {
+                  "description": "Second (right) side.",
+                  "type": "string"
+                },
+                "value": {
+                  "description": "Kerning value in font units.",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "left",
+                "right",
+                "value"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "source": {
+            "description": "The source; `null` means the default source.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "pairs",
+          "source"
+        ],
+        "title": "KerningSetPairs",
+        "type": "object"
+      },
+      "kind": "M",
+      "name": "kerning_setPairs",
+      "parallelSafe": false,
+      "strict": true
+    },
+    {
+      "command": "qa.run",
+      "description": "One page of the problems that would stop or spoil an export (desktop, web or variable), each with a suggested fix and, when one exists, the command that makes it. Example arguments: {\"profile\":\"desktop\",\"offset\":0,\"limit\":100}",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`qa.run`: check the font before an export.",
+        "properties": {
+          "limit": {
+            "description": "Largest number of findings to return.",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number of findings to skip.",
+            "type": "integer"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "const": "desktop",
+                "description": "A static TTF and a static OTF per style.",
+                "type": "string"
+              },
+              {
+                "const": "web",
+                "description": "A static WOFF2 per style.",
+                "type": "string"
+              },
+              {
+                "const": "variable",
+                "description": "One variable font, as TTF and WOFF2.",
+                "type": "string"
+              }
+            ],
+            "description": "The export to check for."
+          }
+        },
+        "required": [
+          "limit",
+          "offset",
+          "profile"
+        ],
+        "title": "QaRun",
+        "type": "object"
+      },
+      "kind": "Q",
+      "name": "qa_run",
+      "parallelSafe": true,
+      "strict": false
+    },
+    {
+      "command": "query.features",
+      "description": "The OpenType feature code (features.fea) of one source. Example arguments: {\"source\":null}",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`query.features`: the `features.fea` text of one source.",
+        "properties": {
+          "source": {
+            "description": "The source; `null` means the default source.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "title": "QueryFeatures",
+        "type": "object"
+      },
+      "kind": "Q",
+      "name": "query_features",
+      "parallelSafe": true,
+      "strict": false
+    },
+    {
+      "command": "query.fontSummary",
+      "description": "Family name, units per em, glyph count, sources with their layers, and axes. Example arguments: {}",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`query.fontSummary`: names, sources, axes and glyph count.",
+        "required": [],
+        "title": "QueryFontSummary",
+        "type": "object"
+      },
+      "kind": "Q",
+      "name": "query_fontSummary",
+      "parallelSafe": true,
+      "strict": false
+    },
+    {
+      "command": "query.getGlyph",
+      "description": "One glyph with every layer: width and height, plus the parts asked for. metrics: bounds, side bearings and counts of what it draws; outline: every point, long for a complex glyph. fields: null gives metrics, components and anchors. Example arguments: {\"id\":12,\"fields\":[\"metrics\",\"anchors\"]}",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`query.getGlyph`: one glyph with its layers.",
+        "properties": {
+          "fields": {
+            "description": "The parts to include; `null` includes all but the outline.",
+            "items": {
+              "anyOf": [
+                {
+                  "const": "metrics",
+                  "description": "Bounds, side bearings and counts.",
+                  "type": "string"
+                },
+                {
+                  "const": "outline",
+                  "description": "The contours, as a packed outline. Every point, so only when asked for by name.",
+                  "type": "string"
+                },
+                {
+                  "const": "components",
+                  "description": "The components.",
+                  "type": "string"
+                },
+                {
+                  "const": "anchors",
+                  "description": "The anchors.",
+                  "type": "string"
+                }
+              ],
+              "description": "The optional parts of a glyph layer that `query.getGlyph` returns."
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The glyph.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fields",
+          "id"
+        ],
+        "title": "QueryGetGlyph",
+        "type": "object"
+      },
+      "kind": "Q",
+      "name": "query_getGlyph",
+      "parallelSafe": true,
+      "strict": false
+    },
+    {
+      "command": "query.kerning",
+      "description": "One page of the kerning pairs (all, or the ones asked for) and of the kerning groups of one source; offset and limit count in each of the two lists. Example arguments: {\"source\":null,\"pairs\":[{\"left\":\"T\",\"right\":\"o\"}],\"offset\":0,\"limit\":100}",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`query.kerning`: kerning pairs and kerning groups of one source.",
+        "properties": {
+          "limit": {
+            "description": "Largest number of pairs, and of groups, to return.",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number of pairs, and of groups, to skip.",
+            "type": "integer"
+          },
+          "pairs": {
+            "description": "Only these pairs; `null` returns every pair.",
+            "items": {
+              "additionalProperties": false,
+              "description": "A kerning pair without its value.",
+              "properties": {
+                "left": {
+                  "description": "First (left) side.",
+                  "type": "string"
+                },
+                "right": {
+                  "description": "Second (right) side.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "left",
+                "right"
+              ],
+              "type": "object"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "source": {
+            "description": "The source; `null` means the default source.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "limit",
+          "offset",
+          "pairs",
+          "source"
+        ],
+        "title": "QueryKerning",
+        "type": "object"
+      },
+      "kind": "Q",
+      "name": "query_kerning",
+      "parallelSafe": true,
+      "strict": false
+    },
+    {
+      "command": "query.listGlyphs",
+      "description": "One page of glyphs (id, name, code points) in glyph order, optionally only names that contain a text. Example arguments: {\"filter\":\"acute\",\"offset\":0,\"limit\":100}",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`query.listGlyphs`: one page of glyphs in glyph order.",
+        "properties": {
+          "filter": {
+            "description": "Only glyphs whose name contains this text; `null` lists every glyph.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "description": "Largest number of glyphs to return.",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number of matching glyphs to skip.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "filter",
+          "limit",
+          "offset"
+        ],
+        "title": "QueryListGlyphs",
+        "type": "object"
+      },
+      "kind": "Q",
+      "name": "query_listGlyphs",
+      "parallelSafe": true,
+      "strict": false
+    }
+  ]
+}

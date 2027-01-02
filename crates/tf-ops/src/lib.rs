@@ -38,7 +38,7 @@ use std::sync::Arc;
 use rayon::prelude::*;
 use tf_model::{Font, Glyph, GlyphId, GlyphLayer, LayerId};
 
-pub use decompose::{ComponentPolicy, decompose};
+pub use decompose::{ComponentPolicy, decompose, layer_bounds};
 pub use direction::{Direction, set_direction};
 pub use error::OpError;
 pub use overlap::remove_overlaps;

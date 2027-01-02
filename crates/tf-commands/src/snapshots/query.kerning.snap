@@ -6,6 +6,14 @@ source: crates/tf-commands/src/registry.rs
   "additionalProperties": false,
   "description": "`query.kerning`: kerning pairs and kerning groups of one source.",
   "properties": {
+    "limit": {
+      "description": "Largest number of pairs, and of groups, to return.",
+      "type": "integer"
+    },
+    "offset": {
+      "description": "Number of pairs, and of groups, to skip.",
+      "type": "integer"
+    },
     "pairs": {
       "description": "Only these pairs; `null` returns every pair.",
       "items": {
@@ -41,6 +49,8 @@ source: crates/tf-commands/src/registry.rs
     }
   },
   "required": [
+    "limit",
+    "offset",
     "pairs",
     "source"
   ],
