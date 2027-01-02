@@ -16,9 +16,9 @@ const MANIFEST: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/windows-app-manifes
 /// exist only with the dev-only `bench` feature; their permissions are harmless without it.
 const APP_COMMANDS: &[&str] = &[
     "app_info",
-    "ai_set_key",
+    "ai_prompt_key",
     "ai_has_key",
-    "ai_delete_key",
+    "ai_forget_key",
     "ai_fetch",
     "ai_abort",
     "bench_commit_json",

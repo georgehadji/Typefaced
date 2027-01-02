@@ -10,6 +10,7 @@ use reqwest::Response;
 use reqwest::header::{AUTHORIZATION, HeaderValue, SET_COOKIE};
 use serde::Serialize;
 use specta::Type;
+use tf_platform::Secret;
 use tokio::sync::oneshot;
 
 use crate::ledger::{UsageLedger, UsageRecord, shorten};
@@ -214,7 +215,8 @@ impl EgressHost {
         let prepared = self.policy.prepare(request).map_err(|e| e.to_string())?;
         usage.record.model = Some(shorten(&prepared.model));
         let key = self.vault.key().map_err(|e| e.to_string())?;
-        let mut bearer = HeaderValue::from_str(&format!("Bearer {key}"))
+        let bearer = Secret::from(format!("Bearer {}", key.expose()));
+        let mut bearer = HeaderValue::from_str(bearer.expose())
             .map_err(|_| "the stored API key is not a valid header value".to_owned())?;
         // Sensitive values are left out of `Debug` output and HTTP/2 header compression.
         bearer.set_sensitive(true);

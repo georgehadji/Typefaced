@@ -3,6 +3,7 @@
 //! crate; only the egress host inside the crate can read it.
 
 use keyring_core::{CredentialStore, Entry, Error as KeyringError};
+use tf_platform::Secret;
 
 /// Keychain service of the production entry.
 pub const PRODUCTION_SERVICE: &str = "com.typefaced.desktop";
@@ -101,8 +102,8 @@ impl CredentialVault {
     }
 
     /// The stored key. Crate-private: no caller outside the egress host can read it.
-    pub(crate) fn key(&self) -> Result<String, VaultError> {
-        Ok(self.entry.get_password()?)
+    pub(crate) fn key(&self) -> Result<Secret, VaultError> {
+        Ok(self.entry.get_password()?.into())
     }
 }
 
@@ -121,14 +122,14 @@ pub(crate) mod tests {
     fn stores_checks_reads_and_deletes_a_key() {
         let vault = mock_vault();
         assert!(!vault.has_key().unwrap());
-        assert_eq!(vault.key().unwrap_err(), VaultError::NoKey);
+        assert_eq!(vault.key().err(), Some(VaultError::NoKey));
 
         vault.set_key("test-key-not-real").unwrap();
         assert!(vault.has_key().unwrap());
-        assert_eq!(vault.key().unwrap(), "test-key-not-real");
+        assert_eq!(vault.key().unwrap().expose(), "test-key-not-real");
 
         vault.set_key("test-key-not-real-2").unwrap();
-        assert_eq!(vault.key().unwrap(), "test-key-not-real-2");
+        assert_eq!(vault.key().unwrap().expose(), "test-key-not-real-2");
 
         vault.delete_key().unwrap();
         assert!(!vault.has_key().unwrap());
@@ -211,7 +212,7 @@ pub(crate) mod tests {
 
         let reader = CredentialVault::os(SERVICE, &account).unwrap();
         assert!(reader.has_key().unwrap());
-        assert_eq!(reader.key().unwrap(), "test-key-not-real");
+        assert_eq!(reader.key().unwrap().expose(), "test-key-not-real");
 
         reader.delete_key().unwrap();
         assert!(!writer.0.has_key().unwrap());

@@ -5,8 +5,7 @@
 // a turn cut off mid-input can hand over a truncated object.
 //
 // ponytail: Ajv compiles validators with `new Function`, which the app's CSP (no
-// 'unsafe-eval') blocks. That is fine for the dev-only `#/ai-spike` page (Tauri does
-// not apply the CSP under `tauri dev`); production code needs Ajv standalone
+// 'unsafe-eval') blocks. No page uses these tools; production code needs Ajv standalone
 // (precompiled) validators.
 import { betaTool } from "@anthropic-ai/sdk/helpers/beta/json-schema";
 import type { BetaRunnableTool } from "@anthropic-ai/sdk/lib/tools/BetaRunnableTool";

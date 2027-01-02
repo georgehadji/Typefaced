@@ -963,7 +963,7 @@ There is no parse-time limit, because norad cannot be interrupted. M1 plan devia
 
 - **`tf-ai-host`** — the Rust half of the AI subsystem (§6.2): credential vault, egress proxy (to OpenRouter's Anthropic-compatible Messages API since Spike 4), budget ledger, audit log.
 - **`tf-mcp`** — the MCP server (§6.9).
-- **`tf-platform`** — OS services: keychain (`keyring`), file watching (`notify`), app directories, **per-user font installation for testing**, clipboard, updater hooks.
+- **`tf-platform`** — OS services: native prompts for secrets, file watching (`notify`), app directories, **per-user font installation for testing**, clipboard, updater hooks.
 - **`tf-cli`** — a headless command-line tool:
   - subcommands `typefaced build | qa | convert | info | import | mcp`;
   - a composition root of its own;
@@ -1035,7 +1035,7 @@ flowchart LR
   - writes the audit log;
   - enforces per-project AI permissions and a kill switch;
   - forwards only what the client sends: no `anthropic-beta` header, a fixed list of top-level body fields, `anthropic/<model>` IDs without a `:variant`, at most 3 fallbacks, no server tools and no content the API would fetch from a URL (Steps 9.1 and 9.2). A new API feature is therefore a deliberate change to `tf-ai-host`, with a test.
-  - **The key is never readable from the webview**, so an XSS bug cannot leak a stored key. One exception in M0 and until M3 (ADR-009): the user types the key into a password field, and it crosses IPC once to be stored. M3 evaluates a native OS credential prompt instead, which would also close the first accepted risk below. ADR-009 also records two other accepted risks: the system proxy is honoured, and prompts go to the upstream provider that OpenRouter selects.
+  - **The key is never readable from the webview**, so an XSS bug cannot leak a stored key. The key never enters the webview either: the user types it into a native dialog of the system, which the webview can only ask for, and deleting it asks natively too (ADR-009, closed in M3). ADR-009 records two accepted risks: the system proxy is honoured, and prompts go to the upstream provider that OpenRouter selects.
 - **Engine:**
   - At the start of a mutating task, the orchestrator forks a sandbox.
   - Every mutating tool runs with `ExecCtx { origin: Ai, sandbox }`.
@@ -1471,8 +1471,8 @@ These run in CI as benchmarks with regression alerts.
 | Threat | Controls |
 |---|---|
 | Malicious font, SVG or package files (parser exploits, zip-slip, decompression bombs) | Memory-safe Rust parsers; size, depth and time limits; zip-slip checks; nightly fuzzing; SVG external references disabled |
-| Webview XSS (e.g. via font names or AI markdown) | Strict Content-Security-Policy; no remote content; sanitised markdown; minimal Tauri capabilities; **no secrets in the webview** (until M3 the key crosses the webview once, when the user types it; ADR-009) |
-| API key theft | Key in the OS keychain; injected at the Rust egress; never logged; one allowlisted endpoint (OpenRouter's Messages API) with header, body-field and model checks. Accepted risks (ADR-009): webview script can replace or delete the stored key (until M3); a TLS-inspecting system proxy can see the key and the traffic (kept on purpose for corporate networks) |
+| Webview XSS (e.g. via font names or AI markdown) | Strict Content-Security-Policy; no remote content; sanitised markdown; minimal Tauri capabilities; **no secrets in the webview** (the user types the key into a native dialog; ADR-009) |
+| API key theft | Key in the OS keychain; injected at the Rust egress; never logged; one allowlisted endpoint (OpenRouter's Messages API) with header, body-field and model checks. Storing and deleting it need the user's answer in a native dialog. Accepted risk (ADR-009): a TLS-inspecting system proxy can see the key and the traffic (kept on purpose for corporate networks) |
 | Prompt injection via font data | Data labelled untrusted; E/D tools require confirmation; sandboxed writes; budgets |
 | Abuse of the MCP server | Off by default; localhost only; per-client tokens; sandboxed writes; read-only grants |
 | Update tampering | Signed updates (Tauri updater keys) + Authenticode/MSIX signing |
