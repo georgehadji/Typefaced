@@ -46,3 +46,15 @@ The sandboxes and the merge exist in `tf-engine` (`document.rs`, `sandbox.rs`), 
 - **Merge rules:** theirs changed and ours did not: take theirs. Both changed to the same value: nothing to do. Both changed to different values: conflict `bothChanged`, unless the selection takes theirs. A new glyph gets the next free ID of the document, in creation order; one whose name the document uses is a conflict `nameInUse`, which cannot be taken. A renamed glyph whose new name is taken is `nameInUse` too, and a layer list or designspace the model refuses is `invalid`.
 - **References:** a component, group member or kerning side that resolved on its own side but not after the merge is a conflict `danglingReference`. The sandbox's entity that holds it is left out; when the document's entity holds it, the sandbox change that removed or renamed the target is left out. The check repeats until nothing breaks. An entity neither side changed keeps its references (M1 deviation 17).
 - **Validation:** the four property tests of the plan (fork + discard; merge(all) equals replay; disjoint edits; conflicts exactly when both changed, a name clashes or a reference would break), with a whole-font oracle for broken references and a test that generated sessions hit every case.
+
+## Amendment (M3 Step 4, 2027-01-02)
+
+Agents work through `tf_engine::agent::AgentSession`, the in-app agent and MCP clients alike, so both follow the same rules.
+
+- **Fork on the first change**, not at the start: a session that only reads makes no sandbox. After it, queries read the sandbox too.
+- **No confirmation inside a sandbox.** Class D commands run there without asking, because the review is the confirmation; a proposal lists deletions first. Class E commands and every `doc.*` command are not offered to agents and are refused.
+- **A proposal** (`Proposal` in `tf-commands`) holds the agent's summary, the changed entities, the changed lines of the feature code, the commands, and the revision of the fork. After it the session can only read.
+- **Ownership:** a session owns its sandbox. Dropping the session discards it, and the journal marks it as an agent's, so a recovery after a crash discards it too.
+- **Every call leaves one line in the audit log**, refused calls included. When a line cannot be written the session ends; what it did can still be proposed.
+- **Limits:** 8 sessions per document; per session 500 calls, 8 MB of arguments (the append-only journal keeps them after a discard) and 60 minutes. An answer over 64 KB is refused with a hint, never cut. An agent's sandbox keeps no undo history. Its size has no limit yet.
+- **Includes:** `shape.test` refuses feature code with an `include` that the agent added, because the answer would tell it about other files in the folder.

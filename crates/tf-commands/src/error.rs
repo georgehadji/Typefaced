@@ -95,6 +95,8 @@ error_codes! {
     HintingFailed = "E_HINTING_FAILED",
     /// Packing a font as WOFF2 failed.
     Woff2Failed = "E_WOFF2_FAILED",
+    /// The user has turned AI off.
+    AiDisabled = "E_AI_DISABLED",
     /// Another input/output error.
     Io = "E_IO",
     /// The font has problems that must be fixed before it can be compiled.
@@ -155,7 +157,7 @@ mod tests {
     fn every_code_exists_once() {
         let codes: HashSet<&str> = ErrorCode::ALL.iter().map(|c| c.as_str()).collect();
 
-        assert_eq!(ErrorCode::ALL.len(), 41);
+        assert_eq!(ErrorCode::ALL.len(), 42);
         assert_eq!(codes.len(), ErrorCode::ALL.len());
         assert!(codes.iter().all(|c| c.starts_with("E_")));
     }
@@ -202,6 +204,7 @@ mod tests {
                 "E_TOOL_MISSING",
                 "E_HINTING_FAILED",
                 "E_WOFF2_FAILED",
+                "E_AI_DISABLED",
                 "E_IO",
                 "E_PREFLIGHT_FAILED",
                 "E_COMPILE_FAILED",

@@ -1223,7 +1223,7 @@ mod tests {
 /// The sandbox property tests (Step 7 *Tasks*, ADR-0010): generated fonts and command
 /// sessions on both sides.
 #[cfg(test)]
-mod properties {
+pub(crate) mod properties {
     use proptest::prelude::*;
     use tf_commands::Command;
     use tf_commands::command::GlyphCreate;
@@ -1263,7 +1263,7 @@ mod properties {
         done
     }
 
-    type View = (
+    pub(crate) type View = (
         BTreeMap<Name, Arc<Glyph>>,
         Vec<(SourceId, Arc<Source>)>,
         Option<Arc<Designspace>>,
@@ -1271,7 +1271,7 @@ mod properties {
 
     /// A font without its glyph IDs: merged new glyphs may get other IDs than in the
     /// sandbox.
-    fn view(font: &Font) -> View {
+    pub(crate) fn view(font: &Font) -> View {
         (
             font.glyphs()
                 .iter()

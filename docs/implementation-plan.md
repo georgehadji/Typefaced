@@ -742,6 +742,8 @@ pub trait EngineApi: Send + Sync {
 pub struct ExecCtx { pub origin: Origin /* User | Ai{session} | Mcp{client} | Cli */, pub txn: Option<TxnId>, pub sandbox: Option<SandboxId>, pub base: Option<Revision> }
 ```
 
+**As built in M3.** `tf_engine::agent::AgentSession` is the one way in for agents, in the app and over MCP: it owns the sandbox, checks each tool call, writes the audit line and makes the proposal (ADR-0010, amendment of M3 Step 4).
+
 **Testing (test-driven development).**
 - Reducer unit tests.
 - Property tests:

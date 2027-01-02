@@ -42,7 +42,7 @@ After that, M4 (editor MVP) can start.
 | 2.1 | `tf-platform`: AI settings, kill switch, audit log | — | strongest | 1 d | DONE (#63) |
 | 2.2 | `tf-ai-host`: grants, budgets, served model, provider rule | 2.1, 7 | strongest | 1.5 d | TODO |
 | 3 | `tf-shape`: `shape.test` and `features.editCode` | 1 | strongest | 2 d | DONE (#65) |
-| 4 | Agent sessions in the engine | 1, 2.1 | strongest | 2 d | TODO |
+| 4 | Agent sessions in the engine | 1, 2.1 | strongest | 2 d | DONE (#66) |
 | 5 | Proposal files and `typefaced proposal` | 4 | strongest | 1.5 d | TODO |
 | 6 | `tf-mcp` and `typefaced mcp` | 3, 5, 7 | strongest | 1.5 d | TODO |
 | 7 | Native key prompt | 2.1 | strongest | 1 d | DONE (#64) |

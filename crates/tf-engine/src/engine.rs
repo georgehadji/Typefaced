@@ -33,8 +33,9 @@ use tf_commands::{Command, CommandError, ErrorCode, Patch, Query};
 use tf_model::Font;
 use tf_ports::{FontRepository, JournalStore, PortError, SessionId};
 
+use crate::agent::Agents;
 use crate::build::{self, BuildJob, BuildService};
-use crate::ctx::{ExecCtx, Revision, TxnId};
+use crate::ctx::{ExecCtx, Origin, Revision, TxnId};
 use crate::document::{DocState, Document, Outcome};
 use crate::files::{self, Files};
 use crate::journal::{self, Header, Initial, JournalError, Op, Record, Replayed, Reply};
@@ -215,7 +216,8 @@ impl Engine {
 
     /// Opens the document whose journal is in `store`, as it was after the last record: with
     /// its revision, undo steps, sandboxes and IDs. New calls go on in the same journal. A
-    /// transaction left open at the end is rolled back, and the rollback is recorded.
+    /// transaction left open at the end is rolled back, and the rollback is recorded. So are
+    /// the discards of the agents' sandboxes: no session owns them any more.
     ///
     /// `doc.save` then writes to the file the document was last saved to or opened from. When
     /// that file no longer holds what the document left there, it is refused
@@ -267,6 +269,7 @@ impl Engine {
             saved,
             based,
             rolled_back,
+            abandoned,
         } = journal::replay(initial.clone(), lines)?;
         let state = Arc::clone(document.state());
         let mut note = |op: Op| {
@@ -279,6 +282,9 @@ impl Engine {
         };
         if let Some((txn, _)) = rolled_back {
             note(Op::Rollback { txn })?;
+        }
+        for sandbox in abandoned {
+            note(Op::Discard { sandbox })?;
         }
         let mut files = Files {
             repository: self.repository.clone(),
@@ -356,6 +362,7 @@ impl Engine {
             current,
             journaled,
             cancel,
+            agents: Agents::new(Arc::clone(&self.clock)),
         })
     }
 }
@@ -373,6 +380,7 @@ pub struct DocHandle {
     current: Arc<ArcSwap<DocState>>,
     journaled: Arc<AtomicBool>,
     cancel: Arc<AtomicBool>,
+    agents: Agents,
 }
 
 impl DocHandle {
@@ -408,7 +416,7 @@ impl DocHandle {
         }
         let state = match sandbox {
             None => self.snapshot(),
-            Some(sandbox) => self.ask(|reply| Message::SandboxState { sandbox, reply })??,
+            Some(sandbox) => self.sandbox_state(sandbox)?,
         };
         query::run(&state, query)
     }
@@ -483,10 +491,42 @@ impl DocHandle {
     pub fn fork(&self, label: &str) -> Result<SandboxId, CommandError> {
         match self.call(Op::Fork {
             label: label.to_owned(),
+            origin: None,
         })? {
             Reply::Sandbox(sandbox) => Ok(sandbox),
             _ => Err(unexpected()),
         }
+    }
+
+    /// [`fork`](Self::fork) for an agent's session, and the state it starts from. The journal
+    /// names the owner, so that a recovery can discard it.
+    pub(crate) fn fork_agent(
+        &self,
+        label: &str,
+        origin: Origin,
+    ) -> Result<(SandboxId, Arc<DocState>), CommandError> {
+        match self.call(Op::Fork {
+            label: label.to_owned(),
+            origin: Some(origin),
+        })? {
+            Reply::Sandbox(sandbox) => Ok((sandbox, self.sandbox_state(sandbox)?)),
+            _ => Err(unexpected()),
+        }
+    }
+
+    pub(crate) fn sandbox_state(&self, sandbox: SandboxId) -> Result<Arc<DocState>, CommandError> {
+        self.ask(|reply| Message::SandboxState { sandbox, reply })?
+    }
+
+    pub(crate) fn agents(&self) -> &Agents {
+        &self.agents
+    }
+
+    /// Hands `op` to the actor without waiting for its reply.
+    pub(crate) fn send(&self, op: Op) {
+        let (reply, _) = mpsc::channel();
+        // A stopped actor has nothing left to change.
+        let _ = self.mailbox.send(Message::Call { op, reply });
     }
 
     /// `query.diff` ([`Document::diff`]); not recorded, it changes nothing.

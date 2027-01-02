@@ -19,8 +19,10 @@
 //! [`replay`] applies the records in order through [`apply`], the same function the actor
 //! uses, so a replay makes the same calls with the same times: the same states, history and
 //! sandbox IDs. Each record's revision is checked. A transaction that is still open at the
-//! end (its `commit` never reached the journal) is rolled back.
+//! end (its `commit` never reached the journal) is rolled back, and a sandbox that an agent's
+//! session owned is discarded: the session is gone.
 
+use std::collections::BTreeSet;
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -127,8 +129,12 @@ pub enum Op {
     Commit { txn: TxnId },
     /// [`Document::rollback`].
     Rollback { txn: TxnId },
-    /// [`Document::fork`].
-    Fork { label: String },
+    /// [`Document::fork`]; `origin` is the agent whose session owns the sandbox.
+    Fork {
+        label: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin: Option<Origin>,
+    },
     /// [`Document::merge`].
     Merge {
         sandbox: SandboxId,
@@ -175,7 +181,15 @@ pub(crate) fn apply(doc: &mut Document, op: &Op, at_ms: u64) -> Result<Reply, Co
         Op::Begin { label } => Reply::Txn(doc.begin(label)?),
         Op::Commit { txn } => Reply::Outcome(doc.commit(*txn)?),
         Op::Rollback { txn } => Reply::Outcome(doc.rollback(*txn)?),
-        Op::Fork { label } => Reply::Sandbox(doc.fork(label)?),
+        Op::Fork {
+            label,
+            origin: None,
+        } => Reply::Sandbox(doc.fork(label)?),
+        // An agent has no undo, and each step would keep a whole earlier state alive.
+        Op::Fork {
+            label,
+            origin: Some(_),
+        } => Reply::Sandbox(doc.fork_with_history_cap(label, 0)?),
         Op::Merge { sandbox, selection } => {
             let (outcome, report) = doc.merge(*sandbox, selection)?;
             Reply::Merged(outcome, report)
@@ -227,6 +241,9 @@ pub struct Replayed {
     /// The transaction that was open at the end and was rolled back, with the rollback's
     /// outcome: a writer that goes on with this journal records it.
     pub rolled_back: Option<(TxnId, Outcome)>,
+    /// The agents' sandboxes that were open at the end and were discarded: a writer that goes
+    /// on with this journal records it.
+    pub abandoned: BTreeSet<SandboxId>,
 }
 
 /// The font a journal starts from.
@@ -272,6 +289,7 @@ pub fn replay(font: Font, lines: &[Vec<u8>]) -> Result<Replayed, JournalError> {
     }
     let mut saved = None;
     let mut based = false;
+    let mut abandoned = BTreeSet::new();
     let mut document = Document::starting_at(font, header.revision);
     for (index, line) in records.iter().enumerate() {
         let line_no = index + 1;
@@ -280,7 +298,8 @@ pub fn replay(font: Font, lines: &[Vec<u8>]) -> Result<Replayed, JournalError> {
             line: line_no,
             message,
         };
-        apply(&mut document, &record.op, record.at_ms).map_err(|e| diverged(e.to_string()))?;
+        let reply =
+            apply(&mut document, &record.op, record.at_ms).map_err(|e| diverged(e.to_string()))?;
         let revision = document.state().revision;
         if revision != record.revision {
             return Err(diverged(format!(
@@ -291,6 +310,16 @@ pub fn replay(font: Font, lines: &[Vec<u8>]) -> Result<Replayed, JournalError> {
         match record.op {
             Op::Base { .. } => based = true,
             Op::Saved { path } => saved = Some((path, document.state().font.clone())),
+            Op::Fork {
+                origin: Some(_), ..
+            } => {
+                if let Reply::Sandbox(sandbox) = reply {
+                    abandoned.insert(sandbox);
+                }
+            }
+            Op::Merge { sandbox, .. } | Op::Discard { sandbox } => {
+                abandoned.remove(&sandbox);
+            }
             _ => {}
         }
     }
@@ -304,12 +333,21 @@ pub fn replay(font: Font, lines: &[Vec<u8>]) -> Result<Replayed, JournalError> {
         }
         None => None,
     };
+    for &sandbox in &abandoned {
+        document
+            .discard(sandbox)
+            .map_err(|e| JournalError::Diverged {
+                line: lines.len() - 1,
+                message: e.to_string(),
+            })?;
+    }
     Ok(Replayed {
         header,
         document,
         saved,
         based,
         rolled_back,
+        abandoned,
     })
 }
 
@@ -653,6 +691,7 @@ pub(crate) mod properties {
             Step::Rollback => Op::Rollback { txn: txn? },
             Step::Fork => Op::Fork {
                 label: "Sandbox".to_owned(),
+                origin: None,
             },
             Step::Merge => Op::Merge {
                 sandbox: *sandboxes.last()?,
