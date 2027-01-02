@@ -17,7 +17,7 @@ mod common;
 
 use common::cases::{circle, join, polygon, rect};
 use common::oracle;
-use kurbo::BezPath;
+use kurbo::{BezPath, Shape};
 use proptest::prelude::*;
 use tf_boolean::{Checked, Linesweeper};
 use tf_geometry::BooleanEngine;
@@ -80,7 +80,13 @@ fn primitive() -> impl Strategy<Value = BezPath> {
                         (cx + r * t.cos(), cy + r * t.sin())
                     })
                     .collect();
-                polygon(&points)
+                let path = polygon(&points);
+                // Three points can leave a gap of over half a turn: then they run clockwise.
+                if path.area() < 0.0 {
+                    path.reverse_subpaths()
+                } else {
+                    path
+                }
             }),
     ]
 }
@@ -128,6 +134,10 @@ proptest! {
         // only to within the engine's accuracy). The smallest primitive is 100 unit², so a
         // dropped or added primitive is always above it.
         let tolerance = 1e-4 * area_ab + 2.0;
+        for path in [&a, &b] {
+            let clockwise = oracle::compare(&BezPath::new(), path).negative_area;
+            prop_assert!(clockwise <= tolerance, "the reference is wound the wrong way: {path:?}");
+        }
         let fail = |e: tf_geometry::BooleanError| TestCaseError::fail(e.to_string());
         let union = ENGINE.union(&a_in, &b_in).map_err(fail)?;
         let inter = ENGINE.intersection(&a_in, &b_in).map_err(fail)?;
