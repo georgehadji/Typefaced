@@ -15,6 +15,7 @@ use tf_commands::query::{ExportProfile, Finding, Severity};
 use tf_model::Font;
 
 use subject::Subject;
+pub use subject::project;
 
 /// One check.
 #[derive(Clone, Copy, Debug)]

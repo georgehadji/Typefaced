@@ -35,6 +35,7 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | Current work and what is left | `plans/` (status table) |
 | IPC command types | `crates/tf-commands/src/lib.rs` (`AppInfo`) → `packages/bindings/src/index.ts`; the command catalog (not exported in M1): `crates/tf-commands/src/command.rs`, `query.rs`, `registry.rs` |
 | Compiling a UFO or designspace to TTF, or a UFO to OTF | `crates/tf-compile/src/lib.rs` (checks first: `preflight/`) |
+| Compiling a font from the model | the port in `crates/tf-ports/src/compiler.rs`; the adapter in `crates/tf-compile/src/compiler.rs`; the temporary project in `crates/tf-io/src/scratch.rs` |
 | Writing a `CFF ` table from cubic outlines | `crates/tf-cff/src/lib.rs` |
 | Tauri command registration | `apps/desktop/src-tauri/src/lib.rs` |
 | AI egress: API key storage, request policy, streaming proxy | `crates/tf-ai-host/src/` → `apps/desktop/src-tauri/src/ai.rs` |
@@ -93,10 +94,10 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `crates/tf-commands/src/snapshots/` | [CONTEXT.md](crates/tf-commands/src/snapshots/CONTEXT.md) | insta snapshots of the command and query schemas |
 | `crates/tf-compile/` | [CONTEXT.md](crates/tf-compile/CONTEXT.md) | Font compiler crate (adapter layer): UFO and designspace to TTF through fontc; TTF to OTF |
 | `crates/tf-compile/benches/` | [CONTEXT.md](crates/tf-compile/benches/CONTEXT.md) | Compile timing of one static style |
-| `crates/tf-compile/src/` | [CONTEXT.md](crates/tf-compile/src/CONTEXT.md) | Compile functions, OTF transplant, source outline reader, error type |
+| `crates/tf-compile/src/` | [CONTEXT.md](crates/tf-compile/src/CONTEXT.md) | Compile functions, port adapter, OTF transplant, source outline reader, error type |
 | `crates/tf-compile/src/preflight/` | [CONTEXT.md](crates/tf-compile/src/preflight/CONTEXT.md) | Checks before a compile: the files, the rules of `tf-qa`, includes |
 | `crates/tf-compile/examples/` | [CONTEXT.md](crates/tf-compile/examples/CONTEXT.md) | Timing programs for Spikes 1 and 2 |
-| `crates/tf-compile/tests/` | [CONTEXT.md](crates/tf-compile/tests/CONTEXT.md) | Fixture, preflight, corpus, designspace 5, OTF, WOFF2 and hinting tests |
+| `crates/tf-compile/tests/` | [CONTEXT.md](crates/tf-compile/tests/CONTEXT.md) | Fixture, port, preflight, corpus, designspace 5, OTF, WOFF2 and hinting tests |
 | `crates/tf-compile/tests/bin/` | [CONTEXT.md](crates/tf-compile/tests/bin/CONTEXT.md) | The stand-in for ttfautohint |
 | `crates/tf-compile/tests/data/` | [CONTEXT.md](crates/tf-compile/tests/data/CONTEXT.md) | Input files for the tests |
 | `crates/tf-engine/` | [CONTEXT.md](crates/tf-engine/CONTEXT.md) | Document engine crate (application layer): reducers, history, transactions, sandboxes, the document actor and its journal |
@@ -125,7 +126,7 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `crates/tf-ops/` | [CONTEXT.md](crates/tf-ops/CONTEXT.md) | Export preparation crate (domain layer): decompose, remove overlaps, round, contour direction |
 | `crates/tf-ops/src/` | [CONTEXT.md](crates/tf-ops/src/CONTEXT.md) | The operations, one file each |
 | `crates/tf-ops/tests/` | [CONTEXT.md](crates/tf-ops/tests/CONTEXT.md) | The operations with the real boolean engine |
-| `crates/tf-ports/` | [CONTEXT.md](crates/tf-ports/CONTEXT.md) | Ports crate (application layer): `JournalStore`, `FontRepository` |
+| `crates/tf-ports/` | [CONTEXT.md](crates/tf-ports/CONTEXT.md) | Ports crate (application layer): `JournalStore`, `FontRepository`, `FontCompiler` |
 | `crates/tf-ports/src/` | [CONTEXT.md](crates/tf-ports/src/CONTEXT.md) | The port traits |
 | `crates/tf-qa/` | [CONTEXT.md](crates/tf-qa/CONTEXT.md) | Export checks crate (application layer): `qa.run` |
 | `crates/tf-qa/src/` | [CONTEXT.md](crates/tf-qa/src/CONTEXT.md) | The list of checks and the checks |
@@ -360,6 +361,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   │   ├── includes.rs
 │   │   │   │   ├── mod.rs
 │   │   │   │   └── project.rs
+│   │   │   ├── compiler.rs
 │   │   │   ├── hint.rs
 │   │   │   ├── lib.rs
 │   │   │   ├── otf.rs
@@ -375,6 +377,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── designspace_v5.rs
 │   │   │   ├── hint.rs
 │   │   │   ├── otf.rs
+│   │   │   ├── port.rs
 │   │   │   ├── preflight.rs
 │   │   │   └── woff2.rs
 │   │   └── Cargo.toml
@@ -449,6 +452,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── names.rs
 │   │   │   ├── package.rs
 │   │   │   ├── repository.rs
+│   │   │   ├── scratch.rs
 │   │   │   └── ufo.rs
 │   │   ├── tests/
 │   │   │   ├── common/
@@ -498,6 +502,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   └── Cargo.toml
 │   ├── tf-ports/
 │   │   ├── src/
+│   │   │   ├── compiler.rs
 │   │   │   ├── lib.rs
 │   │   │   ├── packaging.rs
 │   │   │   └── repository.rs

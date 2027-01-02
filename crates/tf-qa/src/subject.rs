@@ -34,43 +34,12 @@ pub(crate) struct At<'a> {
 
 impl<'a> Subject<'a> {
     pub(crate) fn new(font: &'a Font, profile: ExportProfile) -> Self {
-        let mut masters = Vec::new();
-        let mut data = Vec::new();
-        let mut add = |id: SourceId, layer: Option<LayerId>, label: Option<&str>| {
-            let Some(source) = font.source(id) else {
-                return;
-            };
-            let Some(first) = source.layers.first() else {
-                return;
-            };
-            let layer = layer.unwrap_or(first.id);
-            if masters.contains(&(id, layer)) {
-                return;
-            }
-            masters.push((id, layer));
-            let label = label.or(source.font_info.style_name());
-            data.push(export::Master {
-                label: format!("{:?}", label.unwrap_or_default()),
-                glyphs: glyphs(font, layer),
-                font: (layer == first.id).then(|| font_data(source)),
-            });
-        };
-        match font.designspace() {
-            Some(designspace) if !designspace.masters.is_empty() => {
-                for m in &designspace.masters {
-                    let label = m.name.as_deref().or(m.stylename.as_deref());
-                    add(m.source, m.layer, label.or(Some(&m.filename)));
-                }
-            }
-            _ => add(font.default_source(), None, None),
-        }
-        let default = (font.default_source(), font.default_layer());
-        let default = masters.iter().position(|master| *master == default);
+        let (masters, project) = project(font);
         Self {
             font,
             profile,
             masters,
-            project: export::Project::new(data, default),
+            project,
             check: "",
             findings: Vec::new(),
         }
@@ -131,6 +100,45 @@ impl<'a> Subject<'a> {
     pub(crate) fn glyph_names(&self) -> HashSet<&'a str> {
         self.layers().into_iter().map(|(_, name, _)| name).collect()
     }
+}
+
+/// What the rules of [`export`] look at in `font`, and the source and layer of each of its
+/// masters, by index.
+#[must_use]
+pub fn project(font: &Font) -> (Vec<(SourceId, LayerId)>, export::Project) {
+    let mut masters = Vec::new();
+    let mut data = Vec::new();
+    let mut add = |id: SourceId, layer: Option<LayerId>, label: Option<&str>| {
+        let Some(source) = font.source(id) else {
+            return;
+        };
+        let Some(first) = source.layers.first() else {
+            return;
+        };
+        let layer = layer.unwrap_or(first.id);
+        if masters.contains(&(id, layer)) {
+            return;
+        }
+        masters.push((id, layer));
+        let label = label.or(source.font_info.style_name());
+        data.push(export::Master {
+            label: format!("{:?}", label.unwrap_or_default()),
+            glyphs: glyphs(font, layer),
+            font: (layer == first.id).then(|| font_data(source)),
+        });
+    };
+    match font.designspace() {
+        Some(designspace) if !designspace.masters.is_empty() => {
+            for m in &designspace.masters {
+                let label = m.name.as_deref().or(m.stylename.as_deref());
+                add(m.source, m.layer, label.or(Some(&m.filename)));
+            }
+        }
+        _ => add(font.default_source(), None, None),
+    }
+    let default = (font.default_source(), font.default_layer());
+    let default = masters.iter().position(|master| *master == default);
+    (masters, export::Project::new(data, default))
 }
 
 pub(crate) fn glyph_id(id: GlyphId) -> dto::GlyphId {

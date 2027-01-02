@@ -91,6 +91,12 @@ error_codes! {
     Woff2Failed = "E_WOFF2_FAILED",
     /// Another input/output error.
     Io = "E_IO",
+    /// The font has problems that must be fixed before it can be compiled.
+    PreflightFailed = "E_PREFLIGHT_FAILED",
+    /// The font compiler refused the font.
+    CompileFailed = "E_COMPILE_FAILED",
+    /// The font compiler crashed on the font.
+    CompilerPanicked = "E_COMPILER_PANICKED",
 }
 
 impl std::fmt::Display for ErrorCode {
@@ -131,7 +137,7 @@ mod tests {
     fn every_code_exists_once() {
         let codes: HashSet<&str> = ErrorCode::ALL.iter().map(|c| c.as_str()).collect();
 
-        assert_eq!(ErrorCode::ALL.len(), 32);
+        assert_eq!(ErrorCode::ALL.len(), 35);
         assert_eq!(codes.len(), ErrorCode::ALL.len());
         assert!(codes.iter().all(|c| c.starts_with("E_")));
     }
@@ -176,6 +182,9 @@ mod tests {
                 "E_HINTING_FAILED",
                 "E_WOFF2_FAILED",
                 "E_IO",
+                "E_PREFLIGHT_FAILED",
+                "E_COMPILE_FAILED",
+                "E_COMPILER_PANICKED",
             ]
         );
     }

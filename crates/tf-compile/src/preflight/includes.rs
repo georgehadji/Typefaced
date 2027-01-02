@@ -6,6 +6,7 @@
 //! its real path (links resolved) is known to be inside. [`check`] then reports the rest.
 
 use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -23,8 +24,10 @@ const MAX_BYTES: u64 = 16 << 20;
 const MAX_FILES: usize = 10_000;
 
 /// The feature files of a project and how they include each other.
-pub(super) struct FeatureFiles {
+pub(crate) struct FeatureFiles {
     files: Vec<PathBuf>,
+    /// The text of each file, with the path in every include replaced by [`copy_name`].
+    copies: Vec<String>,
     /// For `files`, in bytes. A file that was not read has none and includes nothing.
     graph: Measured,
     problems: Vec<(PathBuf, Problem)>,
@@ -53,6 +56,8 @@ struct Loader {
     left: Option<u64>,
     numbers: HashMap<Key, usize>,
     queue: Vec<Key>,
+    /// The text of the first files, where it is not on disk.
+    texts: Vec<Arc<str>>,
     problems: Vec<(PathBuf, Problem)>,
 }
 
@@ -60,20 +65,58 @@ impl FeatureFiles {
     /// Reads `features.fea` of every UFO in `ufos` and the files they include. `folder` holds
     /// the source, `shared` is another folder that files may come from.
     pub fn load(ufos: &[PathBuf], folder: &Path, shared: Option<&Path>) -> Self {
+        let mut loader = Loader::new(Some(folder), shared);
+        for ufo in ufos {
+            loader.add_root(ufo);
+        }
+        loader.read_all()
+    }
+
+    /// As [`Self::load`], for feature code that is not on disk: for each UFO, where it would be
+    /// and its feature code. They are the first files, in this order.
+    pub fn load_texts(
+        ufos: Vec<(PathBuf, Arc<str>)>,
+        folder: Option<&Path>,
+        shared: Option<&Path>,
+    ) -> Self {
+        let mut loader = Loader::new(folder, shared);
+        for (ufo, text) in ufos {
+            let root = ufo.parent().unwrap_or(Path::new("")).to_path_buf();
+            loader.queue.push((root, ufo.join("features.fea")));
+            loader.texts.push(text);
+        }
+        loader.read_all()
+    }
+
+    /// The text of each file, for a project where the file with the number `n` is at
+    /// [`copy_name`]`(n)` next to the UFOs.
+    pub fn into_copies(self) -> Vec<String> {
+        self.copies
+    }
+}
+
+/// Where the copy of a file is, relative to the folder that holds the UFOs.
+pub(crate) fn copy_name(number: usize) -> String {
+    format!("includes/{number}.fea")
+}
+
+impl Loader {
+    fn new(folder: Option<&Path>, shared: Option<&Path>) -> Self {
         let mut loader = Loader {
             allowed: Vec::new(),
             folders: Vec::new(),
             left: Some(MAX_BYTES),
             numbers: HashMap::new(),
             queue: Vec::new(),
+            texts: Vec::new(),
             problems: Vec::new(),
         };
         // The path of a source in the current folder has an empty parent.
-        let folder = match folder.as_os_str().is_empty() {
+        let folder = folder.map(|folder| match folder.as_os_str().is_empty() {
             true => Path::new("."),
             false => folder,
-        };
-        for folder in [Some(folder), shared].into_iter().flatten() {
+        });
+        for folder in [folder, shared].into_iter().flatten() {
             match folder.canonicalize() {
                 Ok(real) => {
                     loader.allowed.push(real);
@@ -85,14 +128,9 @@ impl FeatureFiles {
                 }
             }
         }
-        for ufo in ufos {
-            loader.add_root(ufo);
-        }
-        loader.read_all()
+        loader
     }
-}
 
-impl Loader {
     /// Queues the `features.fea` of a UFO, if it has one.
     fn add_root(&mut self, ufo: &Path) {
         let path = ufo.join("features.fea");
@@ -124,7 +162,7 @@ impl Loader {
 
     /// The number of a file, which is queued to be read the first time.
     fn number(&mut self, key: Key) -> usize {
-        let next = self.numbers.len();
+        let next = self.queue.len();
         *self.numbers.entry(key).or_insert_with_key(|key| {
             self.queue.push(key.clone());
             next
@@ -134,56 +172,71 @@ impl Loader {
     fn read_all(mut self) -> FeatureFiles {
         let mut files = Vec::new();
         let mut nodes = Vec::new();
+        let mut copies = Vec::new();
         // `queue` keeps every file, in the order of their numbers.
         while let Some((root, path)) = self.queue.get(files.len()).cloned() {
-            nodes.push(self.read(&root, &path));
+            let (node, copy) = self.read(files.len(), &root, &path);
+            nodes.push(node);
+            copies.push(copy);
             files.push(path);
         }
         FeatureFiles {
             files,
+            copies,
             graph: measure(nodes),
             problems: self.problems,
         }
     }
 
-    /// Reads one file and numbers the files it includes.
-    fn read(&mut self, root: &Path, path: &Path) -> Node {
-        let size = match path.metadata() {
-            Ok(metadata) => metadata.len(),
-            Err(error) => return self.unread(path, Problem::Unreadable(error)),
+    /// Reads one file and numbers the files it includes. Returns its copy as well.
+    fn read(&mut self, number: usize, root: &Path, path: &Path) -> (Node, String) {
+        let given = self.texts.get(number).cloned();
+        let size = match &given {
+            Some(text) => u64::try_from(text.len()).unwrap_or(u64::MAX),
+            None => match path.metadata() {
+                Ok(metadata) => metadata.len(),
+                Err(error) => return self.unread(path, Problem::Unreadable(error)),
+            },
         };
         let Some(left) = self.left else {
             // The one message is about all files together.
-            return Node::default();
+            return Default::default();
         };
         self.left = left.checked_sub(size);
-        if self.left.is_none() || self.numbers.len() > MAX_FILES {
+        if self.left.is_none() || self.queue.len() > MAX_FILES {
             self.left = None;
             return self.unread(path, Problem::TooMuch);
         }
-        let text = match std::fs::read_to_string(path) {
+        let text = match given.map_or_else(|| std::fs::read_to_string(path).map(Arc::from), Ok) {
             Ok(text) => text,
             Err(error) => return self.unread(path, Problem::Unreadable(error)),
         };
+        let mut copy = String::with_capacity(text.len());
+        let mut copied = 0;
         let mut uses: BTreeMap<usize, u64> = BTreeMap::new();
-        for written in includes_of(text) {
+        for (place, written) in includes_of(&text) {
             match self.find(root, path, &written) {
                 Ok(found) => {
                     let number = self.number((root.to_path_buf(), found));
                     *uses.entry(number).or_default() += 1;
+                    copy.push_str(&text[copied..place.start]);
+                    copy.push_str(&copy_name(number));
+                    copied = place.end;
                 }
                 Err(problem) => self.problems.push((path.to_path_buf(), problem)),
             }
         }
-        Node {
+        copy.push_str(&text[copied..]);
+        let node = Node {
             own: size,
             uses: uses.into_iter().collect(),
-        }
+        };
+        (node, copy)
     }
 
-    fn unread(&mut self, path: &Path, problem: Problem) -> Node {
+    fn unread(&mut self, path: &Path, problem: Problem) -> (Node, String) {
         self.problems.push((path.to_path_buf(), problem));
-        Node::default()
+        Default::default()
     }
 
     /// The file that `include(written)` in the file `including` names.
@@ -232,14 +285,14 @@ fn leaves_the_disk(base: &Path, path: &Path) -> bool {
     false
 }
 
-/// The paths in the `include` statements of `text`, as written.
+/// The paths in the `include` statements of `text`, as written, and where they are.
 ///
 /// What fontc reads as an include depends on where the file is included, because fea-rs skips
 /// some tokens after a syntax error. So this takes the path after every `include(`, wherever
 /// it is: it may find more than fontc follows, never less.
-fn includes_of(text: String) -> Vec<PathBuf> {
+fn includes_of(text: &Arc<str>) -> Vec<(Range<usize>, PathBuf)> {
     let file = Path::new("features");
-    let text: Arc<str> = text.into();
+    let text = text.clone();
     // Parses this file alone: no include is opened here.
     let only_this = move |path: &Path| match path == file {
         true => Ok(text.clone()),
@@ -251,12 +304,12 @@ fn includes_of(text: String) -> Vec<PathBuf> {
     tree.root()
         .iter_tokens()
         .filter(|token| token.kind == Kind::Path)
-        .map(|token| PathBuf::from(token.text.trim_ascii()))
+        .map(|token| (token.range(), PathBuf::from(token.text.trim_ascii())))
         .collect()
 }
 
 /// Reports the files that were not read, and the includes that loop or multiply.
-pub(super) fn check(features: &FeatureFiles, out: &mut Vec<Finding>) {
+pub(crate) fn check(features: &FeatureFiles, out: &mut Vec<Finding>) {
     out.extend(features.problems.iter().map(|(path, p)| p.finding(path)));
 
     let name = |file: usize| match features.files.get(file) {
@@ -269,6 +322,7 @@ pub(super) fn check(features: &FeatureFiles, out: &mut Vec<Finding>) {
             glyph: None,
             problem,
             fix: fix.into(),
+            outside_project: false,
         });
     };
     for found in &features.graph.loops {
@@ -323,6 +377,7 @@ impl Problem {
             glyph: None,
             problem,
             fix: fix.into(),
+            outside_project: matches!(self, Self::Outside(..)),
         }
     }
 }
@@ -408,7 +463,11 @@ mod tests {
             let included = included.join(" ");
 
             // fea-rs panics on a few broken texts. Then the compile ends before fontc runs.
-            let all = || [includes_of(text.clone()), includes_of(included.clone())].concat();
+            let paths = |text: &str| {
+                let found = includes_of(&text.into()).into_iter();
+                found.map(|(_, path)| path).collect::<Vec<_>>()
+            };
+            let all = || [paths(&text), paths(&included)].concat();
             let Ok(found) = std::panic::catch_unwind(all) else {
                 continue;
             };
@@ -428,7 +487,11 @@ mod tests {
     fn includes_in_comments_and_strings_are_not_found() {
         let text = "# include(a.fea);\nname 1 \"include(b.fea)\";\n include( c.fea );";
 
-        assert_eq!(includes_of(text.to_owned()), [PathBuf::from("c.fea")]);
+        let found = includes_of(&text.into());
+
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].1, PathBuf::from("c.fea"));
+        assert_eq!(text[found[0].0.clone()].trim(), "c.fea");
     }
 
     #[test]
