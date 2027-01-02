@@ -54,7 +54,7 @@ After that, M3 (AI platform) can start; with a second contributor M3 may already
 | 10 | `export.build` and `typefaced build` | 7.2 | default | 1 d | DONE (#56) |
 | 11 | CI: corpus builds, OTS, `ttx`, fontspector, export budgets | 1, 9, 10 | default | 1.5 d | DONE (#57) |
 | 12 | Differential tests against fontmake | 11 | default | 2.5 d | DONE (#58) |
-| 13 | M2 exit review and handoff | all | strongest | 0.5 d | TODO |
+| 13 | M2 exit review and handoff | all | strongest | 0.5 d | DONE (#59) |
 
 **Tier:**
 - `strongest`: run with the most capable model available. Used where the step is correctness-critical: the norad and model migration, compile semantics, preflight, interpolation, the pipeline, the CFF writer.
@@ -979,4 +979,4 @@ cargo xtask coverage
 | 2027-01-02 | Step 10: the options of `export.build` are `hint` (ttfautohint's default sizes) and `sharedFeatures`. The report comes back as an event (`Event::Exported`) and its types moved to `tf-commands`, where every client finds them. The engine is given a `BuildService`; a panic in it is an error, because the actor holds the document. A cancel is cleared when the next `export.build` is sent, not when it starts, so one that comes while the build waits still counts. The message of `E_PREFLIGHT_FAILED` lists every blocking finding. `typefaced build` takes `desktop` when no profile is given; `--ttfautohint` only names the program, `--hint` turns hinting on. | What the implementation settled | Merged (#56) |
 | 2027-01-02 | Step 11: no `ci-corpus` profile: `bench` has the same settings, so the corpus builds use it and CI builds fontc once. The corpus test checks outlines where the compiler and the packer get them, so TTF and WOFF2 are covered too. `ttx` must give every table back unchanged; only `GPOS` may come back with more subtables, because fontTools splits a large one (all 862,952 pairs of Exo 2 Italic stay equal). | What the implementation settled | Merged (#57) |
 | 2027-01-02 | Step 12: the comparison is part of the `build-corpus` job, without a path filter: the fonts are there already and fontmake needs seconds. So it runs on every change, as ADR-0007 asks, and the ADR needs no amendment. The folder's `CONTEXT.md` is its README, and `uv pip compile` wrote the hashed requirements, because it covers Linux and Windows in one file. Variable fonts are also drawn at both ends of each axis. | What the implementation settled | Merged (#58) |
-| 2027-01-02 | Step 13: the exit report is `docs/milestones/m2-exit.md`. Two of the fontc faults are on file upstream already, so three drafts remain; none is posted. The `AGENTS.md` rows are in the report and not applied. | What the review found | In review |
+| 2027-01-02 | Step 13: the exit report is `docs/milestones/m2-exit.md`. Two of the fontc faults are on file upstream already, so three drafts remain; none is posted. The `AGENTS.md` rows are in the report and not applied. | What the review found | In review (#59) |
