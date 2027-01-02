@@ -145,6 +145,16 @@ jobs:
         run: python -B -m unittest discover tests/ci
       - name: OTS, ttx and fontspector on every font
         run: python -B tests/ci/check_fonts.py target/tmp/corpus-fonts --fontspector "$FONTSPECTOR_PROGRAM"
+      - name: Build the reference fonts with fontmake
+        run: |
+          pip install --require-hashes --only-binary=:all: -r tests/differential/requirements.txt
+          python -B tests/differential/build_reference.py target/fontmake
+      - name: Same tables as fontmake
+        run: |
+          python -B -m unittest discover tests/differential
+          python -B tests/differential/compare_tables.py target/tmp/corpus-fonts target/fontmake
+      - name: Same look as fontmake
+        run: cargo xtask differential target/tmp/corpus-fonts target/fontmake
 
   # License, Linux lint and coverage gates. They never build the desktop crate, so no WebKitGTK.
   gates:

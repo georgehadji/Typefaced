@@ -4,6 +4,7 @@ mod context;
 mod corpus;
 mod coverage;
 mod deps;
+mod differential;
 mod licenses;
 mod tools;
 
@@ -13,7 +14,8 @@ use std::process::{Command, ExitCode};
 use cargo_metadata::{DependencyKind, Metadata, MetadataCommand};
 
 const USAGE: &str = "usage: cargo xtask <check-deps | licenses-npm | coverage | \
-     corpus fetch | corpus verify | tools fetch | tools verify | context check | context update>";
+     corpus fetch | corpus verify | tools fetch | tools verify | context check | context update | \
+     differential <ours> <reference>>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -25,6 +27,7 @@ fn main() -> ExitCode {
         ["corpus", "verify"] => corpus_verify(),
         ["tools", "fetch"] => tools_fetch(),
         ["tools", "verify"] => tools_verify(),
+        ["differential", ours, theirs] => differential_check(Path::new(ours), Path::new(theirs)),
         ["context", "check"] => context_check(),
         ["context", "update"] => context_update(),
         _ => Err(USAGE.into()),
@@ -497,6 +500,46 @@ fn remove_dir(dir: &Path) -> Result<(), String> {
         }
         _ => Ok(()),
     }
+}
+
+/// Compares every font below `reference` with the one at the same path below `ours`.
+fn differential_check(ours: &Path, reference: &Path) -> Result<(), String> {
+    let read = |path: &Path| {
+        std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
+    };
+    let known = workspace_root().join("tests/differential/known-differences.toml");
+    let known = String::from_utf8(read(&known)?).map_err(|e| e.to_string())?;
+    let known = differential::parse_known(&known)?;
+    let mut found = Vec::new();
+    for entry in walkdir::WalkDir::new(reference).sort_by_file_name() {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let path = entry.path();
+        let relative = path.strip_prefix(reference).map_err(|e| e.to_string())?;
+        let differences = differential::compare(&read(&ours.join(relative))?, &read(path)?)
+            .map_err(|e| format!("{}: {e}", relative.display()))?;
+        println!(
+            "{}: {} glyphs differ",
+            relative.display(),
+            differences.len()
+        );
+        found.push((
+            entry.file_name().to_string_lossy().into_owned(),
+            differences,
+        ));
+    }
+    if found.is_empty() {
+        return Err(format!("no fonts in {}", reference.display()));
+    }
+    report(&differential::violations(&found, &known))?;
+    println!(
+        "differential: {} fonts, {} known differences",
+        found.len(),
+        known.len()
+    );
+    Ok(())
 }
 
 #[cfg(test)]

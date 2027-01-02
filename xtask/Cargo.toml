@@ -20,6 +20,9 @@ toml = "1.1.6"
 # Unpacks the Windows build of ttfautohint; no encryption, no compression.
 sevenz-rust2 = { version = "=0.30.0", default-features = false }
 walkdir = "2.5.0"
+# Draw glyphs for `differential`.
+skrifa = "=0.50.0"
+zeno = "0.3.3"
 
 [lints]
 workspace = true

@@ -1,0 +1,21 @@
+# Glyphs that we draw differently from fontmake on purpose (M2 gate G7). `part` is the most that
+# may differ, as a part of the glyph's box; above 0.01 a glyph needs an entry here. An entry that
+# no font needs any more fails the check.
+
+[[render]]
+font = "SourceSans3VF-Regular.*"
+glyph = "uniA74E.s"
+part = 0.13
+reason = "The masters start a contour at different points. We line them up; fontmake does not, and its outline is distorted."
+
+[[render]]
+font = "SourceSans3VF-Regular.*"
+glyph = "uniA765"
+part = 0.03
+reason = "As uniA74E.s: fontmake distorts the counter."
+
+[[render]]
+font = "SourceSans3VF-Regular.ttf"
+glyph = "uni026B.a"
+part = 0.02
+reason = "Its components overlap. We remove the overlap; fontmake keeps both parts, which shades the pixels where their edges cross a little differently."
