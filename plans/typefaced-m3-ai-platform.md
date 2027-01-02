@@ -45,7 +45,7 @@ After that, M4 (editor MVP) can start.
 | 4 | Agent sessions in the engine | 1, 2.1 | strongest | 2 d | TODO |
 | 5 | Proposal files and `typefaced proposal` | 4 | strongest | 1.5 d | TODO |
 | 6 | `tf-mcp` and `typefaced mcp` | 3, 5, 7 | strongest | 1.5 d | TODO |
-| 7 | Native key prompt | 2.1 | strongest | 1 d | TODO |
+| 7 | Native key prompt | 2.1 | strongest | 1 d | DONE (#64) |
 | 8.1 | `@typefaced/ai`: SDK 1.x, generated tools and validators, playbooks | 1, 7 | strongest | 1 d | TODO |
 | 8.2 | `@typefaced/ai`: orchestrator | 2.2, 8.1 | strongest | 2 d | TODO |
 | 9 | Desktop: documents and agent sessions over IPC | 2.2, 3, 4 | strongest | 1.5 d | TODO |
