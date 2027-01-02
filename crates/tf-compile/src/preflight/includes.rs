@@ -97,7 +97,7 @@ impl FeatureFiles {
 
 /// Where the copy of a file is, relative to the folder that holds the UFOs.
 pub(crate) fn copy_name(number: usize) -> String {
-    format!("includes/{number}.fea")
+    format!("typefaced-includes/{number}.fea")
 }
 
 impl Loader {
@@ -158,6 +158,16 @@ impl Loader {
     fn is_allowed(&self, path: &Path) -> bool {
         path.canonicalize()
             .is_ok_and(|real| self.allowed.iter().any(|folder| real.starts_with(folder)))
+    }
+
+    /// Whether `path` is in an allowed folder as far as its text says. Asks the disk nothing.
+    fn may_hold(&self, path: &Path) -> bool {
+        let path = without_dots(path);
+        let mut folders = self.folders.iter().map(|folder| without_dots(folder));
+        path.is_some_and(|path| {
+            folders.any(|folder| folder.is_some_and(|folder| path.starts_with(folder)))
+                || self.allowed.iter().any(|folder| path.starts_with(folder))
+        })
     }
 
     /// The number of a file, which is queued to be read the first time.
@@ -245,16 +255,27 @@ impl Loader {
         // The places fea-rs looks in, in its order. It panics when it joins a path that
         // climbs above `/` or names a drive, so such a path must not reach it.
         let parent = including.parent().unwrap_or(Path::new(""));
-        let base = [root, parent]
-            .into_iter()
-            .find(|base| base.join(written).exists());
+        let bases = [root, parent];
+        // Before the disk is asked anything: the answer would tell whether the file exists, and
+        // on Windows, to ask for `//server/share/file` signs in to that server.
+        let inside = bases.map(|base| self.may_hold(&base.join(written)));
+        let missing = || match inside {
+            [true, true] => Problem::Missing(written.to_path_buf()),
+            // A font that was never saved has no folder to name.
+            _ if self.folders.is_empty() => Problem::Missing(written.to_path_buf()),
+            _ => outside(),
+        };
+        if inside == [false, false] {
+            return Err(missing());
+        }
+        let base = bases.into_iter().find(|base| base.join(written).exists());
         if written.is_relative() && base.is_some_and(|base| leaves_the_disk(base, written)) {
             return Err(outside());
         }
         let found =
             FileSystemResolver::new(root.to_path_buf()).resolve_raw_path(written, Some(including));
         if !found.exists() {
-            return Err(Problem::Missing(written.to_path_buf()));
+            return Err(missing());
         }
         if !self.is_allowed(&found) {
             return Err(outside());
@@ -265,6 +286,18 @@ impl Loader {
         }
         Ok(found)
     }
+}
+
+/// The absolute path of `path` with every `..` taken from its text, links unseen.
+fn without_dots(path: &Path) -> Option<PathBuf> {
+    let mut out = PathBuf::new();
+    for part in std::path::absolute(path).ok()?.components() {
+        match part {
+            Component::ParentDir => drop(out.pop()),
+            part => out.push(part),
+        }
+    }
+    Some(out)
 }
 
 /// Whether joining `path` to `base` name by name climbs above the root of the disk, or meets a

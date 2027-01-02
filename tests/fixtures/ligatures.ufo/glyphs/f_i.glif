@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The ligature of f and i; no code point, only feature code reaches it. -->
+<glyph name="f_i" format="2">
+  <advance width="500"/>
+  <outline>
+    <component base="f"/>
+    <component base="i" xOffset="260"/>
+  </outline>
+</glyph>

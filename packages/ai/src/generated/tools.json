@@ -10,6 +10,7 @@
       ],
       "name": "assistant",
       "tools": [
+        "features_editCode",
         "features_setCode",
         "font_setInfo",
         "font_setVerticalMetrics",
@@ -35,7 +36,8 @@
         "query_fontSummary",
         "query_getGlyph",
         "query_kerning",
-        "query_listGlyphs"
+        "query_listGlyphs",
+        "shape_test"
       ]
     },
     {
@@ -48,12 +50,14 @@
       ],
       "name": "features",
       "tools": [
+        "features_editCode",
         "features_setCode",
         "qa_run",
         "query_features",
         "query_fontSummary",
         "query_getGlyph",
-        "query_listGlyphs"
+        "query_listGlyphs",
+        "shape_test"
       ]
     },
     {
@@ -76,6 +80,43 @@
     }
   ],
   "tools": [
+    {
+      "command": "features.editCode",
+      "description": "Replace one piece of the OpenType feature code (features.fea) of one source. find must occur exactly once: include enough of the text around it. An empty find adds the text at the end. Example arguments: {\"source\":null,\"find\":\"sub f i by f_i;\",\"replace\":\"sub f i by f_i;\\n  sub f l by f_l;\"}",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`features.editCode`: replace one piece of the `features.fea` text of a source.",
+        "properties": {
+          "find": {
+            "description": "The exact text to replace, which must occur once. Empty: add `replace` at the end, on a\nnew line.",
+            "type": "string"
+          },
+          "replace": {
+            "description": "The text to put there; empty deletes what was found.",
+            "type": "string"
+          },
+          "source": {
+            "description": "The source; `null` means the default source.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "find",
+          "replace",
+          "source"
+        ],
+        "title": "FeaturesEditCode",
+        "type": "object"
+      },
+      "kind": "M",
+      "name": "features_editCode",
+      "parallelSafe": false,
+      "strict": true
+    },
     {
       "command": "features.setCode",
       "description": "Replace the OpenType feature code (features.fea) of one source. Example arguments: {\"source\":null,\"text\":\"languagesystem DFLT dflt;\\n\"}",
@@ -106,7 +147,7 @@
       "kind": "M",
       "name": "features_setCode",
       "parallelSafe": false,
-      "strict": true
+      "strict": false
     },
     {
       "command": "font.setInfo",
@@ -1100,12 +1141,26 @@
     },
     {
       "command": "query.features",
-      "description": "The OpenType feature code (features.fea) of one source. Example arguments: {\"source\":null}",
+      "description": "The OpenType feature code (features.fea) of one source, or some lines of it, with the number of lines of the whole. Example arguments: {\"source\":null,\"firstLine\":1,\"lastLine\":200}",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "description": "`query.features`: the `features.fea` text of one source.",
         "properties": {
+          "firstLine": {
+            "description": "The first line to return, counted from 1; `null` starts at the first.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "lastLine": {
+            "description": "The last line to return; `null` goes on to the end.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "source": {
             "description": "The source; `null` means the default source.",
             "type": [
@@ -1115,6 +1170,8 @@
           }
         },
         "required": [
+          "firstLine",
+          "lastLine",
           "source"
         ],
         "title": "QueryFeatures",
@@ -1296,6 +1353,46 @@
       },
       "kind": "Q",
       "name": "query_listGlyphs",
+      "parallelSafe": true,
+      "strict": false
+    },
+    {
+      "command": "shape.test",
+      "description": "Compile one source as it is now and set a line of text with it, as an application would: the glyphs, in order, with their positions. Use it to prove that feature code and kerning work. If the source does not compile, error says why, with the line of the feature code. Example arguments: {\"text\":\"office\",\"features\":[\"liga\",\"-kern\"],\"source\":null}",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`shape.test`: what a text becomes when it is set with one source.",
+        "properties": {
+          "features": {
+            "description": "OpenType features to turn on (`liga`, `ss01`), off (`-kern`) or to a value (`aalt=2`).\nEmpty: only those that are on by default.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "source": {
+            "description": "The source; `null` means the default source. It is compiled alone, as a static font.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "text": {
+            "description": "The text, one line of at most 1000 characters. Its direction and script are found from\nits characters.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "features",
+          "source",
+          "text"
+        ],
+        "title": "ShapeTest",
+        "type": "object"
+      },
+      "kind": "Q",
+      "name": "shape_test",
       "parallelSafe": true,
       "strict": false
     }

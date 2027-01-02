@@ -16,6 +16,7 @@ Up: [src/CONTEXT.md](../CONTEXT.md).
 | `doc.saveAs.snap` | `doc.saveAs` |
 | `doc.undo.snap` | `doc.undo` |
 | `export.build.snap` | `export.build` |
+| `features.editCode.snap` | `features.editCode` |
 | `features.setCode.snap` | `features.setCode` |
 | `font.setInfo.snap` | `font.setInfo` |
 | `font.setVerticalMetrics.snap` | `font.setVerticalMetrics` |
@@ -47,3 +48,4 @@ Up: [src/CONTEXT.md](../CONTEXT.md).
 | `query.getGlyph.snap` | `query.getGlyph` |
 | `query.kerning.snap` | `query.kerning` |
 | `query.listGlyphs.snap` | `query.listGlyphs` |
+| `shape.test.snap` | `shape.test` |

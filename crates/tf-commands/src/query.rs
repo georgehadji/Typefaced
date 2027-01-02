@@ -1,4 +1,5 @@
-//! The reads of the catalog (gate G4: 6 queries; M2 adds `qa.run`), their payloads and their
+//! The reads of the catalog (gate G4: 6 queries; M2 adds `qa.run`, M3
+//! `shape.test`), their payloads and their
 //! responses.
 //! A [`Query`] serializes as `{"id": "query.getGlyph", "args": {…}}`. The response of
 //! `query.diff` is the sandbox [`ChangeSet`](crate::sandbox::ChangeSet).
@@ -89,6 +90,30 @@ pub struct QueryFeatures {
     #[serde(deserialize_with = "Option::deserialize")]
     #[specta(type = Option<SourceId>)]
     pub source: Option<SourceId>,
+    /// The first line to return, counted from 1; `null` starts at the first.
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[specta(type = Option<u32>)]
+    pub first_line: Option<u32>,
+    /// The last line to return; `null` goes on to the end.
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[specta(type = Option<u32>)]
+    pub last_line: Option<u32>,
+}
+
+/// `shape.test`: what a text becomes when it is set with one source.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ShapeTest {
+    /// The text, one line of at most 1000 characters. Its direction and script are found from
+    /// its characters.
+    pub text: String,
+    /// OpenType features to turn on (`liga`, `ss01`), off (`-kern`) or to a value (`aalt=2`).
+    /// Empty: only those that are on by default.
+    pub features: Vec<String>,
+    /// The source; `null` means the default source. It is compiled alone, as a static font.
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[specta(type = Option<SourceId>)]
+    pub source: Option<SourceId>,
 }
 
 /// `query.diff`: the changes of a sandbox since it was forked.
@@ -136,6 +161,8 @@ catalog! {
         Kerning(QueryKerning) = "query.kerning",
         /// `query.features`.
         Features(QueryFeatures) = "query.features",
+        /// `shape.test`.
+        ShapeTest(ShapeTest) = "shape.test",
         /// `query.diff`.
         Diff(QueryDiff) = "query.diff",
         /// `qa.run`.
@@ -340,8 +367,38 @@ pub struct Kerning {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Features {
-    /// The `features.fea` text; empty when the source has none.
+    /// The `features.fea` text, or the lines asked for; empty when the source has none.
     pub text: String,
+    /// Number of lines of the whole text.
+    pub total_lines: u32,
+}
+
+/// A glyph of a shaped text. Lengths are in font units.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ShapedGlyph {
+    /// Glyph name; `.notdef` when the font has no glyph for a character.
+    pub name: String,
+    /// The first character it stands for, counted from 0.
+    pub cluster: u32,
+    /// How far it moves the pen to the right; kerning is in it.
+    pub x_advance: i32,
+    /// How far it moves the pen up.
+    pub y_advance: i32,
+    /// How far to the right of the pen it is drawn.
+    pub x_offset: i32,
+    /// How far above the pen it is drawn.
+    pub y_offset: i32,
+}
+
+/// Response of `shape.test`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ShapedText {
+    /// The glyphs from left to right; empty when there is an error.
+    pub glyphs: Vec<ShapedGlyph>,
+    /// Why the source does not compile; `null` when it does.
+    pub error: Option<String>,
 }
 
 /// How much a finding matters.
@@ -396,6 +453,8 @@ pub enum QueryResponse {
     Kerning(Kerning),
     /// Of `query.features`.
     Features(Features),
+    /// Of `shape.test`.
+    Shaped(ShapedText),
     /// Of `query.diff`.
     Diff(ChangeSet),
     /// Of `qa.run`.

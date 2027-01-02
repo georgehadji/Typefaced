@@ -657,8 +657,17 @@ fn an_include_from_outside_is_refused_and_its_text_is_not_shown() -> Res<()> {
     let secret = dir.join("secret.txt");
     std::fs::write(&secret, "the first line is private\n")?;
     let absolute = secret.to_string_lossy().into_owned();
-    // The second one is written as a path from the UFO's folder, the third from the UFO.
-    for written in [absolute.as_str(), "../secret.txt", "../../secret.txt"] {
+    // Whether a file is there is not told either: the disk is not asked.
+    let gone = dir.join("gone.txt").to_string_lossy().into_owned();
+    // `../` is written as a path from the UFO's folder, `../../` from the UFO.
+    for written in [
+        &*absolute,
+        &*gone,
+        "../secret.txt",
+        "../../secret.txt",
+        "../gone.txt",
+        "../../gone.txt",
+    ] {
         let path = Ufo::new()
             .features(&format!("feature liga {{ include({written}); }} liga;"))
             .write(&dir.join("project/font.ufo"))?;
@@ -670,6 +679,20 @@ fn an_include_from_outside_is_refused_and_its_text_is_not_shown() -> Res<()> {
         let text = CompileError::Preflight(findings).to_string();
         assert!(!text.contains("private"), "{text}");
     }
+    Ok(())
+}
+
+#[test]
+fn an_absolute_include_works_when_the_source_has_a_relative_path() -> Res<()> {
+    // Tests run in the folder of the crate.
+    let dir = tempfile::tempdir_in("tests")?;
+    let dir = Path::new("tests").join(dir.path().file_name().ok_or("no name")?);
+    std::fs::write(dir.join("a.fea"), FEATURE)?;
+    let file = std::path::absolute(dir.join("a.fea"))?;
+    let path = Ufo::new()
+        .features(&format!("include({});", file.display()))
+        .write(&dir.join("font.ufo"))?;
+    compile_to_ttf(&path)?;
     Ok(())
 }
 

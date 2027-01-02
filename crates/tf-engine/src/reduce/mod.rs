@@ -153,6 +153,7 @@ pub fn reduce(state: &DocState, command: &Command) -> Result<Reduced, CommandErr
         C::KerningRemovePairs(p) => font::remove_kerning_pairs(state, p),
         C::KerningSetGroup(p) => font::set_kerning_group(state, p),
         C::FeaturesSetCode(p) => font::set_features(state, p),
+        C::FeaturesEditCode(p) => font::edit_features(state, p),
     }
 }
 

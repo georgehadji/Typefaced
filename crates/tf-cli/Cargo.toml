@@ -27,6 +27,8 @@ tf-engine = { path = "../tf-engine" }
 # calls tf-io's load or save functions (AGENTS.md: no back doors).
 tf-io = { path = "../tf-io" }
 tf-ports = { path = "../tf-ports" }
+# The engine's shaping service.
+tf-shape = { path = "../tf-shape" }
 
 [dev-dependencies]
 # The convert test compares the round-tripped UFO with the fixture as norad reads both.

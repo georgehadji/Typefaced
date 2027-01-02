@@ -9,9 +9,11 @@
 //!
 //! Writes are sent with `strict: true`, queries are not. The fallback models (Claude 5.5) take at
 //! most 20 strict tools and 16 parameters with a union type per request; later models take 256
-//! strict tools. There are 20 writes, so the whole set fits only without the queries. A query's
-//! arguments are short, and a wrong one costs a retry; a write has the nested payloads that are
-//! easy to get wrong. [`call_from`] checks the arguments of both.
+//! strict tools. There are 21 writes, so the whole set fits only without the queries and one
+//! write. A query's arguments are short, and a wrong one costs a retry; a write has the nested
+//! payloads that are easy to get wrong. The write left out is `features.setCode`: two flat
+//! fields, nearly all of it one free text, which a grammar does not make better. [`call_from`]
+//! checks the arguments of every tool.
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -76,6 +78,9 @@ const SONNET_FIRST: &[&str] = &[
     "anthropic/claude-opus-5.6",
 ];
 
+/// The one write without `strict` (see the module documentation).
+const NOT_STRICT: &str = "features.setCode";
+
 /// Agents get the exposed entries except `export.build`, which writes outside the project.
 fn offered(descriptor: &Descriptor) -> bool {
     descriptor.ai_exposed && descriptor.kind != Kind::E
@@ -100,7 +105,7 @@ fn tool(descriptor: Descriptor, input_schema: schemars::Schema) -> ToolDef {
         input_schema,
         kind: descriptor.kind,
         parallel_safe: descriptor.parallel_safe,
-        strict: descriptor.kind != Kind::Q,
+        strict: descriptor.kind != Kind::Q && descriptor.id != NOT_STRICT,
     }
 }
 
@@ -182,6 +187,8 @@ pub fn playbooks() -> Vec<Playbook> {
                 "query.getGlyph",
                 "query.features",
                 "features.setCode",
+                "features.editCode",
+                "shape.test",
                 "qa.run",
             ]),
             OPUS_FIRST,

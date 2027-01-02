@@ -45,6 +45,10 @@ error_codes! {
     InvalidOutline = "E_INVALID_OUTLINE",
     /// A field key or value is not accepted.
     InvalidField = "E_INVALID_FIELD",
+    /// The text to replace is not there.
+    TextNotFound = "E_TEXT_NOT_FOUND",
+    /// The text to replace is there more than once.
+    TextAmbiguous = "E_TEXT_AMBIGUOUS",
     /// Nested components go deeper than the limit.
     ComponentDepth = "E_COMPONENT_DEPTH",
     /// Components refer to each other in a cycle.
@@ -151,7 +155,7 @@ mod tests {
     fn every_code_exists_once() {
         let codes: HashSet<&str> = ErrorCode::ALL.iter().map(|c| c.as_str()).collect();
 
-        assert_eq!(ErrorCode::ALL.len(), 39);
+        assert_eq!(ErrorCode::ALL.len(), 41);
         assert_eq!(codes.len(), ErrorCode::ALL.len());
         assert!(codes.iter().all(|c| c.starts_with("E_")));
     }
@@ -173,6 +177,8 @@ mod tests {
                 "E_GLYPH_IN_USE",
                 "E_INVALID_OUTLINE",
                 "E_INVALID_FIELD",
+                "E_TEXT_NOT_FOUND",
+                "E_TEXT_AMBIGUOUS",
                 "E_COMPONENT_DEPTH",
                 "E_COMPONENT_CYCLE",
                 "E_STALE_BASE",

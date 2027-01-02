@@ -538,6 +538,21 @@ pub struct FeaturesSetCode {
     pub text: String,
 }
 
+/// `features.editCode`: replace one piece of the `features.fea` text of a source.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FeaturesEditCode {
+    /// The source; `null` means the default source.
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[specta(type = Option<SourceId>)]
+    pub source: Option<SourceId>,
+    /// The exact text to replace, which must occur once. Empty: add `replace` at the end, on a
+    /// new line.
+    pub find: String,
+    /// The text to put there; empty deletes what was found.
+    pub replace: String,
+}
+
 /// `export.build`: build fonts from the document as it is now, saved or not, and write them
 /// with a build report.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
@@ -628,6 +643,8 @@ catalog! {
         KerningSetGroup(KerningSetGroup) = "kerning.setGroup",
         /// `features.setCode`.
         FeaturesSetCode(FeaturesSetCode) = "features.setCode",
+        /// `features.editCode`.
+        FeaturesEditCode(FeaturesEditCode) = "features.editCode",
         /// `export.build`.
         ExportBuild(ExportBuild) = "export.build",
     }

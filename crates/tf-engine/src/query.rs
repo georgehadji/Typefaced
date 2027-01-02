@@ -24,7 +24,8 @@ use crate::map;
 /// Source lib key whose list orders the glyphs (`query.listGlyphs`).
 const GLYPH_ORDER_KEY: &str = "public.glyphOrder";
 
-/// The answer to any query but `query.diff`, which needs the [`Document`].
+/// The answer to any query but `query.diff`, which needs the [`Document`], and `shape.test`,
+/// which needs the compiler ([`crate::DocHandle::query`] answers both).
 pub fn run(state: &DocState, query: &Query) -> Result<QueryResponse, CommandError> {
     Ok(match query {
         Query::FontSummary(_) => QueryResponse::FontSummary(font_summary(state)),
@@ -33,6 +34,12 @@ pub fn run(state: &DocState, query: &Query) -> Result<QueryResponse, CommandErro
         Query::Kerning(p) => QueryResponse::Kerning(kerning(state, p)?),
         Query::Features(p) => QueryResponse::Features(features(state, p)?),
         Query::QaRun(p) => QueryResponse::Findings(qa_run(state, p)),
+        Query::ShapeTest(_) => {
+            return Err(CommandError::new(
+                ErrorCode::NotImplemented,
+                "shape.test needs a compiler; ask the document's handle",
+            ));
+        }
         Query::Diff(_) => {
             return Err(CommandError::new(
                 ErrorCode::InvalidField,
@@ -305,11 +312,18 @@ pub fn diff(doc: &Document, p: &QueryDiff) -> Result<ChangeSet, CommandError> {
     doc.diff(p.sandbox)
 }
 
-/// `query.features`: the source's `features.fea` text.
+/// `query.features`: the source's `features.fea` text, or the lines asked for.
 pub fn features(state: &DocState, p: &QueryFeatures) -> Result<Features, CommandError> {
     let (_, source) = map::source(&state.font, p.source)?;
+    let lines = source.features.split_inclusive('\n');
+    let first = p.first_line.unwrap_or(1).max(1);
+    let last = p.last_line.unwrap_or(u32::MAX);
     Ok(Features {
-        text: source.features.to_string(),
+        total_lines: map::count(lines.clone().count()),
+        text: lines
+            .skip(first as usize - 1)
+            .take((last as usize + 1).saturating_sub(first as usize))
+            .collect(),
     })
 }
 
@@ -607,7 +621,7 @@ mod tests {
     }
 
     #[test]
-    fn run_answers_every_query_but_the_diff() {
+    fn run_answers_every_query_but_the_diff_and_the_shaping() {
         let state = state();
         for &id in tf_commands::QueryId::ALL {
             let example = tf_commands::registry::query(id).example;
@@ -617,6 +631,8 @@ mod tests {
             let answer = run(&state, &query);
             if id == tf_commands::QueryId::Diff {
                 assert_eq!(answer.unwrap_err().code, ErrorCode::InvalidField);
+            } else if id == tf_commands::QueryId::ShapeTest {
+                assert_eq!(answer.unwrap_err().code, ErrorCode::NotImplemented);
             } else {
                 // On the wire it is the response itself.
                 let json = serde_json::to_value(answer.unwrap()).unwrap();
@@ -712,12 +728,42 @@ mod tests {
     fn features_returns_the_text_of_a_source() {
         let state = state();
         let text = |source| {
-            features(&state, &QueryFeatures { source })
-                .map(|f| f.text)
-                .map_err(|e| e.code)
+            let (first_line, last_line) = (None, None);
+            let p = QueryFeatures {
+                source,
+                first_line,
+                last_line,
+            };
+            features(&state, &p).map(|f| f.text).map_err(|e| e.code)
         };
         assert_eq!(text(None), Ok("languagesystem DFLT dflt;".into()));
         assert_eq!(text(Some(SourceId(1))), Ok(String::new()));
         assert_eq!(text(Some(SourceId(4))), Err(ErrorCode::SourceNotFound));
+    }
+
+    #[test]
+    fn features_returns_the_lines_asked_for_and_counts_them_all() {
+        let mut font = fixture::font();
+        fixture::edit_source(&mut font, 0, |s| s.features = Arc::from("a\n\nc\nd"));
+        let state = DocState::new(font, Revision(0));
+        let lines = |first_line, last_line| {
+            let p = QueryFeatures {
+                source: None,
+                first_line,
+                last_line,
+            };
+            let found = features(&state, &p).unwrap();
+            assert_eq!(found.total_lines, 4);
+            found.text
+        };
+        assert_eq!(lines(None, None), "a\n\nc\nd");
+        assert_eq!(lines(None, Some(2)), "a\n\n");
+        assert_eq!(lines(Some(2), Some(3)), "\nc\n");
+        assert_eq!(lines(Some(3), None), "c\nd");
+        assert_eq!(lines(Some(4), Some(u32::MAX)), "d");
+        // Nothing there: past the end, or the wrong way round.
+        assert_eq!(lines(Some(5), None), "");
+        assert_eq!(lines(Some(3), Some(2)), "");
+        assert_eq!(lines(Some(0), Some(0)), "");
     }
 }
