@@ -17,6 +17,8 @@ serde_json = "1"
 sha2 = "0.10.9"
 spdx = "0.13.5"
 toml = "1.1.6"
+# Unpacks the Windows build of ttfautohint; no encryption, no compression.
+sevenz-rust2 = { version = "=0.30.0", default-features = false }
 walkdir = "2.5.0"
 
 [lints]

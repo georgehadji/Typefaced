@@ -68,7 +68,8 @@ jobs:
         if: github.event_name == 'push'
         run: pnpm --filter @typefaced/desktop tauri build --debug --no-bundle
 
-  # UFO round trip (gate G1) on the downloaded corpus (gate G7). Builds only tf-io and xtask.
+  # UFO round trip (gate G1) on the downloaded corpus (gate G7), and the hinting test with the
+  # real ttfautohint. Builds only tf-io, tf-compile and xtask.
   corpus:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -87,6 +88,17 @@ jobs:
       - run: cargo xtask corpus fetch
       # Release build: the debug run of 77 UFOs is several times slower.
       - run: cargo test -p tf-io --release --locked -- --ignored --nocapture
+      # The Ubuntu package stands in for the Windows build of `cargo xtask tools fetch`.
+      - name: Install ttfautohint
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ttfautohint
+          dpkg-query -W ttfautohint
+          ttfautohint --version
+      - name: Hint the fixture with the real ttfautohint
+        run: cargo test -p tf-compile --test hint --locked -- --ignored --nocapture
+        env:
+          TTFAUTOHINT: /usr/bin/ttfautohint
 
   # License, Linux lint and coverage gates. They never build the desktop crate, so no WebKitGTK.
   gates:
