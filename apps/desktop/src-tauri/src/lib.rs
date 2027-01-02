@@ -137,6 +137,14 @@ mod acl_tests {
         )
     }
 
+    /// The command line finds the app's settings and logs without Tauri.
+    #[test]
+    fn the_command_line_uses_the_same_data_folder() {
+        let app = mock_builder().build(tauri::generate_context!()).unwrap();
+        let dirs = tf_platform::AppDirs::for_user().unwrap();
+        assert_eq!(dirs.data(), app.path().app_data_dir().unwrap());
+    }
+
     /// The real capabilities (`generate_context!`) grant the app commands to the `main`
     /// window only; any other window is refused before a command runs.
     #[test]

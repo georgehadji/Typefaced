@@ -1,0 +1,25 @@
+[package]
+name = "tf-platform"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "OS services: the per-user data folder, the AI settings with their kill switch, and the audit log (implementation plan §5.18)"
+
+[package.metadata.typefaced]
+layer = "adapter"
+
+[dependencies]
+# The crate and version Tauri finds the app's data folder with, so that both find the same one.
+dirs = "7"
+# Canonical paths without `\\?\`, for a settings file that a person can read and edit.
+dunce = "1"
+serde = { workspace = true }
+serde_json = { workspace = true }
+# The `AuditLog` port.
+tf-ports = { path = "../tf-ports" }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

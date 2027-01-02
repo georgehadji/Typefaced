@@ -7,7 +7,7 @@ back. Nothing in its public API returns the key. Up: [crates/CONTEXT.md](../CONT
 
 | File | What it does |
 |---|---|
-| `Cargo.toml` | Crate manifest: `keyring-core` (keychain API), `windows-native-keyring-store` on Windows only (no `search` feature), `reqwest` with the native TLS backend (default features off, so no rustls or aws-lc), `tokio` (`sync`, `macros`), `serde`, `serde_json`, `specta`, `thiserror`; more `tokio` features and `tf-commands` for the tests (every command and query must pass the body check as a tool) |
+| `Cargo.toml` | Crate manifest: `keyring-core` (keychain API), `windows-native-keyring-store` on Windows only (no `search` feature), `reqwest` with the native TLS backend (default features off, so no rustls or aws-lc), `tokio` (`sync`, `macros`), `serde`, `serde_json`, `specta`, `thiserror`, `tf-platform` (the file under the usage ledger); more `tokio` features and `tf-commands` for the tests (every command and query must pass the body check as a tool) |
 
 | Subfolder | Context |
 |---|---|

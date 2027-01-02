@@ -1,5 +1,5 @@
 # ADR-0009: AI orchestration in TypeScript on the official SDK; Rust egress proxy + keychain
-Status: Accepted · Date: 2026-09-29 · Amended: 2026-10-05 (OpenRouter) · Accepted: 2026-10-09
+Status: Accepted · Date: 2026-09-29 · Amended: 2026-10-05 (OpenRouter), 2027-01-01 (a tool's data), 2027-01-02 (switch and opt-in) · Accepted: 2026-10-09
 
 Source: [implementation plan](../implementation-plan.md) §1 (D3), §3.4, §5.10, §6.2, §6.10, §11.1, §13.1; [M0 plan](../../plans/typefaced-m0-foundations-and-spikes.md) deviation 9, Steps 9.1 and 9.2.
 
@@ -107,3 +107,15 @@ The check now knows where a value stands. Two members hold data of the client's 
 - `input` of a block of type `tool_use` directly in the `content` of an entry of `messages`.
 
 Everywhere else the old rule holds, also in places the check does not know: a new place for content is refused until someone allows it. Duplicate keys are refused everywhere, in these two members too. A test sends every command and query of the registry as a tool and as an earlier call.
+
+## Amendment (2027-01-02): the switch and the opt-in
+
+AI is off until the user turns it on (M3 Step 2.1). The settings are in `ai-settings.json` in the per-user data folder, which the app and the command line share:
+
+- **Two conditions.** `enabled` is the switch for everything, the in-app agent and every MCP server. `projects` lists the projects AI is on for, by canonical path. Both must say yes. A project file cannot turn AI on.
+- **Doubt means off.** A missing file, one that cannot be opened, one that is not valid and one with an unknown name all mean off. A file that is not valid is never overwritten, so a slip in an edit by hand loses nothing.
+- **Nothing is cached.** Whoever runs AI asks before each call and about once a second while one runs, and each question reads the file. Another process can therefore stop a running one.
+- **Budgets** are in the same file: per task (without a value, the limit of the playbook) and per calendar month, $20 by default. Step 2.2 enforces them.
+- **What this is not.** The file is not protected from programs that run as the user: one of them could turn AI on. It guards against accidents and against the webview and MCP clients, which have no way to write it.
+
+The **audit log** (`ai-audit.jsonl`, same folder) gets one line per tool call, with its input and its result or error, cut at 64 KB each. It holds font data, never keys, and stays on this machine.

@@ -20,6 +20,8 @@ reqwest = { version = "0.13.5", default-features = false, features = ["native-tl
 serde = { workspace = true }
 serde_json = { workspace = true }
 specta = { workspace = true }
+# The JSON-lines file under the usage ledger.
+tf-platform = { path = "../tf-platform" }
 thiserror = { workspace = true }
 tokio = { version = "1.53.1", features = ["macros", "sync"] }
 

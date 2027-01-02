@@ -39,6 +39,7 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | Writing a `CFF ` table from cubic outlines | `crates/tf-cff/src/lib.rs` |
 | Tauri command registration | `apps/desktop/src-tauri/src/lib.rs` |
 | AI egress: API key storage, request policy, streaming proxy | `crates/tf-ai-host/src/` → `apps/desktop/src-tauri/src/ai.rs` |
+| Whether AI may run (kill switch, projects, budgets); the audit log | `crates/tf-platform/src/ai_settings.rs`, `audit.rs`; the port in `crates/tf-ports/src/audit.rs` |
 | AI client in the webview (SDK, custom fetch, tools) | `packages/ai/src/` |
 | Running a command on a document; undo, redo, transactions | `crates/tf-engine/src/document.rs` → `reduce/mod.rs` (dispatch) → `reduce/<family>.rs` |
 | The document actor: threads, snapshots, events; the command journal and its replay | `crates/tf-engine/src/engine.rs` → `journal.rs`; the port in `crates/tf-ports/src/lib.rs`; the file store in `crates/tf-io/src/journal.rs` |
@@ -131,6 +132,8 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `crates/tf-ops/` | [CONTEXT.md](crates/tf-ops/CONTEXT.md) | Export preparation crate (domain layer): decompose, remove overlaps, round, contour direction |
 | `crates/tf-ops/src/` | [CONTEXT.md](crates/tf-ops/src/CONTEXT.md) | The operations, one file each |
 | `crates/tf-ops/tests/` | [CONTEXT.md](crates/tf-ops/tests/CONTEXT.md) | The operations with the real boolean engine |
+| `crates/tf-platform/` | [CONTEXT.md](crates/tf-platform/CONTEXT.md) | OS services crate (adapter layer): data folder, AI settings, audit log |
+| `crates/tf-platform/src/` | [CONTEXT.md](crates/tf-platform/src/CONTEXT.md) | Data folder, AI settings and kill switch, audit log, JSON-lines file |
 | `crates/tf-ports/` | [CONTEXT.md](crates/tf-ports/CONTEXT.md) | Ports crate (application layer): `JournalStore`, `FontRepository`, `FontCompiler` |
 | `crates/tf-ports/src/` | [CONTEXT.md](crates/tf-ports/src/CONTEXT.md) | The port traits |
 | `crates/tf-qa/` | [CONTEXT.md](crates/tf-qa/CONTEXT.md) | Export checks crate (application layer): `qa.run` |
@@ -531,8 +534,19 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   └── test_fonts.rs
 │   │   ├── tests/engine.rs
 │   │   └── Cargo.toml
+│   ├── tf-platform/
+│   │   ├── src/
+│   │   │   ├── ai_settings.rs
+│   │   │   ├── app_dirs.rs
+│   │   │   ├── audit.rs
+│   │   │   ├── json_lines.rs
+│   │   │   ├── lib.rs
+│   │   │   ├── lock.rs
+│   │   │   └── test_folder.rs
+│   │   └── Cargo.toml
 │   ├── tf-ports/
 │   │   ├── src/
+│   │   │   ├── audit.rs
 │   │   │   ├── compiler.rs
 │   │   │   ├── lib.rs
 │   │   │   ├── output.rs

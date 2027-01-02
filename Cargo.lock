@@ -4450,6 +4450,7 @@ dependencies = [
  "serde_json",
  "specta",
  "tf-commands",
+ "tf-platform",
  "thiserror 2.0.21",
  "tokio",
  "windows-native-keyring-store",
@@ -4627,6 +4628,18 @@ dependencies = [
  "tf-boolean",
  "tf-geometry",
  "tf-model",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "tf-platform"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "dunce",
+ "serde",
+ "serde_json",
+ "tf-ports",
  "thiserror 2.0.21",
 ]
 
@@ -5084,6 +5097,7 @@ dependencies = [
  "tauri-specta",
  "tf-ai-host",
  "tf-commands",
+ "tf-platform",
 ]
 
 [[package]]

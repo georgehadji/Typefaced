@@ -7,13 +7,11 @@ use tauri::{AppHandle, Manager, Runtime, State};
 use tf_ai_host::{
     CredentialVault, EgressHost, EgressPolicy, ProxyEvent, ProxyRequest, UsageLedger,
 };
-
-/// The usage ledger's file name in the app-data folder.
-const LEDGER_FILE: &str = "ai-usage.jsonl";
+use tf_platform::AppDirs;
 
 /// The egress host for the app: production policy and keychain entry, ledger in app data.
 pub fn host<R: Runtime>(app: &AppHandle<R>) -> Result<EgressHost, Box<dyn std::error::Error>> {
-    let ledger = UsageLedger::new(app.path().app_data_dir()?.join(LEDGER_FILE));
+    let ledger = UsageLedger::new(AppDirs::at(app.path().app_data_dir()?).ai_usage());
     Ok(EgressHost::new(
         EgressPolicy::openrouter(),
         CredentialVault::production()?,
