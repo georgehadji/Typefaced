@@ -11,5 +11,6 @@ memory: no I/O here. Up: [crates/CONTEXT.md](../CONTEXT.md).
 
 | Subfolder | Context |
 |---|---|
+| `benches/` | [CONTEXT.md](benches/CONTEXT.md): the export budget |
 | `src/` | [CONTEXT.md](src/CONTEXT.md): request, plan, pipeline, file names, report, progress, errors |
 | `tests/` | [CONTEXT.md](tests/CONTEXT.md): the pipeline with recording fakes, and with the real adapters |

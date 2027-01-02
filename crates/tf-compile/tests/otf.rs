@@ -306,7 +306,6 @@ fn check_tables(font: &Converted) -> Res<()> {
 fn check_advances(font: &Converted) -> Res<()> {
     let (ttf, otf) = (FontRef::new(&font.ttf)?, FontRef::new(&font.otf)?);
     let (ttf_hmtx, otf_hmtx) = (ttf.hmtx()?, otf.hmtx()?);
-    assert_eq!(ttf_hmtx.h_metrics().len(), otf_hmtx.h_metrics().len());
     for gid in 0..u32::from(ttf.maxp()?.num_glyphs()) {
         let gid = GlyphId::new(gid);
         assert_eq!(ttf_hmtx.advance(gid), otf_hmtx.advance(gid), "{gid}");
@@ -579,6 +578,31 @@ fn more_long_metrics_than_glyphs_is_rejected() {
 
     assert!(matches!(err, CompileError::Transplant(_)), "{err}");
     assert!(err.to_string().contains("numberOfHMetrics"), "{err}");
+}
+
+/// The OpenType recommendations do not let a CFF font leave out repeated advances.
+#[test]
+fn every_glyph_has_a_full_metric() {
+    use write_fonts::from_obj::ToOwnedTable;
+    let ttf = FontRef::new(&fixture().ttf).unwrap();
+    let glyphs = usize::from(ttf.maxp().unwrap().num_glyphs());
+    let mut hmtx: write_fonts::tables::hmtx::Hmtx = ttf.hmtx().unwrap().to_owned_table();
+    let advance = hmtx.h_metrics[0].advance;
+    hmtx.h_metrics.truncate(1);
+    hmtx.left_side_bearings = vec![0; glyphs - 1];
+    let mut hhea: write_fonts::tables::hhea::Hhea = ttf.hhea().unwrap().to_owned_table();
+    hhea.number_of_h_metrics = 1;
+    let mut builder = FontBuilder::new();
+    builder.add_table(&hmtx).unwrap();
+    builder.add_table(&hhea).unwrap();
+    builder.copy_missing_tables(ttf);
+
+    let otf = ttf_to_otf(&builder.build(), &fixture().outlines).unwrap();
+
+    let otf = FontRef::new(&otf).unwrap();
+    let hmtx = otf.hmtx().unwrap();
+    assert_eq!(hmtx.h_metrics().len(), glyphs);
+    assert!(hmtx.h_metrics().iter().all(|m| m.advance() == advance));
 }
 
 #[test]

@@ -100,6 +100,52 @@ jobs:
         env:
           TTFAUTOHINT: /usr/bin/ttfautohint
 
+  # Builds the corpus families as the app does, and checks every font with OTS, `ttx` and
+  # fontspector, and the export budget (M2 gates G6 and G9).
+  build-corpus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      FONTSPECTOR: fontspector-1.9.3-x86_64-unknown-linux-gnu.tar.gz
+      FONTSPECTOR_SHA256: 4e2c04c91ed9961786e038dca51ce793ab730596255807eeb13e8fa55ac3ca52
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tests/corpus/.cache
+          key: corpus-${{ hashFiles('tests/corpus/manifest.toml') }}
+      - run: cargo xtask corpus fetch
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install the pinned Python tools
+        run: |
+          pip install --require-hashes --only-binary=:all: -r tests/ci/requirements.txt
+      - name: Install fontspector (its release, checked against the pinned digest)
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$FONTSPECTOR" \
+            "https://github.com/fonttools/fontspector/releases/download/fontspector-v1.9.3/$FONTSPECTOR"
+          echo "$FONTSPECTOR_SHA256  $RUNNER_TEMP/$FONTSPECTOR" | sha256sum --check
+          mkdir "$RUNNER_TEMP/fontspector"
+          tar -xzf "$RUNNER_TEMP/$FONTSPECTOR" -C "$RUNNER_TEMP/fontspector"
+          program=$(find "$RUNNER_TEMP/fontspector" -type f -name fontspector)
+          "$program" --version
+          echo "FONTSPECTOR_PROGRAM=$program" >> "$GITHUB_ENV"
+      # The bench profile, as the budget below: `release` without its long link.
+      - name: Build the corpus and check its outlines
+        run: cargo test -p tf-build --profile bench --locked --test corpus -- --include-ignored --nocapture
+      - name: Export budget
+        run: cargo bench -p tf-build --bench export --locked
+      - name: Tests of the font checker
+        run: python -B -m unittest discover tests/ci
+      - name: OTS, ttx and fontspector on every font
+        run: python -B tests/ci/check_fonts.py target/tmp/corpus-fonts --fontspector "$FONTSPECTOR_PROGRAM"
+
   # License, Linux lint and coverage gates. They never build the desktop crate, so no WebKitGTK.
   gates:
     runs-on: ubuntu-latest
