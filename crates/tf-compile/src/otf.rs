@@ -48,7 +48,7 @@ struct Bounds {
 /// except `glyf`, `loca`, `cvt `, `fpgm`, `prep`, `hdmx`, `LTSH`, `VDMX`, `gasp` and
 /// `DSIG`. It rewrites `maxp` (version 0.5), `post` (version 3.0, same metrics), the
 /// `head` bounding box, the `hmtx` left side bearings and the `hhea` extents from the
-/// cubic bounds. `OS/2` is kept as is: fontc derives none of its fields from glyph
+/// cubic bounds, and gives every glyph a full metric. `OS/2` is kept as is: fontc derives none of its fields from glyph
 /// bounds. The CFF Top DICT repeats names, weight and `post` values for programs that read
 /// only the CFF. The sfnt version becomes `OTTO`, and the checksums are recomputed.
 pub fn ttf_to_otf(ttf: &[u8], outlines: &SourceOutlines) -> Result<Vec<u8>, CompileError> {
@@ -89,9 +89,11 @@ pub fn ttf_to_otf(ttf: &[u8], outlines: &SourceOutlines) -> Result<Vec<u8>, Comp
     let mut builder = FontBuilder::new();
     builder.add_raw(Tag::new(b"CFF "), cff);
     builder.add_table(&head(&font, &bounds)?)?;
-    let hhea = hhea(&font, &glyphs, &bounds)?;
-    builder.add_table(&hmtx(&glyphs, &bounds, hhea.number_of_h_metrics))?;
-    builder.add_table(&hhea)?;
+    builder.add_table(&hmtx(&glyphs, &bounds))?;
+    builder.add_table(&Hhea {
+        number_of_h_metrics: num_glyphs,
+        ..hhea(&font, &glyphs, &bounds)?
+    })?;
     builder.add_table(&Maxp {
         num_glyphs: u16::try_from(glyphs.len()).map_err(|_| transplant("too many glyphs"))?,
         ..Maxp::default()
@@ -295,18 +297,17 @@ fn head(font: &FontRef, bounds: &[Option<Bounds>]) -> Result<Head, CompileError>
     Ok(head)
 }
 
-/// Left side bearing = the outline's `x_min` (0 without an outline). The advances and
-/// the split into long metrics and bare bearings stay as in the TTF.
-fn hmtx(glyphs: &[GlyphSource], bounds: &[Option<Bounds>], long_metrics: u16) -> hmtx::Hmtx {
+/// Left side bearing = the outline's `x_min` (0 without an outline). Every glyph has its
+/// advance: the OpenType recommendations do not let a CFF font leave out repeated ones.
+fn hmtx(glyphs: &[GlyphSource], bounds: &[Option<Bounds>]) -> hmtx::Hmtx {
     let lsb = |b: &Option<Bounds>| b.map_or(0, |b| b.x_min);
-    let (long, short) = bounds.split_at(usize::from(long_metrics).min(bounds.len()));
     hmtx::Hmtx::new(
         glyphs
             .iter()
-            .zip(long)
+            .zip(bounds)
             .map(|(g, b)| hmtx::LongMetric::new(g.advance, lsb(b)))
             .collect(),
-        short.iter().map(lsb).collect(),
+        Vec::new(),
     )
 }
 

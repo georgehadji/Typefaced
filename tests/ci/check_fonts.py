@@ -33,9 +33,11 @@ def dump(font: TTFont, **options) -> str:
 
 
 def table(font: TTFont, tag: str) -> list[str]:
-    """The XML lines of one table, without the checksum of the file: it covers the packing."""
+    """The XML lines of one table, without what depends on the packing: the checksum of the file
+    and the number of full metrics, which fontTools makes as small as it can."""
     lines = dump(font, tables=[tag]).split("\n")
-    return [line for line in lines if "<checkSumAdjustment" not in line]
+    packing = ("<checkSumAdjustment", "<numberOfHMetrics")
+    return [line for line in lines if not line.strip().startswith(packing)]
 
 
 def changes(before: TTFont, after: TTFont) -> list[str]:
@@ -105,7 +107,7 @@ def unexplained(report: dict, exceptions: list[dict], used: set[int]) -> list[st
 
 
 def run_fontspector(program: str, fonts: list[Path]) -> dict:
-    """The report on the fonts of one folder; they are checked as one family."""
+    """The report on the fonts of one family."""
     with tempfile.TemporaryDirectory() as folder:
         report = Path(folder) / "report.json"
         command = [program, "--profile", "opentype", "--skip-network", "--quiet"]
@@ -137,14 +139,14 @@ def main() -> int:
     if arguments.fontspector:
         exceptions = tomllib.loads(EXCEPTIONS.read_text(encoding="utf-8")).get("exception", [])
         used: set[int] = set()
-        for folder in sorted({path.parent for path in fonts}):
-            family = [p for p in fonts if p.parent == folder and p.suffix != ".woff2"]
-            if not family:
-                continue
+        # The TTF and the OTF of a style have the same names, so each format is its own family.
+        families = sorted({(p.parent, p.suffix) for p in fonts if p.suffix != ".woff2"})
+        for folder, suffix in families:
+            family = [p for p in fonts if (p.parent, p.suffix) == (folder, suffix)]
             report = run_fontspector(arguments.fontspector, family)
-            print(f"fontspector: {folder.name}, {len(family)} fonts: {report['summary']}")
+            print(f"fontspector: {folder.name}, {len(family)} {suffix}: {report['summary']}")
             if not report["results"]:
-                problems.append(f"{folder}: fontspector checked nothing")
+                problems.append(f"{folder}: fontspector checked no {suffix}")
             problems += unexplained(report, exceptions, used)
         for number, exception in enumerate(exceptions):
             if number not in used:
