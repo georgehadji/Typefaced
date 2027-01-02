@@ -15,6 +15,7 @@ thiserror = { workspace = true }
 tf-model = { path = "../tf-model" }
 
 [dev-dependencies]
+tf-io = { path = "../tf-io" }
 proptest = { workspace = true }
 tf-model = { path = "../tf-model", features = ["testing"] }
 

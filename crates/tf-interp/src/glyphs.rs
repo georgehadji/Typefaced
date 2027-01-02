@@ -1,12 +1,9 @@
 //! Glyph data at a location: points, metrics, anchors and component transforms.
 
-use std::collections::BTreeMap;
-
 use tf_model::{Dimension, Font, GlyphId, GlyphLayer, Point, Transform};
 
-use crate::axes::normalise;
-use crate::compat::{layers_of, master_layers, mismatches, start};
-use crate::model::VariationModel;
+use crate::compat::{layers_of, mismatches, start};
+use crate::masters::{Masters, sum};
 use crate::{InterpError, Mismatch};
 
 /// Every glyph of the default master at `location`, in glyph table order, unrounded. A
@@ -23,74 +20,37 @@ pub fn instance_glyphs(
     location: &[Dimension],
 ) -> Result<Vec<(GlyphId, GlyphLayer)>, InterpError> {
     let designspace = font.designspace().ok_or(InterpError::NoDesignspace)?;
-    let locations = designspace
-        .masters
-        .iter()
-        .map(|master| normalise(designspace, &master.location))
-        .collect::<Result<Vec<_>, _>>()?;
-    let default = locations
-        .iter()
-        .position(|l| l.iter().all(|v| *v == 0.0))
-        .ok_or(InterpError::NoDefaultMaster)?;
-    let mut weights = Weights {
-        locations,
-        target: normalise(designspace, location)?,
-        known: BTreeMap::new(),
-    };
-    let masters = master_layers(font);
+    glyphs_at(font, &mut Masters::new(font, designspace, location)?)
+}
 
+/// [`instance_glyphs`] at the target of `masters`.
+pub(crate) fn glyphs_at(
+    font: &Font,
+    masters: &mut Masters,
+) -> Result<Vec<(GlyphId, GlyphLayer)>, InterpError> {
     let mut glyphs = Vec::new();
     for (id, glyph) in font.glyphs().iter() {
-        let layers = layers_of(&glyph.layers, &masters);
-        let Some((_, base)) = layers.iter().find(|(master, _)| *master == default) else {
+        let layers = layers_of(&glyph.layers, &masters.layers);
+        let Some((_, base)) = layers.iter().find(|(master, _)| *master == masters.default) else {
             continue;
         };
         let found = mismatches(id, &glyph.name, &layers);
         if let Some(blocker) = found.into_iter().find(|m| m.reason != Mismatch::Anchors) {
             return Err(blocker.into());
         }
-        glyphs.push((id, interpolate(base, &layers, &mut weights)?));
+        glyphs.push((id, interpolate(base, &layers, masters)?));
     }
     Ok(glyphs)
-}
-
-/// The weight of each master at the target. Most glyphs are in the same masters, so the
-/// weights are kept per set of masters.
-struct Weights {
-    locations: Vec<Vec<f64>>,
-    target: Vec<f64>,
-    known: BTreeMap<Vec<usize>, Vec<f64>>,
-}
-
-impl Weights {
-    /// Pairs the value of each master with its weight, without the masters that do not count.
-    fn pair<T: Copy>(&mut self, values: &[(usize, T)]) -> Result<Vec<(f64, T)>, InterpError> {
-        let masters: Vec<usize> = values.iter().map(|(master, _)| *master).collect();
-        if !self.known.contains_key(&masters) {
-            let at: Vec<&[f64]> = masters.iter().map(|m| &*self.locations[*m]).collect();
-            let weights = VariationModel::new(&at)?.weights(&self.target);
-            self.known.insert(masters.clone(), weights);
-        }
-        let weights = self.known[&masters].iter().zip(values);
-        Ok(weights
-            .filter(|(weight, _)| **weight != 0.0)
-            .map(|(weight, (_, value))| (*weight, *value))
-            .collect())
-    }
-}
-
-fn sum<T: Copy>(values: &[(f64, T)], number: impl Fn(T) -> f64) -> f64 {
-    values.iter().map(|(w, value)| w * number(*value)).sum()
 }
 
 /// `base`, the default master's layer, with its numbers interpolated over `layers`.
 fn interpolate(
     base: &GlyphLayer,
     layers: &[(usize, &GlyphLayer)],
-    weights: &mut Weights,
+    masters: &mut Masters,
 ) -> Result<GlyphLayer, InterpError> {
     let mut out = base.clone();
-    let weighted = weights.pair(layers)?;
+    let weighted = masters.weigh(layers)?;
     out.width = sum(&weighted, |l| l.width);
     out.height = sum(&weighted, |l| l.height);
     for (c, contour) in out.contours.iter_mut().enumerate() {
@@ -129,7 +89,7 @@ fn interpolate(
             .iter()
             .filter_map(|(master, l)| Some((*master, same(l, nth)?)))
             .collect();
-        let weighted = weights.pair(&found)?;
+        let weighted = masters.weigh(&found)?;
         anchor.x = sum(&weighted, |(x, _)| x);
         anchor.y = sum(&weighted, |(_, y)| y);
     }

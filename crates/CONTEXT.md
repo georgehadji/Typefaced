@@ -18,7 +18,7 @@ pure: no I/O, no async runtime, no Tauri. Dependencies point inward only
 | `tf-engine/` | application | [CONTEXT.md](tf-engine/CONTEXT.md): document engine, pure reducers, undo/redo history, transactions, sandboxes, the document actor and its command journal |
 | `tf-ops/` | domain | [CONTEXT.md](tf-ops/CONTEXT.md): pure operations that prepare a font for export (decompose, remove overlaps, round, contour direction) |
 | `tf-ports/` | application | [CONTEXT.md](tf-ports/CONTEXT.md): the ports adapters implement (`JournalStore`, `FontRepository`) |
-| `tf-interp/` | domain | [CONTEXT.md](tf-interp/CONTEXT.md): instances of a designspace, the OpenType variation model over glyph data, and the compatibility check of masters |
+| `tf-interp/` | domain | [CONTEXT.md](tf-interp/CONTEXT.md): instances of a designspace as static fonts through the OpenType variation model, and the compatibility check of masters |
 | `tf-geometry/` | domain | [CONTEXT.md](tf-geometry/CONTEXT.md): geometry kernel on packed outlines (hit testing, point edits) |
 | `tf-wasm/` | driver | [CONTEXT.md](tf-wasm/CONTEXT.md): WebAssembly facade over `tf-geometry` for the UI |
 
