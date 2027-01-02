@@ -1,6 +1,6 @@
 # Blueprint: Typefaced M3 — AI platform (headless)
 
-**Status: NOT STARTED.** Every gate is answered (2027-01-02): G1–G11 take their proposed defaults.
+**Status: IN PROGRESS.** Every gate is answered (2027-01-02): G1–G11 take the defaults below (G5 as changed after the review).
 
 **Objective.** Carry out milestone M3 of [docs/implementation-plan.md](../docs/implementation-plan.md) §14. When M3 is done:
 - the command catalog gives the same tools to the in-app agent and to MCP clients;
@@ -933,4 +933,4 @@ cargo xtask coverage
 | 2027-01-02 | Plan created on branch `m3/00-blueprint` | `/ecc:blueprint` for milestone M3, asked for by the user after the M2 exit review | — |
 | 2027-01-02 | Gates G1–G11 answered: the proposed default of each | The user took the defaults | User |
 | 2027-01-02 | Revised after an adversarial review (PASS WITH FIXES: 3 critical, 8 high, 9 medium, 4 low; all fixed). Steps 2, 8 and 11 split. Requests need a grant made in Rust, so the webview cannot name the project or the task. `max_tokens` falls to 16,000, or the default budget would refuse the first request on Opus. Accepting is a library function, so the evals can use it. Steps 4 and 9 got their missing dependencies. A fixture without ligatures replaces Inria Sans, which has them. A running MCP server notices an accepted proposal. Accepting in the app asks natively. | Review | — |
-| 2027-01-02 | **G5 changed:** no `export.build` for agents in M3, in the app either. The engine refuses a build in a sandbox, and a build of the document would leave out the agent's changes. | Review | Waits for the user |
+| 2027-01-02 | **G5 changed:** no `export.build` for agents in M3, in the app either. The engine refuses a build in a sandbox, and a build of the document would leave out the agent's changes. | Review | User |
