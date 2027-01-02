@@ -426,6 +426,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   │   ├── outline.rs
 │   │   │   │   ├── parts.rs
 │   │   │   │   └── structure.rs
+│   │   │   ├── agent.rs
 │   │   │   ├── build.rs
 │   │   │   ├── ctx.rs
 │   │   │   ├── document.rs
@@ -434,6 +435,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── history.rs
 │   │   │   ├── journal.rs
 │   │   │   ├── lib.rs
+│   │   │   ├── line_diff.rs
 │   │   │   ├── map.rs
 │   │   │   ├── patch.rs
 │   │   │   ├── query.rs

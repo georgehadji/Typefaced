@@ -5,6 +5,7 @@
 //! and writes its command journal through the [`JournalStore`](tf_ports::JournalStore)
 //! port; the crate itself does no file or network I/O.
 //!
+//! - [`agent`]: [`AgentSession`], an agent's tool calls in a sandbox, and its proposal;
 //! - [`ctx`]: the execution context of a command ([`ExecCtx`]: origin, transaction,
 //!   sandbox, base revision, time);
 //! - [`document`]: [`Document`], [`DocState`] and the outcome of a command;
@@ -18,8 +19,10 @@
 //! - [`patch`]: the [`Patch`](tf_commands::Patch) for the UI replica, built from what a
 //!   change touched;
 //! - `sandbox`: the three-way merge of a sandbox and its DTO mapping;
+//! - `line_diff`: the changed lines of a text, for a proposal;
 //! - `map`: DTO ↔ model conversions and model errors → stable error codes.
 
+pub mod agent;
 mod build;
 pub mod ctx;
 pub mod document;
@@ -27,6 +30,7 @@ pub mod engine;
 mod files;
 pub mod history;
 pub mod journal;
+mod line_diff;
 mod map;
 pub mod patch;
 pub mod query;
@@ -36,6 +40,7 @@ pub mod reduce;
 mod sandbox;
 mod shape;
 
+pub use agent::AgentSession;
 pub use build::{BuildJob, BuildService};
 pub use ctx::{ExecCtx, Origin, Revision, TxnId};
 pub use document::{DocState, Document, Outcome};

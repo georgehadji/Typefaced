@@ -12,7 +12,7 @@ Up: [tf-commands/CONTEXT.md](../CONTEXT.md).
 | `error.rs` | `CommandError` and `ErrorCode`: every stable `E_*` code |
 | `packed.rs` | `PackedOutline` and the binary codecs of packed outlines and `glyph.movePoints`: little-endian, validated, never panic; the shared point-flag check (also `Point::validate`), the open bit only on a line point that starts a contour |
 | `patch.rs` | `Patch`, what the engine sends the UI replica: moved points (`glyph.movePoints` layout), whole layer outlines, JSON `PatchOp`s (glyph, layer, font data, designspace); its binary codec. `FontEntity` names one item of a source's font data |
-| `sandbox.rs` | Sandbox DTOs: `Entity` (fork glyph, new glyph by name, font data, designspace), the `ChangeSet` of `query.diff`, the `ChangeSelection` a merge takes and its `MergeReport` (conflicts with their reasons, merged new glyphs with their IDs) |
+| `sandbox.rs` | Sandbox DTOs: `Entity` (fork glyph, new glyph by name, font data, designspace), the `ChangeSet` of `query.diff`, the `ChangeSelection` a merge takes and its `MergeReport` (conflicts with their reasons, merged new glyphs with their IDs), and an agent's `Proposal` (changes, changed lines of feature code, commands) |
 | `tools.rs` | The tools of an agent: one `ToolDef` per AI-exposed entry except `export.build` (`glyph.create` is `glyph_create`), `call_from` (a tool call to a `Command` or `Query`, with errors a model can act on), the `Playbook` table (tools, models, `max_tokens`, cost limit). Holds the contract test against Claude's limits for strict tools |
 
 | Subfolder | Context |

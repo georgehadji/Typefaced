@@ -203,6 +203,15 @@ impl Document {
     /// later rollback then shows as a change of the document when the sandbox merges).
     /// Cheap: the branch shares the state. Its history is its own, with the default cap.
     pub fn fork(&mut self, label: &str) -> Result<SandboxId, CommandError> {
+        self.fork_with_history_cap(label, DEFAULT_CAP)
+    }
+
+    /// [`fork`](Self::fork) with at most `cap` undo steps in the sandbox.
+    pub(crate) fn fork_with_history_cap(
+        &mut self,
+        label: &str,
+        cap: usize,
+    ) -> Result<SandboxId, CommandError> {
         let id = SandboxId(self.next_sandbox);
         if self.sandboxes.contains_key(&id) {
             return Err(CommandError::new(
@@ -214,7 +223,7 @@ impl Document {
         let sandbox = Sandbox {
             label: label.to_owned(),
             base: Arc::clone(&self.state),
-            branch: Self::at(Arc::clone(&self.state), DEFAULT_CAP),
+            branch: Self::at(Arc::clone(&self.state), cap),
         };
         self.sandboxes.insert(id, sandbox);
         Ok(id)

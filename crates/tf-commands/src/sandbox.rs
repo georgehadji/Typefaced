@@ -9,7 +9,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::command::{GlyphId, LayerId, SourceId};
+use crate::command::{Command, GlyphId, LayerId, SourceId};
 use crate::error::ErrorCode;
 use crate::patch::FontEntity;
 
@@ -137,6 +137,52 @@ pub struct MergeReport {
     pub conflicts: Vec<Conflict>,
     /// The new glyphs that were merged, in creation order.
     pub created: Vec<CreatedGlyph>,
+}
+
+/// One line that a text lost or got. Lines count from 1.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum DiffLine {
+    /// It was in the old text.
+    Removed {
+        /// Its number in the old text.
+        line: u32,
+        /// The line, without its end.
+        text: String,
+    },
+    /// It is in the new text.
+    Added {
+        /// Its number in the new text.
+        line: u32,
+        /// The line, without its end.
+        text: String,
+    },
+}
+
+/// How a proposal changes the feature code of one source.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FeatureChange {
+    /// The source.
+    pub source: SourceId,
+    /// The changed lines, in reading order.
+    pub lines: Vec<DiffLine>,
+}
+
+/// What an agent wants to change, for the user to review. Nothing of it is in the document.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Proposal {
+    /// What the agent says it did. Its own words: the changes below are what counts.
+    pub summary: String,
+    /// The changed entities, deletions first.
+    pub changes: Vec<EntityChange>,
+    /// The feature code among the changes, line by line.
+    pub features: Vec<FeatureChange>,
+    /// The commands that made the changes, in order.
+    pub commands: Vec<Command>,
+    /// The document's revision that the changes started from.
+    pub base: u32,
 }
 
 #[cfg(test)]
