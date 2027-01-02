@@ -17,6 +17,9 @@ pub struct CompileRequest {
     /// Another folder that includes may read from. Set it only to a folder the user picked: a
     /// downloaded font must not choose what it reads.
     pub shared_features: Option<PathBuf>,
+    /// For a font made from one master of a designspace: the `filename` of that master. The
+    /// includes of its feature code are found from there, and `source` is the designspace.
+    pub master: Option<String>,
 }
 
 /// Compiles fonts. Calls block and use several threads; they keep nothing between calls.

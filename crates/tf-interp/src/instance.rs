@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use tf_model::{
-    Designspace, Dimension, Font, FontInfo, Glyph, GlyphLayer, Instance, Kerning, Name, Source,
+    Designspace, Dimension, Font, FontInfo, Glyph, GlyphLayer, Instance, Kerning, LayerId,
+    ModelError, Name, Source, SourceId,
 };
 
 use crate::InterpError;
@@ -54,22 +55,52 @@ pub fn instance(font: &Font, instance: &Instance) -> Result<Font, InterpError> {
     let info = font_info(&base.font_info, &infos, designspace, instance, &mut masters)?;
     source.font_info = Arc::new(info);
     source.kerning = kerning(&kernings, &base.groups, &mut masters)?;
-    if let Some(skip) = designspace.lib.get(SKIP_EXPORT) {
-        Arc::make_mut(&mut source.lib).insert(SKIP_EXPORT.into(), skip.clone());
-    }
 
     let exists = |name: &Name| glyphs.iter().any(|(glyph, _)| glyph == name);
     let swaps = Swaps::new(designspace, &masters.target, exists)?;
     swaps.glyphs(&mut glyphs);
     swaps.kerning(&mut source.kerning, &mut source.groups);
 
-    let mut out = Font::new(id, source)?;
+    let glyphs = glyphs
+        .into_iter()
+        .map(|(name, data)| (name, Arc::new(data)));
+    Ok(static_font(designspace, id, source, layer, glyphs)?)
+}
+
+/// The source `id` as a font of its own: its default layer, no designspace, and glyphs with new
+/// IDs in the order of `font`. Nothing is interpolated, so the masters need not match.
+pub fn master(font: &Font, id: SourceId) -> Result<Font, InterpError> {
+    let source = font.source(id).ok_or(ModelError::SourceNotFound(id))?;
+    let mut source = (**source).clone();
+    source.layers.truncate(1);
+    let layer = source.layers.first().ok_or(ModelError::NoLayers(id))?.id;
+    let glyphs = font
+        .glyphs()
+        .iter()
+        .filter_map(|(_, glyph)| Some((glyph.name.clone(), Arc::clone(glyph.layers.get(&layer)?))));
+    let none = Designspace::default();
+    let designspace = font.designspace().map_or(&none, |d| d);
+    Ok(static_font(designspace, id, source, layer, glyphs)?)
+}
+
+/// A font of one source with one layer. It leaves out the glyphs that `designspace` does.
+fn static_font(
+    designspace: &Designspace,
+    id: SourceId,
+    mut source: Source,
+    layer: LayerId,
+    glyphs: impl Iterator<Item = (Name, Arc<GlyphLayer>)>,
+) -> Result<Font, ModelError> {
+    if let Some(skip) = designspace.lib.get(SKIP_EXPORT) {
+        Arc::make_mut(&mut source.lib).insert(SKIP_EXPORT.into(), skip.clone());
+    }
+    let mut font = Font::new(id, source)?;
     for (name, data) in glyphs {
         let mut glyph = Glyph::new(name);
-        glyph.layers.insert(layer, Arc::new(data));
-        out.insert_glyph(Arc::new(glyph))?;
+        glyph.layers.insert(layer, data);
+        font.insert_glyph(Arc::new(glyph))?;
     }
-    Ok(out)
+    Ok(font)
 }
 
 /// Whether the designspace and the location and rules of `instance` allow [`instance`](fn@instance)

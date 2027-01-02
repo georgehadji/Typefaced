@@ -53,6 +53,7 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | Geometry kernel (hit testing, point edits) | `crates/tf-geometry/src/lib.rs` → `crates/tf-wasm/src/lib.rs` → `packages/geometry-wasm` |
 | Instances of a designspace, master compatibility | `crates/tf-interp/src/instance.rs` (a static font) → `glyphs.rs`, `kerning.rs`, `info.rs`, `rules.rs` → `model.rs` (master weights); `compat.rs` (what stops a glyph) |
 | Checks before an export (`qa.run`) | `crates/tf-qa/src/lib.rs` (`CHECKS`) → `glyphs.rs`, `names.rs`, `designspace.rs`; rules shared with `tf-compile`: `export/` |
+| Export pipeline (profiles, stages, cancel) | `crates/tf-build/src/build.rs` and `plan.rs`; the tools behind it are the ports in `crates/tf-ports/src/` |
 | UI code | `apps/desktop/src/` |
 | Repository gates (layering, licenses, coverage, corpus) | `xtask/src/` |
 | Test fonts | `tests/fixtures/` (committed), `tests/corpus/` (downloaded) |
@@ -83,6 +84,9 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `crates/tf-boolean/src/` | [CONTEXT.md](crates/tf-boolean/src/CONTEXT.md) | The linesweeper adapter and debris filter |
 | `crates/tf-boolean/tests/` | [CONTEXT.md](crates/tf-boolean/tests/CONTEXT.md) | Regression corpus, thin-feature, debris and property tests |
 | `crates/tf-boolean/tests/common/` | [CONTEXT.md](crates/tf-boolean/tests/common/CONTEXT.md) | Case set and scanline oracle |
+| `crates/tf-build/` | [CONTEXT.md](crates/tf-build/CONTEXT.md) | Export pipeline crate (application layer) |
+| `crates/tf-build/src/` | [CONTEXT.md](crates/tf-build/src/CONTEXT.md) | Request, plan, pipeline, progress, errors |
+| `crates/tf-build/tests/` | [CONTEXT.md](crates/tf-build/tests/CONTEXT.md) | The pipeline with recording fakes |
 | `crates/tf-cff/` | [CONTEXT.md](crates/tf-cff/CONTEXT.md) | CFF writer crate (domain layer): cubic outlines to a `CFF ` table |
 | `crates/tf-cff/src/` | [CONTEXT.md](crates/tf-cff/src/CONTEXT.md) | Builder, charstring encoder, byte encodings |
 | `crates/tf-cff/tests/` | [CONTEXT.md](crates/tf-cff/tests/CONTEXT.md) | Tables built and read back with read-fonts and skrifa |
@@ -288,6 +292,15 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── properties.proptest-regressions
 │   │   │   ├── properties.rs
 │   │   │   └── regression.rs
+│   │   └── Cargo.toml
+│   ├── tf-build/
+│   │   ├── src/
+│   │   │   ├── build.rs
+│   │   │   ├── error.rs
+│   │   │   ├── lib.rs
+│   │   │   ├── plan.rs
+│   │   │   └── progress.rs
+│   │   ├── tests/build.rs
 │   │   └── Cargo.toml
 │   ├── tf-cff/
 │   │   ├── src/

@@ -74,6 +74,37 @@ fn an_instance_is_a_static_font_with_the_default_masters_data() {
 }
 
 #[test]
+fn a_master_is_a_static_font_with_its_own_data_and_glyphs() {
+    let mut font = font(
+        &[&[0.0], &[100.0]],
+        &[
+            ("only regular", vec![Some(glyph(1.0)), None]),
+            ("A", vec![Some(glyph(0.0)), Some(glyph(100.0))]),
+        ],
+    );
+    edit_source(&mut font, 1, |bold| {
+        bold.features = "# bold".into();
+        let background = SourceLayer::new(LayerId(7), name("background"));
+        bold.layers.push(background);
+    });
+    let skip = LibValue::Array(vec![LibValue::String("A".into())]);
+    edit_designspace(&mut font, |d| {
+        d.lib.insert("public.skipExportGlyphs".into(), skip.clone());
+    });
+    let made = tf_interp::master(&font, SourceId(1)).unwrap();
+    assert!(made.designspace().is_none());
+    let source = only_source(&made);
+    assert_eq!(&*source.features, "# bold");
+    assert_eq!(source.layers.len(), 1);
+    assert_eq!(source.lib["public.skipExportGlyphs"], skip);
+    let glyphs: Vec<_> = made.glyphs().iter().collect();
+    assert_eq!(glyphs.len(), 1);
+    assert_eq!(*glyphs[0].1.layers[&made.default_layer()], glyph(100.0));
+
+    assert!(tf_interp::master(&font, SourceId(9)).is_err());
+}
+
+#[test]
 fn kerning_interpolates_over_every_pair_of_every_master() {
     let mut font = font(&[&[0.0], &[100.0]], &[]);
     edit_source(&mut font, 0, |regular| {

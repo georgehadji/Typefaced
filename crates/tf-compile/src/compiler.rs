@@ -117,7 +117,10 @@ fn checked(font: &Font, request: &CompileRequest, folder: &Path) -> Result<Font,
     let document = request.source.as_deref().unwrap_or(&unsaved);
     let home = document.parent().unwrap_or(Path::new(""));
     let ufo = |id: SourceId| match font.designspace() {
-        None => document.to_path_buf(),
+        None => match &request.master {
+            Some(filename) => home.join(filename),
+            None => document.to_path_buf(),
+        },
         Some(designspace) => {
             let master = designspace.masters.iter().find(|m| m.source == id);
             home.join(master.map_or("", |m| &m.filename))

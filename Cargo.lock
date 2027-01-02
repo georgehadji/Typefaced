@@ -4467,6 +4467,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "tf-build"
+version = "0.1.0"
+dependencies = [
+ "kurbo",
+ "tf-boolean",
+ "tf-commands",
+ "tf-geometry",
+ "tf-interp",
+ "tf-model",
+ "tf-ops",
+ "tf-ports",
+ "tf-qa",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "tf-cff"
 version = "0.1.0"
 dependencies = [
