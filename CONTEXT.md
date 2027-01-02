@@ -581,7 +581,8 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   └── template.md
 │   ├── milestones/
 │   │   ├── m0-exit.md
-│   │   └── m1-exit.md
+│   │   ├── m1-exit.md
+│   │   └── m2-exit.md
 │   ├── spikes/
 │   │   ├── spike-1-fontc.md
 │   │   ├── spike-2-cff.md
