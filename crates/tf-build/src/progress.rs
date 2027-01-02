@@ -82,3 +82,35 @@ impl<E: BooleanEngine> BooleanEngine for Cancellable<'_, E> {
         self.unless_cancelled(|engine| engine.difference(a, b))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kurbo::{Rect, Shape};
+    use tf_boolean::Linesweeper;
+
+    #[test]
+    fn the_engine_works_until_the_cancel_and_then_refuses_every_operation() {
+        let cancel = CancelFlag::default();
+        let engine = Cancellable {
+            engine: &Linesweeper,
+            cancel: &cancel,
+        };
+        let a = Rect::new(0.0, 0.0, 100.0, 100.0).to_path(0.1);
+        let b = Rect::new(50.0, 0.0, 150.0, 100.0).to_path(0.1);
+        let run = || {
+            [
+                engine.remove_overlap(&a),
+                engine.union(&a, &b),
+                engine.intersection(&a, &b),
+                engine.difference(&a, &b),
+            ]
+        };
+
+        let areas = run().map(|path| path.unwrap().area().round());
+        assert_eq!(areas, [10_000.0, 15_000.0, 5_000.0, 5_000.0]);
+
+        cancel.cancel();
+        assert!(run().iter().all(Result::is_err));
+    }
+}
