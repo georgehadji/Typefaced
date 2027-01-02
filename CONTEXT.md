@@ -159,6 +159,7 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `spikes/spike-collections/benches/` | [CONTEXT.md](spikes/spike-collections/benches/CONTEXT.md) | Timing and memory benchmarks |
 | `tests/` | [CONTEXT.md](tests/CONTEXT.md) | Shared test data |
 | `tests/ci/` | [CONTEXT.md](tests/ci/CONTEXT.md) | Checks of built fonts with OTS, `ttx` and fontspector |
+| `tests/differential/` | [CONTEXT.md](tests/differential/CONTEXT.md) | Compares our fonts with fontmake's |
 | `tests/corpus/` | [CONTEXT.md](tests/corpus/CONTEXT.md) | Pinned, downloaded font corpus |
 | `tests/fixtures/` | [CONTEXT.md](tests/fixtures/CONTEXT.md) | Small committed fonts; also covers `min.ufo/` |
 | `vendor/` | [CONTEXT.md](vendor/CONTEXT.md) | Changed copies of third-party crates, outside the workspace |
@@ -648,6 +649,13 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   ├── .gitignore
 │   │   ├── SOURCES.md
 │   │   └── manifest.toml
+│   ├── differential/
+│   │   ├── build_reference.py
+│   │   ├── compare_tables.py
+│   │   ├── known-differences.toml
+│   │   ├── requirements.in
+│   │   ├── requirements.txt
+│   │   └── test_compare_tables.py
 │   └── fixtures/min.ufo/
 │       ├── glyphs/
 │       │   ├── A_.glif
@@ -694,6 +702,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   ├── corpus.rs
 │   │   ├── coverage.rs
 │   │   ├── deps.rs
+│   │   ├── differential.rs
 │   │   ├── licenses.rs
 │   │   ├── main.rs
 │   │   └── tools.rs
