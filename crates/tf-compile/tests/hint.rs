@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used)]
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use skrifa::raw::{FontRef, TableProvider, types::Tag};
@@ -20,8 +21,11 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// Compiled once: the font stores when it was made, so two compiles can differ.
 fn ttf() -> Vec<u8> {
-    compile_to_ttf(&fixture("min.ufo")).unwrap()
+    static TTF: OnceLock<Vec<u8>> = OnceLock::new();
+    TTF.get_or_init(|| compile_to_ttf(&fixture("min.ufo")).unwrap())
+        .clone()
 }
 
 fn fake() -> Ttfautohint {
