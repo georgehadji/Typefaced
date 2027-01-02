@@ -1,15 +1,20 @@
 //! [`Build`]: runs a validated plan.
 
+use std::collections::HashMap;
+use std::time::Duration;
+
 use tf_commands::command::GlyphId;
 use tf_commands::query::{ExportProfile, Finding, Severity};
 use tf_geometry::BooleanEngine;
 use tf_model::{Font, Name};
 use tf_ops::{ComponentPolicy, Direction, OpError};
-use tf_ports::{CompileRequest, FontCompiler, Hinter, Woff2Codec};
+use tf_ports::{CompileRequest, FontCompiler, Hinter, OutputSink, PortError, Woff2Codec};
 
+use crate::names::file_stem;
 use crate::plan::styles;
 use crate::progress::Cancellable;
-use crate::{BuildError, CancelFlag, ExportPlan, Progress, Stage, Validated};
+use crate::report::{Hinting, REPORT_FILE, Timer};
+use crate::{BuildError, BuildReport, CancelFlag, ExportPlan, Output, Progress, Stage, Validated};
 
 /// The tools of a build.
 pub struct Build<'a, E> {
@@ -19,37 +24,17 @@ pub struct Build<'a, E> {
     /// Runs only when the request asks for hinting.
     pub hinter: &'a dyn Hinter,
     pub woff2: &'a dyn Woff2Codec,
-}
-
-/// What a build made.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Built {
-    /// Style by style, in the order of the designspace.
-    pub outputs: Vec<Output>,
-    /// Warnings and notes of the preflight.
-    pub findings: Vec<Finding>,
-}
-
-/// One font file.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Output {
-    /// Family and style name.
-    pub style: String,
-    pub format: Format,
-    pub bytes: Vec<u8>,
-}
-
-/// The format of a font file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Format {
-    Ttf,
-    Otf,
-    Woff2,
+    /// Gets the fonts and the report.
+    pub sink: &'a dyn OutputSink,
+    /// The time since any fixed moment, for the timings in the report.
+    pub clock: &'a dyn Fn() -> Duration,
 }
 
 /// The fonts of one style, ready to compile.
 struct Prepared {
     style: String,
+    /// The file name without its extension.
+    stem: String,
     request: CompileRequest,
     ttf: Font,
     /// The font for the OTF, which has no components.
@@ -57,14 +42,16 @@ struct Prepared {
 }
 
 impl<E: BooleanEngine> Build<'_, E> {
-    /// Makes every font of `plan`, or none. Blocks until it is done; `cancel` stops it, and
-    /// `progress` hears of every stage before it starts.
+    /// Makes every font of `plan`, then writes them, and the report last. Nothing is written when
+    /// any font cannot be made; a write that fails leaves the files before it and no report.
+    /// Blocks until it is done; `cancel` stops it until the first write, and `progress` hears of
+    /// every stage before it starts.
     pub fn run(
         &self,
         plan: ExportPlan<Validated>,
         cancel: &CancelFlag,
         progress: &mut dyn FnMut(Progress),
-    ) -> Result<Built, BuildError> {
+    ) -> Result<BuildReport, BuildError> {
         let ExportPlan {
             font,
             request,
@@ -74,7 +61,10 @@ impl<E: BooleanEngine> Build<'_, E> {
         let profile = request.profile;
         let styles = styles(&font, profile);
         let total = styles.len();
+        self.sink.check(REPORT_FILE, request.overwrite)?;
+        let mut timer = Timer::new(self.clock);
         let mut start = |stage, done| {
+            timer.start(stage);
             progress(Progress { stage, done, total });
             match cancel.is_cancelled() {
                 true => Err(BuildError::Cancelled),
@@ -84,14 +74,28 @@ impl<E: BooleanEngine> Build<'_, E> {
 
         let mut ready = Vec::with_capacity(total);
         let mut problems = Vec::new();
+        let mut taken = HashMap::new();
         for (done, style) in styles.iter().enumerate() {
             start(Stage::Instance, done)?;
             let made = style.font(&font)?;
             let name = style_name(&made);
-            let request = CompileRequest {
+            let from = CompileRequest {
                 master: master_file(&font, &made),
                 ..request.compile.clone()
             };
+            let Some(stem) = file_stem(&made, profile) else {
+                problems.push(no_file_name(&name));
+                continue;
+            };
+            // Windows and macOS do not tell `a.ttf` from `A.ttf`.
+            if let Some(other) = taken.insert(stem.to_lowercase(), name.clone()) {
+                problems.push(same_file_name(&other, &name, &stem));
+                continue;
+            }
+            for extension in extensions(profile) {
+                let file = format!("{stem}.{extension}");
+                self.sink.check(&file, request.overwrite)?;
+            }
             start(Stage::Prepare, done)?;
             // Overlaps in a variable font stay: without them its masters would not match, and
             // directions can only be set once they are gone.
@@ -109,7 +113,8 @@ impl<E: BooleanEngine> Build<'_, E> {
             match fonts {
                 Ok((ttf, otf)) => ready.push(Prepared {
                     style: name,
-                    request,
+                    stem,
+                    request: from,
                     ttf,
                     otf,
                 }),
@@ -121,20 +126,18 @@ impl<E: BooleanEngine> Build<'_, E> {
             return Err(BuildError::Preflight(problems));
         }
 
-        let mut outputs = Vec::new();
+        let mut files = Vec::new();
         for (done, font) in ready.into_iter().enumerate() {
             let Prepared {
                 style,
+                stem,
                 request: from,
                 ttf,
                 otf,
             } = font;
-            let mut output = |format, bytes| {
-                outputs.push(Output {
-                    style: style.clone(),
-                    format,
-                    bytes,
-                });
+            let mut output = |extension, bytes: Vec<u8>| {
+                let name = format!("{stem}.{extension}");
+                files.push((Output::new(&name, &style, &bytes), bytes));
             };
             start(Stage::Compile, done)?;
             let mut ttf = self.compiler.compile_ttf(&ttf, &from)?;
@@ -146,21 +149,37 @@ impl<E: BooleanEngine> Build<'_, E> {
                 start(Stage::Pack, done)?;
                 let woff2 = self.woff2.encode(&ttf)?;
                 if profile == ExportProfile::Variable {
-                    output(Format::Ttf, ttf);
+                    output(TTF, ttf);
                 }
-                output(Format::Woff2, woff2);
+                output(WOFF2, woff2);
                 continue;
             }
-            output(Format::Ttf, ttf);
+            output(TTF, ttf);
             if let Some(otf) = otf {
                 start(Stage::Compile, done)?;
-                output(Format::Otf, self.compiler.compile_otf(&otf, &from)?);
+                output(OTF, self.compiler.compile_otf(&otf, &from)?);
             }
         }
-        if cancel.is_cancelled() {
-            return Err(BuildError::Cancelled);
+
+        start(Stage::Write, 0)?;
+        for (output, bytes) in &files {
+            self.sink.write(&output.name, bytes, request.overwrite)?;
         }
-        Ok(Built { outputs, findings })
+        let hinting = request.hint.as_ref();
+        let report = BuildReport {
+            revision: request.revision,
+            profile,
+            hinting: hinting.map(|options| Hinting::new(self.hinter.version(), options)),
+            shared_features: request.compile.shared_features.is_some(),
+            compiler: self.compiler.version(),
+            findings,
+            outputs: files.into_iter().map(|(output, _)| output).collect(),
+            timings: timer.finish(),
+        };
+        let json = serde_json::to_vec_pretty(&report)
+            .map_err(|e| PortError::new("E_SAVE_FAILED", format!("{REPORT_FILE}: {e}")))?;
+        self.sink.write(REPORT_FILE, &json, request.overwrite)?;
+        Ok(report)
     }
 
     /// The outlines of a static font as the compiler wants them (`tf-ops`: both flavours in the
@@ -173,6 +192,19 @@ impl<E: BooleanEngine> Build<'_, E> {
         let font = tf_ops::remove_overlaps(font, &engine)?.font;
         let font = tf_ops::round(&font)?.font;
         Ok(tf_ops::set_direction(&font, Direction::PostScript)?.font)
+    }
+}
+
+const TTF: &str = "ttf";
+const OTF: &str = "otf";
+const WOFF2: &str = "woff2";
+
+/// What a profile writes for each style.
+fn extensions(profile: ExportProfile) -> &'static [&'static str] {
+    match profile {
+        ExportProfile::Desktop => &[TTF, OTF],
+        ExportProfile::Web => &[WOFF2],
+        ExportProfile::Variable => &[TTF, WOFF2],
     }
 }
 
@@ -192,6 +224,28 @@ fn master_file(document: &Font, made: &Font) -> Option<String> {
     let masters = &document.designspace()?.masters;
     let master = masters.iter().find(|m| m.source == made.default_source())?;
     Some(master.filename.clone())
+}
+
+fn no_file_name(style: &str) -> Finding {
+    blocking(format!(
+        "the style {style:?} has no name for its file. Set a family name or a PostScript name with ASCII letters."
+    ))
+}
+
+fn same_file_name(a: &str, b: &str, stem: &str) -> Finding {
+    blocking(format!(
+        "the styles {a:?} and {b:?} would both be written as {stem:?}. Give them different style names or PostScript names."
+    ))
+}
+
+fn blocking(message: String) -> Finding {
+    Finding {
+        check: "fileNames".into(),
+        severity: Severity::Blocking,
+        glyph: None,
+        message,
+        fix: None,
+    }
 }
 
 /// A problem of the outlines that only the preparation finds, as a finding about a glyph.

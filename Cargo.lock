@@ -4471,15 +4471,23 @@ name = "tf-build"
 version = "0.1.0"
 dependencies = [
  "kurbo",
+ "serde",
+ "serde_json",
+ "sha2",
+ "skrifa",
+ "tempfile",
  "tf-boolean",
  "tf-commands",
+ "tf-compile",
  "tf-geometry",
  "tf-interp",
+ "tf-io",
  "tf-model",
  "tf-ops",
  "tf-ports",
  "tf-qa",
  "thiserror 2.0.21",
+ "woofwoof",
 ]
 
 [[package]]

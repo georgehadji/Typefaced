@@ -22,6 +22,7 @@
 //!   above take no lock.
 //! - [`FileJournal`] keeps a document's command journal in a file (the `JournalStore` port
 //!   of `tf-ports`, M1 Step 8).
+//! - [`FolderSink`] writes the files of an export (the `OutputSink` port, M2 Step 7.2).
 //! - Errors are [`IoError`]s with stable codes ([`IoError::code`]).
 //!
 //! Round-trip contract (gate G1, ADR-0005 amendment): for every UFO norad loads, the files
@@ -41,6 +42,7 @@ mod names;
 mod package;
 mod repository;
 mod scratch;
+mod sink;
 mod ufo;
 
 pub use designspace::{DesignspaceSession, MAX_SOURCES, load_designspace, save_designspace};
@@ -57,4 +59,5 @@ pub use package::{
 };
 pub use repository::Repository;
 pub use scratch::write_scratch;
+pub use sink::FolderSink;
 pub use ufo::{UfoSession, load_ufo, save_ufo};
