@@ -47,7 +47,7 @@ After that, M3 (AI platform) can start; with a second contributor M3 may already
 | 5.1 | `tf-interp`: variation model, glyph instancing, compatibility | 1 | strongest | 1.5 d | DONE (#46) |
 | 5.2 | `tf-interp`: kerning, font info, rules, names; corpus check | 5.1 | strongest | 1 d | DONE (#48) |
 | 6 | `tf-ops`: decompose, remove overlaps, round, direction | — | default | 1.5 d | DONE (#47) |
-| 7.1 | `tf-build`: plan, profiles and stages | 3, 4, 5.2, 6, 8 | strongest | 1.5 d | TODO |
+| 7.1 | `tf-build`: plan, profiles and stages | 3, 4, 5.2, 6, 8 | strongest | 1.5 d | DONE (#54) |
 | 7.2 | `tf-build`: output sink, build report, real-adapter test | 7.1 | strongest | 1.5 d | TODO |
 | 8 | WOFF2 and the ttfautohint sidecar | — | default | 1.5 d | DONE (#52) |
 | 9 | `tf-cff`: Top DICT FontInfo and operator merging | — | strongest | 1 d | DONE (#50) |
