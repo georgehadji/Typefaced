@@ -83,6 +83,12 @@ error_codes! {
     PackageInvalid = "E_PACKAGE_INVALID",
     /// Saving failed; the files on disk are unchanged.
     SaveFailed = "E_SAVE_FAILED",
+    /// A program the app runs is not where the settings say.
+    ToolMissing = "E_TOOL_MISSING",
+    /// Hinting a font failed.
+    HintingFailed = "E_HINTING_FAILED",
+    /// Packing a font as WOFF2 failed.
+    Woff2Failed = "E_WOFF2_FAILED",
     /// Another input/output error.
     Io = "E_IO",
     /// The font has problems that must be fixed before it can be compiled.
@@ -172,6 +178,9 @@ mod tests {
                 "E_UFO_MALFORMED",
                 "E_PACKAGE_INVALID",
                 "E_SAVE_FAILED",
+                "E_TOOL_MISSING",
+                "E_HINTING_FAILED",
+                "E_WOFF2_FAILED",
                 "E_IO",
                 "E_PREFLIGHT_FAILED",
                 "E_COMPILE_FAILED",

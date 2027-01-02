@@ -11,5 +11,8 @@ Thumbs.db
 .claude/worktrees/
 *.tsbuildinfo
 
+# Programs from `cargo xtask tools fetch`
+/.tools/
+
 # Vitest coverage reports
 coverage/

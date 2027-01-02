@@ -97,7 +97,8 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `crates/tf-compile/src/` | [CONTEXT.md](crates/tf-compile/src/CONTEXT.md) | Compile functions, port adapter, OTF transplant, source outline reader, error type |
 | `crates/tf-compile/src/preflight/` | [CONTEXT.md](crates/tf-compile/src/preflight/CONTEXT.md) | Checks before a compile: the files, the rules of `tf-qa`, includes |
 | `crates/tf-compile/examples/` | [CONTEXT.md](crates/tf-compile/examples/CONTEXT.md) | Timing programs for Spikes 1 and 2 |
-| `crates/tf-compile/tests/` | [CONTEXT.md](crates/tf-compile/tests/CONTEXT.md) | Fixture, port, preflight, corpus, designspace 5 and OTF tests |
+| `crates/tf-compile/tests/` | [CONTEXT.md](crates/tf-compile/tests/CONTEXT.md) | Fixture, port, preflight, corpus, designspace 5, OTF, WOFF2 and hinting tests |
+| `crates/tf-compile/tests/bin/` | [CONTEXT.md](crates/tf-compile/tests/bin/CONTEXT.md) | The stand-in for ttfautohint |
 | `crates/tf-compile/tests/data/` | [CONTEXT.md](crates/tf-compile/tests/data/CONTEXT.md) | Input files for the tests |
 | `crates/tf-engine/` | [CONTEXT.md](crates/tf-engine/CONTEXT.md) | Document engine crate (application layer): reducers, history, transactions, sandboxes, the document actor and its journal |
 | `crates/tf-engine/benches/` | [CONTEXT.md](crates/tf-engine/benches/CONTEXT.md) | Commit gate and memory budgets |
@@ -133,7 +134,7 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `crates/tf-qa/tests/` | [CONTEXT.md](crates/tf-qa/tests/CONTEXT.md) | One font per check; corpus families |
 | `crates/tf-wasm/` | [CONTEXT.md](crates/tf-wasm/CONTEXT.md) | WebAssembly facade crate over `tf-geometry` (driver layer) |
 | `crates/tf-wasm/src/` | [CONTEXT.md](crates/tf-wasm/src/CONTEXT.md) | The exported WASM functions |
-| `docs/` | [CONTEXT.md](docs/CONTEXT.md) | Research, implementation plan |
+| `docs/` | [CONTEXT.md](docs/CONTEXT.md) | Research, implementation plan, third-party notices |
 | `docs/adr/` | [CONTEXT.md](docs/adr/CONTEXT.md) | Architecture decision records |
 | `docs/milestones/` | [CONTEXT.md](docs/milestones/CONTEXT.md) | Milestone exit reviews |
 | `docs/spikes/` | [CONTEXT.md](docs/spikes/CONTEXT.md) | Spike reports |
@@ -361,17 +362,24 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   │   ├── mod.rs
 │   │   │   │   └── project.rs
 │   │   │   ├── compiler.rs
+│   │   │   ├── hint.rs
 │   │   │   ├── lib.rs
 │   │   │   ├── otf.rs
-│   │   │   └── source.rs
+│   │   │   ├── source.rs
+│   │   │   └── woff2.rs
 │   │   ├── tests/
-│   │   │   ├── data/discrete-axis.designspace
+│   │   │   ├── bin/fake_hinter.rs
+│   │   │   ├── data/
+│   │   │   │   ├── discrete-axis.designspace
+│   │   │   │   └── two-masters.designspace
 │   │   │   ├── compile_fixture.rs
 │   │   │   ├── corpus.rs
 │   │   │   ├── designspace_v5.rs
+│   │   │   ├── hint.rs
 │   │   │   ├── otf.rs
 │   │   │   ├── port.rs
-│   │   │   └── preflight.rs
+│   │   │   ├── preflight.rs
+│   │   │   └── woff2.rs
 │   │   └── Cargo.toml
 │   ├── tf-engine/
 │   │   ├── benches/
@@ -496,6 +504,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   ├── src/
 │   │   │   ├── compiler.rs
 │   │   │   ├── lib.rs
+│   │   │   ├── packaging.rs
 │   │   │   └── repository.rs
 │   │   └── Cargo.toml
 │   ├── tf-qa/
@@ -552,7 +561,8 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   ├── spike-5-boolean.md
 │   │   └── spike-6-collections.md
 │   ├── implementation-plan.md
-│   └── research.md
+│   ├── research.md
+│   └── third-party-notices.md
 ├── packages/
 │   ├── ai/
 │   │   ├── src/
@@ -651,7 +661,8 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   ├── coverage.rs
 │   │   ├── deps.rs
 │   │   ├── licenses.rs
-│   │   └── main.rs
+│   │   ├── main.rs
+│   │   └── tools.rs
 │   └── Cargo.toml
 ├── .editorconfig
 ├── .gitattributes

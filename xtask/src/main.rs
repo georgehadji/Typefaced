@@ -5,6 +5,7 @@ mod corpus;
 mod coverage;
 mod deps;
 mod licenses;
+mod tools;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -12,7 +13,7 @@ use std::process::{Command, ExitCode};
 use cargo_metadata::{DependencyKind, Metadata, MetadataCommand};
 
 const USAGE: &str = "usage: cargo xtask <check-deps | licenses-npm | coverage | \
-     corpus fetch | corpus verify | context check | context update>";
+     corpus fetch | corpus verify | tools fetch | tools verify | context check | context update>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -22,6 +23,8 @@ fn main() -> ExitCode {
         ["coverage"] => run_coverage(),
         ["corpus", "fetch"] => corpus_fetch(),
         ["corpus", "verify"] => corpus_verify(),
+        ["tools", "fetch"] => tools_fetch(),
+        ["tools", "verify"] => tools_verify(),
         ["context", "check"] => context_check(),
         ["context", "update"] => context_update(),
         _ => Err(USAGE.into()),
@@ -339,15 +342,7 @@ fn fetch_entry(cache: &Path, entry: &corpus::Entry) -> Result<(), String> {
 /// Paths given to curl and tar are relative to `cache`, their working directory:
 /// GNU tar would read `C:\...` as a remote host.
 fn download_and_extract(cache: &Path, entry: &corpus::Entry, archive: &str) -> Result<(), String> {
-    let url = entry.archive_url();
-    let max = MAX_ARCHIVE_BYTES.to_string();
-    #[rustfmt::skip]
-    let curl = [
-        "-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
-        "--connect-timeout", "30", "--max-time", "1800", "--max-filesize", &max,
-        "-o", archive, &url,
-    ];
-    tool(cache, "curl", &curl)?;
+    download(cache, &entry.archive_url(), archive)?;
     // `--max-filesize` cannot stop a download without a Content-Length header in
     // older curl versions, so check the size before tar reads the file.
     let size = std::fs::metadata(cache.join(archive))
@@ -375,6 +370,70 @@ fn download_and_extract(cache: &Path, entry: &corpus::Entry, archive: &str) -> R
     tool(cache, "tar", &[&tar, &members[..]].concat())?;
     let actual = tree_digest(&cache.join(&staging))?;
     corpus::check_digest(entry, &actual)
+}
+
+fn tools_dir() -> PathBuf {
+    workspace_root().join(".tools")
+}
+
+fn check_tool(tool: &tools::Tool) -> Result<(), String> {
+    let path = tools_dir().join(tool.name).join(tool.program);
+    let program = std::fs::read(&path).map_err(|e| {
+        format!(
+            "cannot read {}: {e}; run `cargo xtask tools fetch`",
+            path.display()
+        )
+    })?;
+    tool.check(&program)
+}
+
+fn tools_verify() -> Result<(), String> {
+    let failures: Vec<String> = tools::TOOLS
+        .iter()
+        .filter_map(|tool| check_tool(tool).err())
+        .collect();
+    report(&failures)?;
+    println!("tools verify: ok");
+    Ok(())
+}
+
+fn tools_fetch() -> Result<(), String> {
+    let cache = tools_dir();
+    for tool in &tools::TOOLS {
+        if check_tool(tool).is_ok() {
+            println!("{}: up to date", tool.name);
+            continue;
+        }
+        let folder = cache.join(tool.name);
+        std::fs::create_dir_all(&folder)
+            .map_err(|e| format!("cannot create {}: {e}", folder.display()))?;
+        println!("{}: downloading {}", tool.name, tool.url);
+        let archive = format!("{}.7z", tool.name);
+        download(&cache, tool.url, &archive)?;
+        let bytes = std::fs::read(cache.join(&archive));
+        // A leftover archive does no harm: the next download replaces it.
+        let _ = std::fs::remove_file(cache.join(&archive));
+        let program = tool.unpack(&bytes.map_err(|e| format!("cannot read {archive}: {e}"))?)?;
+        let path = folder.join(tool.program);
+        std::fs::write(&path, program)
+            .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        println!("{}: fetched and verified", tool.name);
+    }
+    println!("tools fetch: ok");
+    Ok(())
+}
+
+/// Downloads `url` to the file `name` in `dir`. The path given to curl is relative to `dir`,
+/// its working directory.
+fn download(dir: &Path, url: &str, name: &str) -> Result<(), String> {
+    let max = MAX_ARCHIVE_BYTES.to_string();
+    #[rustfmt::skip]
+    let curl = [
+        "-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
+        "--connect-timeout", "30", "--max-time", "1800", "--max-filesize", &max,
+        "-o", name, url,
+    ];
+    tool(dir, "curl", &curl).map(drop)
 }
 
 /// Runs a tool in `dir` and returns its standard output.
