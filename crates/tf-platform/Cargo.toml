@@ -20,6 +20,18 @@ serde_json = { workspace = true }
 # The `AuditLog` port.
 tf-ports = { path = "../tf-ports" }
 thiserror = { workspace = true }
+# Overwrites a typed secret when it is dropped.
+zeroize = "1"
+
+[target.'cfg(windows)'.dependencies]
+# The credential dialog and the message box (M3 gate G9). The version Tauri uses.
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security_Credentials",
+    "Win32_System_Com",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [lints]
 workspace = true

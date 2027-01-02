@@ -28,9 +28,9 @@ fn app_info(app: tauri::AppHandle) -> AppInfo {
 pub fn specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new().commands(collect_commands![
         app_info,
-        ai::ai_set_key,
+        ai::ai_prompt_key,
         ai::ai_has_key,
-        ai::ai_delete_key,
+        ai::ai_forget_key,
         ai::ai_fetch,
         ai::ai_abort,
     ])
@@ -157,13 +157,11 @@ mod acl_tests {
         .unwrap();
         let ledger = UsageLedger::new(std::env::temp_dir().join("typefaced-acl-test.jsonl"));
         let host = EgressHost::new(EgressPolicy::openrouter(), vault, ledger).unwrap();
-        // `app_info` takes a Wry `AppHandle`, so the mock app registers only the `ai_*`
-        // commands; the ACL check runs before dispatch, so `app_info` is still checked.
+        // Commands that take a Wry `AppHandle` or window cannot be registered in the mock app;
+        // the ACL check runs before dispatch, so they are still checked.
         let app = mock_builder()
             .invoke_handler(tauri::generate_handler![
-                crate::ai::ai_set_key,
                 crate::ai::ai_has_key,
-                crate::ai::ai_delete_key,
                 crate::ai::ai_fetch,
                 crate::ai::ai_abort,
             ])
@@ -182,11 +180,17 @@ mod acl_tests {
             "{unregistered}"
         );
 
+        // The webview can neither hand over a key nor delete one without the native dialogs.
+        for gone in ["ai_set_key", "ai_delete_key"] {
+            let refused = invoke(&main, gone, json!({ "key": "x" })).unwrap_err();
+            assert!(refused.to_string().contains("not allowed"), "{refused}");
+        }
+
         for cmd in [
             "app_info",
-            "ai_set_key",
+            "ai_prompt_key",
             "ai_has_key",
-            "ai_delete_key",
+            "ai_forget_key",
             "ai_fetch",
             "ai_abort",
         ] {

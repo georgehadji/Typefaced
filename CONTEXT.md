@@ -22,7 +22,7 @@ and WOFF2.
   `cargo xtask check-deps` enforces this.
 
 **Stage:** milestone M0 (foundations and technical spikes). The app shows its name and
-version over typed IPC, its shell exposes the AI egress commands, and `packages/ai` runs the Anthropic SDK over them, against OpenRouter (only a dev-only spike page uses it). The status of each step is in the table at the top of
+version over typed IPC, its shell exposes the AI egress commands, and `packages/ai` runs the Anthropic SDK over them, against OpenRouter (no page uses it yet). The status of each step is in the table at the top of
 `plans/typefaced-m0-foundations-and-spikes.md`.
 
 ## Where to look for…
@@ -72,7 +72,6 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `apps/` | [CONTEXT.md](apps/CONTEXT.md) | Runnable applications |
 | `apps/desktop/` | [CONTEXT.md](apps/desktop/CONTEXT.md) | Desktop app package: Vite, TypeScript and Vitest config |
 | `apps/desktop/src/` | [CONTEXT.md](apps/desktop/src/CONTEXT.md) | React UI |
-| `apps/desktop/src/ai-spike/` | [CONTEXT.md](apps/desktop/src/ai-spike/CONTEXT.md) | Dev-only AI spike page |
 | `apps/desktop/src/bench/` | [CONTEXT.md](apps/desktop/src/bench/CONTEXT.md) | Dev-only IPC and WASM benchmark page |
 | `apps/desktop/src-tauri/` | [CONTEXT.md](apps/desktop/src-tauri/CONTEXT.md) | Tauri shell crate (driver layer); also covers `capabilities/` |
 | `apps/desktop/src-tauri/icons/` | [CONTEXT.md](apps/desktop/src-tauri/icons/CONTEXT.md) | App icons for the bundle |
@@ -132,8 +131,8 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `crates/tf-ops/` | [CONTEXT.md](crates/tf-ops/CONTEXT.md) | Export preparation crate (domain layer): decompose, remove overlaps, round, contour direction |
 | `crates/tf-ops/src/` | [CONTEXT.md](crates/tf-ops/src/CONTEXT.md) | The operations, one file each |
 | `crates/tf-ops/tests/` | [CONTEXT.md](crates/tf-ops/tests/CONTEXT.md) | The operations with the real boolean engine |
-| `crates/tf-platform/` | [CONTEXT.md](crates/tf-platform/CONTEXT.md) | OS services crate (adapter layer): data folder, AI settings, audit log |
-| `crates/tf-platform/src/` | [CONTEXT.md](crates/tf-platform/src/CONTEXT.md) | Data folder, AI settings and kill switch, audit log, JSON-lines file |
+| `crates/tf-platform/` | [CONTEXT.md](crates/tf-platform/CONTEXT.md) | OS services crate (adapter layer): data folder, AI settings, audit log, native dialogs |
+| `crates/tf-platform/src/` | [CONTEXT.md](crates/tf-platform/src/CONTEXT.md) | Data folder, AI settings and kill switch, audit log, JSON-lines file, native dialogs |
 | `crates/tf-ports/` | [CONTEXT.md](crates/tf-ports/CONTEXT.md) | Ports crate (application layer): `JournalStore`, `FontRepository`, `FontCompiler` |
 | `crates/tf-ports/src/` | [CONTEXT.md](crates/tf-ports/src/CONTEXT.md) | The port traits |
 | `crates/tf-qa/` | [CONTEXT.md](crates/tf-qa/CONTEXT.md) | Export checks crate (application layer): `qa.run` |
@@ -217,10 +216,6 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   └── pull_request_template.md
 ├── apps/desktop/
 │   ├── src/
-│   │   ├── ai-spike/
-│   │   │   ├── AiSpikePage.test.tsx
-│   │   │   ├── AiSpikePage.tsx
-│   │   │   └── ai-spike.css
 │   │   ├── bench/
 │   │   │   ├── BenchPage.test.tsx
 │   │   │   ├── BenchPage.tsx
@@ -542,6 +537,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── json_lines.rs
 │   │   │   ├── lib.rs
 │   │   │   ├── lock.rs
+│   │   │   ├── prompt.rs
 │   │   │   └── test_folder.rs
 │   │   └── Cargo.toml
 │   ├── tf-ports/

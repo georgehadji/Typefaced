@@ -10,4 +10,5 @@ Up: [tf-platform/CONTEXT.md](../CONTEXT.md).
 | `audit.rs` | `AuditFile`, the `AuditLog` adapter: one JSON line per tool call, texts over 64 KB cut with a mark |
 | `json_lines.rs` | `JsonLines`: appends one JSON value per line, one writer at a time across processes; also under `tf-ai-host`'s usage ledger |
 | `lock.rs` | `lock`: a file lock that gives up after a few seconds |
+| `prompt.rs` | `prompt_secret` (the Windows credential dialog) and `confirm` (an OK-or-cancel question), one at a time; `Secret`, which cannot be printed and is overwritten when dropped. Holds the only `unsafe` code of the product. Nothing tests the dialogs themselves, only what goes in and comes out |
 | `test_folder.rs` | `TestFolder`, a temp folder removed at the end of a test (tests only) |

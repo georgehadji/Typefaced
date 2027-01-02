@@ -4641,6 +4641,8 @@ dependencies = [
  "serde_json",
  "tf-ports",
  "thiserror 2.0.21",
+ "windows",
+ "zeroize",
 ]
 
 [[package]]

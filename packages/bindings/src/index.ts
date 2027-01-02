@@ -6,12 +6,19 @@ import { invoke as __TAURI_INVOKE, Channel } from "@tauri-apps/api/core";
 export const commands = {
 	/**  Returns the product name and version configured in `tauri.conf.json`. */
 	appInfo: () => __TAURI_INVOKE<AppInfo>("app_info"),
-	/**  Stores the OpenRouter API key in the OS keychain, replacing any earlier key. */
-	aiSetKey: (key: string) => typedError<null, string>(__TAURI_INVOKE("ai_set_key", { key })),
+	/**
+	 *  Asks for the OpenRouter API key in a native dialog and stores it in the OS keychain.
+	 *  Replacing an earlier key asks once more. The webview never sees it. Returns whether a key
+	 *  is stored now.
+	 */
+	aiPromptKey: () => typedError<boolean, string>(__TAURI_INVOKE("ai_prompt_key")),
 	/**  Whether an OpenRouter API key is stored. */
 	aiHasKey: () => typedError<boolean, string>(__TAURI_INVOKE("ai_has_key")),
-	/**  Deletes the stored OpenRouter API key, if any. */
-	aiDeleteKey: () => typedError<null, string>(__TAURI_INVOKE("ai_delete_key")),
+	/**
+	 *  Deletes the stored OpenRouter API key after a native question. Returns whether a key is
+	 *  stored now.
+	 */
+	aiForgetKey: () => typedError<boolean, string>(__TAURI_INVOKE("ai_forget_key")),
 	/**
 	 *  Forwards one request to OpenRouter with the stored key. `on_event` receives the
 	 *  response head first, then the body chunks, then an end, error or aborted marker. The

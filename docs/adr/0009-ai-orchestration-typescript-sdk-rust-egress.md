@@ -1,5 +1,5 @@
 # ADR-0009: AI orchestration in TypeScript on the official SDK; Rust egress proxy + keychain
-Status: Accepted · Date: 2026-09-29 · Amended: 2026-10-05 (OpenRouter), 2027-01-01 (a tool's data), 2027-01-02 (switch and opt-in) · Accepted: 2026-10-09
+Status: Accepted · Date: 2026-09-29 · Amended: 2026-10-05 (OpenRouter), 2027-01-01 (a tool's data), 2027-01-02 (switch and opt-in; native key prompt) · Accepted: 2026-10-09
 
 Source: [implementation plan](../implementation-plan.md) §1 (D3), §3.4, §5.10, §6.2, §6.10, §11.1, §13.1; [M0 plan](../../plans/typefaced-m0-foundations-and-spikes.md) deviation 9, Steps 9.1 and 9.2.
 
@@ -39,6 +39,8 @@ User decision: the project uses an **OpenRouter API key**, not a direct Anthropi
 
 ### Key entry: a deliberate exception (deviation 9)
 
+*Withdrawn on 2027-01-02: see the amendment on the native key prompt.*
+
 - §6.2 says the key never exists in the webview, so an XSS bug cannot leak it.
 - In M0 the user types the key into a password field in the webview. It crosses IPC once, to `ai_set_key`, to be stored.
 - The field is cleared right away. The key is never persisted, logged or readable back from JavaScript.
@@ -49,7 +51,7 @@ User decision: the project uses an **OpenRouter API key**, not a direct Anthropi
 
 Three risks remain after Steps 9.1 and 9.2. The user accepted the first two in the review of Step 9.1 and the third with the OpenRouter decision (2026-10-05).
 
-1. **Script in the webview can replace or delete the stored key without confirmation.** `ai_set_key` and `ai_delete_key` are callable from the main window, so an XSS bug could overwrite the key with another one (the user's requests would then run on someone else's account) or delete it. It cannot read the key, but a replaced key is also a data channel: the user's later prompts and font data would go to the other account, where its owner can read them in OpenRouter's activity logs. **Closed in M3** by the native OS credential prompt: key entry and deletion move out of the webview, and these two commands go away.
+1. **Script in the webview can replace or delete the stored key without confirmation.** `ai_set_key` and `ai_delete_key` are callable from the main window, so an XSS bug could overwrite the key with another one (the user's requests would then run on someone else's account) or delete it. It cannot read the key, but a replaced key is also a data channel: the user's later prompts and font data would go to the other account, where its owner can read them in OpenRouter's activity logs. **Closed on 2027-01-02, but for the clipboard** (M3 Step 7; amendment below): key entry and deletion moved out of the webview, and these two commands are gone.
 2. **The system proxy is honoured.** `tf-ai-host` uses the OS proxy settings, so a TLS-inspecting proxy whose root certificate the OS trusts (common on corporate networks) can see the key and the traffic. This is kept so that the app works on corporate networks, where such a proxy is often the only way out. The OS trust store is outside the app's control either way.
 3. **Prompts, including font data, go to whichever upstream provider OpenRouter selects.** OpenRouter routes each request to one of the providers that serve the model (and to a fallback model when the first fails), and those providers have their own retention and training policies. The control is the user's OpenRouter account privacy settings (for example "no providers that train on prompts", or zero data retention); the app sends no `provider` preferences in M0.
 
@@ -119,3 +121,14 @@ AI is off until the user turns it on (M3 Step 2.1). The settings are in `ai-sett
 - **What this is not.** The file is not protected from programs that run as the user: one of them could turn AI on. It guards against accidents and against the webview and MCP clients, which have no way to write it.
 
 The **audit log** (`ai-audit.jsonl`, same folder) gets one line per tool call, with its input and its result or error, cut at 64 KB each. It holds font data, never keys, and stays on this machine.
+
+## Amendment (2027-01-02): the native key prompt
+
+Risk 1 is closed but for one rest, named below, and deviation 9 is withdrawn (M3 Step 7). The key goes from a dialog of the system to the keychain inside Rust; the webview never holds it.
+
+- **Two commands replace the old two.** `ai_prompt_key` and `ai_forget_key` take no input and answer only whether a key is stored now. The first shows the Windows credential dialog, the second a question with "Cancel" chosen first; replacing a stored key asks such a question too. `ai_set_key` and `ai_delete_key` are gone, and a test checks that the main window may not call them.
+- **What script in the webview can still do:** open one of the two dialogs. It cannot fill it in or answer it. The texts are fixed in Rust, and only one dialog can be open at a time. It can open them again and again, which makes the app unusable but gains nothing that script in the page could not do otherwise.
+- **What remains of risk 1:** script could change the clipboard just before the user pastes the key, so that the user stores a key of someone else. This needs script in the webview at the very moment of key entry; before, it could replace the key at any time.
+- **In memory:** the system's answer, the text buffers and the key are overwritten once they have been used, also when the key is read back for a request. Copies that the dialog, the keychain library and the HTTP client make are outside our control.
+- **The system calls** are in one module of `tf-platform`, the only `unsafe` code of the product, with the reason it is sound at each call.
+- **Other systems** have no prompt yet and answer "not supported", like the keychain.
