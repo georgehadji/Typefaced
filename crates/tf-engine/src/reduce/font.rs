@@ -1,5 +1,6 @@
 //! Reducers of the font-data family (per source): `font.setInfo`, `font.setVerticalMetrics`,
-//! `kerning.setPairs`, `kerning.removePairs`, `kerning.setGroup`, `features.setCode`.
+//! `kerning.setPairs`, `kerning.removePairs`, `kerning.setGroup`, `features.setCode`,
+//! `features.editCode`.
 //! Each names a source; `null` means the default source.
 //!
 //! The checks follow what norad 0.19.2 refuses when it loads or saves a UFO, so a value
@@ -11,7 +12,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use tf_commands::command::{
-    self as dto, FeaturesSetCode, FontSetInfo, FontSetVerticalMetrics, InfoValue,
+    self as dto, FeaturesEditCode, FeaturesSetCode, FontSetInfo, FontSetVerticalMetrics, InfoValue,
     KerningRemovePairs, KerningSetGroup, KerningSetPairs, KerningSide,
 };
 use tf_commands::registry::{FONT_INFO_KEYS, InfoValueType};
@@ -31,6 +32,7 @@ pub(super) const IMPLEMENTED: &[tf_commands::CommandId] = &[
     tf_commands::CommandId::KerningRemovePairs,
     tf_commands::CommandId::KerningSetGroup,
     tf_commands::CommandId::FeaturesSetCode,
+    tf_commands::CommandId::FeaturesEditCode,
 ];
 
 /// Group name prefixes of the two kerning sides (UFO `groups.plist`).
@@ -441,14 +443,55 @@ pub(super) fn set_features(state: &DocState, p: &FeaturesSetCode) -> Result<Redu
     })
 }
 
+/// `features.editCode`: replaces the one place where `find` is, or adds `replace` after the last
+/// line when `find` is empty. Line ends compare as line feeds.
+pub(super) fn edit_features(
+    state: &DocState,
+    p: &FeaturesEditCode,
+) -> Result<Reduced, CommandError> {
+    let (_, source) = map::source(&state.font, p.source)?;
+    let code = &*source.features;
+    let find = tf_model::line_feeds(&p.find);
+    let mut text;
+    if find.is_empty() {
+        text = code.to_owned();
+        // After a comment without a line end the new code would be part of the comment.
+        if !(text.is_empty() || text.ends_with('\n') || p.replace.is_empty()) {
+            text.push('\n');
+        }
+        text.push_str(&p.replace);
+    } else {
+        let Some(at) = code.find(&*find) else {
+            return Err(CommandError::new(
+                ErrorCode::TextNotFound,
+                "the feature code does not hold the text to replace; query.features returns it as \
+                 it is now",
+            ));
+        };
+        // From the next character on, so that two places that overlap count as two.
+        let next = at + find.chars().next().map_or(0, char::len_utf8);
+        if code[next..].contains(&*find) {
+            return Err(CommandError::new(
+                ErrorCode::TextAmbiguous,
+                "the feature code holds the text to replace more than once; include more of the \
+                 text around the place you mean",
+            ));
+        }
+        text = [&code[..at], &p.replace, &code[at + find.len()..]].concat();
+    }
+    let source = p.source;
+    set_features(state, &FeaturesSetCode { source, text })
+}
+
 /// Generators of this family's commands for the history property tests.
 #[cfg(test)]
 pub(crate) mod testing {
     use proptest::strategy::BoxedStrategy;
     use tf_commands::Command;
     use tf_commands::command::{
-        FeaturesSetCode, FontSetInfo, FontSetVerticalMetrics, InfoField, InfoValue, KerningPair,
-        KerningPairKey, KerningRemovePairs, KerningSetGroup, KerningSetPairs, KerningSide,
+        FeaturesEditCode, FeaturesSetCode, FontSetInfo, FontSetVerticalMetrics, InfoField,
+        InfoValue, KerningPair, KerningPairKey, KerningRemovePairs, KerningSetGroup,
+        KerningSetPairs, KerningSide,
     };
     use tf_model::Font;
 
@@ -462,6 +505,7 @@ pub(crate) mod testing {
             remove_pair,
             set_group,
             set_features,
+            edit_features,
         ])
     }
 
@@ -546,6 +590,16 @@ pub(crate) mod testing {
         Command::FeaturesSetCode(FeaturesSetCode {
             source: None,
             text: format!("# {}", pick.value % 4),
+        })
+    }
+
+    /// Adds a line, or replaces the sign of a comment, which is not there or there often.
+    fn edit_features(_: &Font, pick: &Pick) -> Command {
+        let find = if pick.value % 2 == 0 { "" } else { "#" };
+        Command::FeaturesEditCode(FeaturesEditCode {
+            source: None,
+            find: find.into(),
+            replace: format!("# {}", pick.value % 3),
         })
     }
 }
@@ -1024,6 +1078,72 @@ mod tests {
             let p = FeaturesSetCode { source: None, text };
             assert_eq!(code(set_features(&state, &p)), ErrorCode::InvalidField);
         }
+    }
+
+    #[test]
+    fn an_edit_changes_only_the_text_it_names() {
+        let with = |text: &str| {
+            let p = FeaturesSetCode {
+                source: None,
+                text: text.into(),
+            };
+            set_features(&state(), &p).unwrap().state
+        };
+        let edit = |state: &DocState, find: &str, replace: &str| {
+            let p = FeaturesEditCode {
+                source: None,
+                find: find.into(),
+                replace: replace.into(),
+            };
+            edit_features(state, &p).map(|r| (source(&r, 0).features.to_string(), r.touched))
+        };
+        let touched = BTreeSet::from([Touched::Features(ModelSid(0))]);
+        let done = |text: &str| (text.to_owned(), touched.clone());
+        let state = with("# a\n# b\n# a\né");
+
+        assert_eq!(
+            edit(&state, "# b", "# c").unwrap(),
+            done("# a\n# c\n# a\né")
+        );
+        assert_eq!(edit(&state, "# b\r\n", "").unwrap(), done("# a\n# a\né"));
+        assert_eq!(
+            edit(&state, "é", "x\r\ny").unwrap(),
+            done("# a\n# b\n# a\nx\ny")
+        );
+        // The same text again: no change.
+        assert!(edit(&state, "# b", "# b").unwrap().1.is_empty());
+
+        let refused = |find| edit(&state, find, "x").unwrap_err().code;
+        assert_eq!(refused("# c"), ErrorCode::TextNotFound);
+        assert_eq!(refused("# a"), ErrorCode::TextAmbiguous);
+        // Two places that overlap.
+        let twice = edit(&with("aaa"), "aa", "b").unwrap_err();
+        assert_eq!(twice.code, ErrorCode::TextAmbiguous);
+        let control = edit(&state, "# b", "\u{1}").unwrap_err();
+        assert_eq!(control.code, ErrorCode::InvalidField);
+    }
+
+    #[test]
+    fn an_edit_that_finds_nothing_to_replace_adds_a_line() {
+        let add = |before: &str, text: &str| {
+            let p = FeaturesSetCode {
+                source: Some(Sid(1)),
+                text: before.into(),
+            };
+            let before = set_features(&state(), &p).unwrap().state;
+            let p = FeaturesEditCode {
+                source: Some(Sid(1)),
+                find: String::new(),
+                replace: text.into(),
+            };
+            source(&edit_features(&before, &p).unwrap(), 1)
+                .features
+                .to_string()
+        };
+        assert_eq!(add("", "# a"), "# a");
+        assert_eq!(add("# a\n", "# b\n"), "# a\n# b\n");
+        assert_eq!(add("# a", "# b"), "# a\n# b");
+        assert_eq!(add("# a", ""), "# a");
     }
 
     #[test]

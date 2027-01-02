@@ -1,0 +1,32 @@
+---
+source: crates/tf-commands/src/registry.rs
+---
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`features.editCode`: replace one piece of the `features.fea` text of a source.",
+  "properties": {
+    "find": {
+      "description": "The exact text to replace, which must occur once. Empty: add `replace` at the end, on a\nnew line.",
+      "type": "string"
+    },
+    "replace": {
+      "description": "The text to put there; empty deletes what was found.",
+      "type": "string"
+    },
+    "source": {
+      "description": "The source; `null` means the default source.",
+      "type": [
+        "integer",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "find",
+    "replace",
+    "source"
+  ],
+  "title": "FeaturesEditCode",
+  "type": "object"
+}

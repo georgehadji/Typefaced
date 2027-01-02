@@ -6,6 +6,20 @@ source: crates/tf-commands/src/registry.rs
   "additionalProperties": false,
   "description": "`query.features`: the `features.fea` text of one source.",
   "properties": {
+    "firstLine": {
+      "description": "The first line to return, counted from 1; `null` starts at the first.",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "lastLine": {
+      "description": "The last line to return; `null` goes on to the end.",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
     "source": {
       "description": "The source; `null` means the default source.",
       "type": [
@@ -15,6 +29,8 @@ source: crates/tf-commands/src/registry.rs
     }
   },
   "required": [
+    "firstLine",
+    "lastLine",
     "source"
   ],
   "title": "QueryFeatures",

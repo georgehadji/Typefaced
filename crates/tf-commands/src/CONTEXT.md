@@ -6,8 +6,8 @@ Up: [tf-commands/CONTEXT.md](../CONTEXT.md).
 |---|---|
 | `lib.rs` | Crate root: the `catalog!` macro that declares a catalog enum and its id enum from one list; `AppInfo { name, version }`, the type exported to TypeScript today |
 | `build.rs` | What `export.build` tells a client: `Stage` and `Progress` while it runs, the `BuildReport` at the end |
-| `command.rs` | The 32 commands (`Command`, `CommandId`) and their payload DTOs: `u32` id newtypes, transforms, kerning pairs, `fontinfo` values. `Command::kind` makes `doc.saveAs` and `export.build` with `overwrite` destructive |
-| `query.rs` | The 7 queries (`Query`, `QueryId`), their payloads and their response DTOs (`FontSummary`, `GlyphPage`, `GlyphDetail`, `Kerning`, `Features`, `Findings`), and `QueryResponse`, any of them |
+| `command.rs` | The 33 commands (`Command`, `CommandId`) and their payload DTOs: `u32` id newtypes, transforms, kerning pairs, `fontinfo` values. `Command::kind` makes `doc.saveAs` and `export.build` with `overwrite` destructive |
+| `query.rs` | The 8 queries (`Query`, `QueryId`), their payloads and their response DTOs (`FontSummary`, `GlyphPage`, `GlyphDetail`, `Kerning`, `Features`, `Findings`, `ShapedText`), and `QueryResponse`, any of them |
 | `registry.rs` | One `Descriptor` per command and query (title, description, example, kind, workspaces, AI exposure, parallel safety); the `fontinfo.plist` keys `font.setInfo` accepts; the strict JSON Schema of each payload (every field required, optional fields nullable, no keyword that Claude's strict tool schemas refuse); the schema snapshot test |
 | `error.rs` | `CommandError` and `ErrorCode`: every stable `E_*` code |
 | `packed.rs` | `PackedOutline` and the binary codecs of packed outlines and `glyph.movePoints`: little-endian, validated, never panic; the shared point-flag check (also `Point::validate`), the open bit only on a line point that starts a contour |

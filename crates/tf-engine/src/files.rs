@@ -15,12 +15,15 @@ use tf_ports::{FontRepository, Format, PortError, SessionId};
 
 use crate::build::BuildService;
 use crate::map::model_error;
+use crate::shape::ShapeService;
 
 /// What the actor knows about the document's files.
 pub(crate) struct Files {
     pub repository: Option<Arc<dyn FontRepository>>,
     /// Runs `export.build`.
     pub builder: Option<Arc<dyn BuildService>>,
+    /// Runs `shape.test`.
+    pub shaper: Option<Arc<dyn ShapeService>>,
     /// The repository's session for the document's file; `None` for a new document. While
     /// `detached` is set it is the session of the file the journal started from: it still
     /// gives `doc.saveAs` the file names and the files the model does not know.

@@ -41,6 +41,7 @@ use crate::journal::{self, Header, Initial, JournalError, Op, Record, Replayed, 
 use crate::patch;
 use crate::query;
 use crate::reduce::Event;
+use crate::shape::{self, ShapeJob, ShapeService};
 
 /// Milliseconds for [`ExecCtx::at_ms`].
 pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
@@ -68,6 +69,7 @@ pub struct Engine {
     clock: Clock,
     repository: Option<Arc<dyn FontRepository>>,
     builder: Option<Arc<dyn BuildService>>,
+    shaper: Option<Arc<dyn ShapeService>>,
 }
 
 /// A document [`Engine::create`] or [`Engine::recover`] opened.
@@ -98,6 +100,7 @@ impl Engine {
             clock: Arc::new(clock),
             repository: None,
             builder: None,
+            shaper: None,
         }
     }
 
@@ -112,6 +115,13 @@ impl Engine {
     #[must_use]
     pub fn with_builder(mut self, builder: Arc<dyn BuildService>) -> Self {
         self.builder = Some(builder);
+        self
+    }
+
+    /// This engine with `shaper` for `shape.test`.
+    #[must_use]
+    pub fn with_shaper(mut self, shaper: Arc<dyn ShapeService>) -> Self {
+        self.shaper = Some(shaper);
         self
     }
 
@@ -191,6 +201,7 @@ impl Engine {
         let files = Files {
             repository: self.repository.clone(),
             builder: self.builder.clone(),
+            shaper: self.shaper.clone(),
             session,
             detached: None,
             based: source.is_none(),
@@ -272,6 +283,7 @@ impl Engine {
         let mut files = Files {
             repository: self.repository.clone(),
             builder: self.builder.clone(),
+            shaper: self.shaper.clone(),
             session,
             detached: None,
             // A save elsewhere ends it.
@@ -372,7 +384,8 @@ impl DocHandle {
 
     /// Answers a query, on the caller's thread. Without a sandbox it reads the [`snapshot`]
     /// and sends no message. With one it asks the actor for the sandbox's state, so it sees
-    /// what was changed there. `query.diff` names its own sandbox ([`DocHandle::diff`]).
+    /// what was changed there. `query.diff` names its own sandbox ([`DocHandle::diff`]), and
+    /// `shape.test` always asks the actor, which knows where the document's file is.
     ///
     /// [`snapshot`]: DocHandle::snapshot
     pub fn query(
@@ -382,6 +395,16 @@ impl DocHandle {
     ) -> Result<QueryResponse, CommandError> {
         if let Query::Diff(p) = query {
             return self.diff(p.sandbox).map(QueryResponse::Diff);
+        }
+        if let Query::ShapeTest(query) = query {
+            let (state, source, service) =
+                self.ask(|reply| Message::ShapeInput { sandbox, reply })??;
+            let job = ShapeJob {
+                state: &state,
+                source: source.as_deref().map(Path::new),
+                query,
+            };
+            return shape::run(service.as_deref(), job).map(QueryResponse::Shaped);
         }
         let state = match sandbox {
             None => self.snapshot(),
@@ -531,6 +554,9 @@ fn unexpected() -> CommandError {
     )
 }
 
+/// The state to shape, the document's file and the service.
+type ShapeInput = (Arc<DocState>, Option<String>, Option<Arc<dyn ShapeService>>);
+
 enum Message {
     Call {
         op: Op,
@@ -543,6 +569,10 @@ enum Message {
     SandboxState {
         sandbox: SandboxId,
         reply: Sender<Result<Arc<DocState>, CommandError>>,
+    },
+    ShapeInput {
+        sandbox: Option<SandboxId>,
+        reply: Sender<Result<ShapeInput, CommandError>>,
     },
     Subscribe {
         reply: Sender<Receiver<EngineEvent>>,
@@ -584,12 +614,14 @@ impl Actor {
                     let _ = reply.send(diff);
                 }
                 Message::SandboxState { sandbox, reply } => {
-                    let state = if self.files.closed {
-                        Err(files::closed())
-                    } else {
-                        self.document.sandbox_state(sandbox).cloned()
-                    };
-                    let _ = reply.send(state);
+                    let _ = reply.send(self.state_of(Some(sandbox)));
+                }
+                Message::ShapeInput { sandbox, reply } => {
+                    let input = self.state_of(sandbox).map(|state| {
+                        let files = &self.files;
+                        (state, files.path.clone(), files.shaper.clone())
+                    });
+                    let _ = reply.send(input);
                 }
                 Message::Subscribe { reply } => {
                     // Unbounded: a subscriber that stops reading grows its queue, but the
@@ -608,6 +640,16 @@ impl Actor {
             (&self.files.repository, self.files.session.take())
         {
             repository.close(session);
+        }
+    }
+
+    fn state_of(&self, sandbox: Option<SandboxId>) -> Result<Arc<DocState>, CommandError> {
+        if self.files.closed {
+            return Err(files::closed());
+        }
+        match sandbox {
+            None => Ok(Arc::clone(self.document.state())),
+            Some(sandbox) => self.document.sandbox_state(sandbox).cloned(),
         }
     }
 

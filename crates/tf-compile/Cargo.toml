@@ -16,6 +16,8 @@ layer = "adapter"
 fontc = { version = "=3.0.0", default-features = false, features = ["rayon"] }
 # The feature-file parser fontc uses: the include check must read a file the same way (F7).
 fea-rs = "=3.0.0"
+# Names the error of fontc that holds what is wrong with feature code, and where.
+fontbe = "=3.0.0"
 # The versions in fontc's tree. write-fonts re-exports read-fonts as `read`.
 kurbo = { workspace = true }
 # `ufoz`: the sources of the temporary project are zipped UFOs.

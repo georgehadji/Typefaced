@@ -852,6 +852,10 @@ flowchart LR
 - **Debounce** + **content-addressed cache** — rebuild only when features, metrics, kerning or the cmap change.
 - **Adapter** — harfrust.
 
+**As built in M3.** Part 2 compiles a whole TTF of one source with fontc (Inria Sans: about 60 ms with
+the shaping) and keeps the last one. It is the engine's `ShapeService` for `shape.test`. Part 1, the
+layout-only font, comes with the live preview in M4.
+
 **Notes.** A spike compares building with fontc's crates in-core against the npm `build-shaper-font` package (Apache-2.0). In-core is preferred: one pipeline, testable headlessly.
 
 ### 5.15 `tf-qa` — quality assurance
@@ -1763,7 +1767,7 @@ The ADRs themselves live in [docs/adr/](adr/README.md).
 | Kerning | `kerning.setPairs(pairs)`, `kerning.removePairs` | M | ✓ |
 | | `kerning.setGroup(side, name, members)` | M | ✓ |
 | | `kerning.autoKern(params, pairs)` | M | ✓ |
-| Features | `features.setCode(text)` | M | ✓ |
+| Features | `features.setCode(text)`, `features.editCode(find, replace)` | M | ✓ |
 | | `features.addRule(rule)`, `features.removeRule(id)` | M | ✓ |
 | Font info | `font.setInfo(fields)`, `font.setLicense(preset \| custom)` | M | ✓ |
 | Designspace | `axis.add \| update \| remove`, `source.add \| remove`, `instance.add \| remove`, `rule.add` | M | ✓ |
@@ -1780,7 +1784,7 @@ The ADRs themselves live in [docs/adr/](adr/README.md).
 | QA | `qa.fix(findingId)` | M | ✓ |
 | Queries | `query.fontSummary`, `query.listGlyphs(filter, offset)`, `query.getGlyph(id, fields)` | Q | ✓ |
 | | `query.metrics(glyphs)`, `query.kerning(pairs)`, `query.features`, `query.qaFindings(profile)` | Q | ✓ |
-| | `shape.test(text, features)` | Q | ✓ |
+| | `shape.test(text, features, source)` | Q | ✓ |
 | | `render.proof(kind, text, size)` → PNG | Q | ✓ |
 | | `query.diff(sandbox)` | Q | — (UI) |
 | QA (run) | `qa.run(profile)` | Q | ✓ |

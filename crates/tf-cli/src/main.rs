@@ -34,8 +34,10 @@ use tf_commands::build::BuildReport;
 use tf_commands::command::{DocClose, DocFormat, DocOpen, DocSaveAs, ExportBuild, ExportOptions};
 use tf_commands::query::{ExportProfile, QueryFontSummary, Severity};
 use tf_commands::{Command, CommandError, Query};
+use tf_compile::Compiler;
 use tf_engine::{Created, Engine, Event, ExecCtx, MemoryJournal, Origin};
 use tf_io::Repository;
+use tf_shape::Shaper;
 
 use export::Exporter;
 
@@ -170,7 +172,9 @@ fn lock_folder() -> Option<PathBuf> {
 
 fn engine(work: &Path) -> Engine {
     let repository = Repository::new(work, lock_folder(), env!("CARGO_PKG_VERSION"));
-    Engine::new().with_repository(Arc::new(repository))
+    Engine::new()
+        .with_repository(Arc::new(repository))
+        .with_shaper(Arc::new(Shaper::new(Box::new(Compiler::default()))))
 }
 
 /// `doc.open`, without a journal file (an in-memory store).

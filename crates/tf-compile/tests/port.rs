@@ -69,6 +69,18 @@ fn from(source: &Path) -> CompileRequest {
     }
 }
 
+#[test]
+fn a_temporary_folder_that_cannot_be_made_is_an_io_error_without_its_path() {
+    let temp = TempDir::new().unwrap();
+    let gone = temp.path().join("gone");
+    let font = load(&min_ufo());
+    let result = Compiler::with_temp(gone).compile_ttf(&font, &CompileRequest::default());
+    let error = result.unwrap_err();
+    assert_eq!(error.code, "E_IO");
+    let name = temp.path().file_name().unwrap().to_str().unwrap();
+    assert!(!error.message.contains(name), "{error}");
+}
+
 /// Runs `job` with a compiler whose temporary folder must be empty afterwards.
 fn clean<T>(job: impl FnOnce(&Compiler) -> T) -> T {
     let temp = TempDir::new().unwrap();

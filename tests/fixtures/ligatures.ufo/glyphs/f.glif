@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Stem, bar and hook in one contour; counter-clockwise. -->
+<glyph name="f" format="2">
+  <advance width="300"/>
+  <unicode hex="0066"/>
+  <outline>
+    <contour>
+      <point x="90" y="0" type="line"/>
+      <point x="170" y="0" type="line"/>
+      <point x="170" y="420" type="line"/>
+      <point x="270" y="420" type="line"/>
+      <point x="270" y="490" type="line"/>
+      <point x="170" y="490" type="line"/>
+      <point x="170" y="590" type="line"/>
+      <point x="170" y="640"/>
+      <point x="190" y="660"/>
+      <point x="230" y="660" type="curve"/>
+      <point x="290" y="660" type="line"/>
+      <point x="290" y="730" type="line"/>
+      <point x="230" y="730" type="line"/>
+      <point x="140" y="730"/>
+      <point x="90" y="680"/>
+      <point x="90" y="590" type="curve"/>
+      <point x="90" y="490" type="line"/>
+      <point x="30" y="490" type="line"/>
+      <point x="30" y="420" type="line"/>
+      <point x="90" y="420" type="line"/>
+    </contour>
+  </outline>
+</glyph>

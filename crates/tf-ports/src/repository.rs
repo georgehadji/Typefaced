@@ -3,6 +3,7 @@
 //! stamps, work folders); the engine only holds a [`SessionId`].
 
 use std::fmt;
+use std::path::Path;
 
 use tf_model::Font;
 
@@ -57,6 +58,26 @@ impl PortError {
             message: message.into(),
         }
     }
+
+    /// This error with a message that does not name the absolute path `folder`: paths in it
+    /// become relative. For a folder that is gone, and for a reader who must not learn it.
+    #[must_use]
+    pub fn without_folder(mut self, folder: &Path) -> Self {
+        // A root names nothing, and a relative path can be a word of the message.
+        if !folder.is_absolute() || folder.file_name().is_none() {
+            return self;
+        }
+        let plain = folder.display().to_string();
+        // As `{:?}` writes it, without the quotes.
+        let escaped = format!("{plain:?}").trim_matches('"').to_owned();
+        for folder in [escaped, plain] {
+            for separator in ["\\\\", "\\", "/"] {
+                self.message = self.message.replace(&format!("{folder}{separator}"), "");
+            }
+            self.message = self.message.replace(&folder, ".");
+        }
+        self
+    }
 }
 
 impl fmt::Display for PortError {
@@ -109,5 +130,19 @@ mod tests {
     fn a_port_error_shows_its_code_first() {
         let error = PortError::new("E_TARGET_EXISTS", "a.ufo exists");
         assert_eq!(error.to_string(), "E_TARGET_EXISTS: a.ufo exists");
+    }
+
+    #[test]
+    fn a_message_without_a_folder_has_relative_paths() {
+        let folder = std::env::temp_dir().join("it's private");
+        let file = folder.join("a.ufo");
+        let message = format!("{} and {file:?} in {folder:?}: no", file.display());
+        let error = PortError::new("E_IO", message).without_folder(&folder);
+        assert_eq!(error.message, r#"a.ufo and "a.ufo" in ".": no"#);
+
+        let root = folder.ancestors().last().unwrap();
+        for kept in [Path::new(""), Path::new("no"), root] {
+            assert_eq!(error.clone().without_folder(kept), error);
+        }
     }
 }

@@ -21,6 +21,7 @@ pure: no I/O, no async runtime, no Tauri. Dependencies point inward only
 | `tf-platform/` | adapter | [CONTEXT.md](tf-platform/CONTEXT.md): OS services: the per-user data folder, the AI settings with their kill switch, the audit log, the native dialogs for the API key |
 | `tf-ports/` | application | [CONTEXT.md](tf-ports/CONTEXT.md): the ports adapters implement (`JournalStore`, `FontRepository`, `FontCompiler`, `Hinter`, `Woff2Codec`, `OutputSink`, `AuditLog`) |
 | `tf-qa/` | application | [CONTEXT.md](tf-qa/CONTEXT.md): checks of a font before an export (`qa.run`), and the component and number rules `tf-compile` shares |
+| `tf-shape/` | adapter | [CONTEXT.md](tf-shape/CONTEXT.md): sets text with a compiled font through harfrust; the engine's service for `shape.test` |
 | `tf-interp/` | domain | [CONTEXT.md](tf-interp/CONTEXT.md): instances of a designspace as static fonts through the OpenType variation model, and the compatibility check of masters |
 | `tf-geometry/` | domain | [CONTEXT.md](tf-geometry/CONTEXT.md): geometry kernel on packed outlines (hit testing, point edits) |
 | `tf-wasm/` | driver | [CONTEXT.md](tf-wasm/CONTEXT.md): WebAssembly facade over `tf-geometry` for the UI |

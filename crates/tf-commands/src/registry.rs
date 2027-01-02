@@ -373,6 +373,15 @@ pub fn command(id: CommandId) -> Descriptor {
             "Replace the OpenType feature code (features.fea) of one source.",
             r#"{"id":"features.setCode","args":{"source":null,"text":"languagesystem DFLT dflt;\n"}}"#,
         ),
+        C::FeaturesEditCode => entry(
+            s,
+            M,
+            WORKBENCH,
+            true,
+            "Edit feature code",
+            "Replace one piece of the OpenType feature code (features.fea) of one source. find must occur exactly once: include enough of the text around it. An empty find adds the text at the end.",
+            r#"{"id":"features.editCode","args":{"source":null,"find":"sub f i by f_i;","replace":"sub f i by f_i;\n  sub f l by f_l;"}}"#,
+        ),
         C::ExportBuild => entry(
             s,
             E,
@@ -433,8 +442,17 @@ pub fn query(id: QueryId) -> Descriptor {
             BOTH,
             true,
             "Feature code",
-            "The OpenType feature code (features.fea) of one source.",
-            r#"{"id":"query.features","args":{"source":null}}"#,
+            "The OpenType feature code (features.fea) of one source, or some lines of it, with the number of lines of the whole.",
+            r#"{"id":"query.features","args":{"source":null,"firstLine":1,"lastLine":200}}"#,
+        ),
+        Qu::ShapeTest => entry(
+            s,
+            Q,
+            BOTH,
+            true,
+            "Shape text",
+            "Compile one source as it is now and set a line of text with it, as an application would: the glyphs, in order, with their positions. Use it to prove that feature code and kerning work. If the source does not compile, error says why, with the line of the feature code.",
+            r#"{"id":"shape.test","args":{"text":"office","features":["liga","-kern"],"source":null}}"#,
         ),
         Qu::Diff => entry(
             s,
@@ -673,12 +691,12 @@ mod tests {
     }
 
     #[test]
-    fn the_catalog_has_32_commands_and_7_queries_with_unique_ids() {
+    fn the_catalog_has_33_commands_and_8_queries_with_unique_ids() {
         let ids: HashSet<&str> = all().iter().map(|(d, _)| d.id).collect();
 
-        assert_eq!(CommandId::ALL.len(), 32);
-        assert_eq!(QueryId::ALL.len(), 7);
-        assert_eq!(ids.len(), 39);
+        assert_eq!(CommandId::ALL.len(), 33);
+        assert_eq!(QueryId::ALL.len(), 8);
+        assert_eq!(ids.len(), 41);
     }
 
     #[test]
@@ -758,7 +776,7 @@ mod tests {
                 | C::GlyphInsertPoint
                 | C::GlyphDeletePoints
                 | C::GlyphToggleSmooth => (Kind::M, false, BOTH),
-                C::FeaturesSetCode => (Kind::M, true, WORKBENCH),
+                C::FeaturesSetCode | C::FeaturesEditCode => (Kind::M, true, WORKBENCH),
                 C::GlyphCreate
                 | C::GlyphRename
                 | C::GlyphDuplicate
@@ -790,6 +808,7 @@ mod tests {
                 | QueryId::GetGlyph
                 | QueryId::Kerning
                 | QueryId::Features
+                | QueryId::ShapeTest
                 | QueryId::QaRun => true,
             };
             let d = query(id);

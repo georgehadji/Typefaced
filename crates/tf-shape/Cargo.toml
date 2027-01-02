@@ -1,0 +1,32 @@
+[package]
+name = "tf-shape"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Text shaping adapter: sets text with a compiled font through harfrust, and answers shape.test (implementation plan §5.14)"
+
+[package.metadata.typefaced]
+layer = "adapter"
+
+[dependencies]
+# Pinned like the other font crates: it must use the read-fonts of fontc's tree (ADR-0006).
+harfrust = "=0.16.2"
+tf-commands = { path = "../tf-commands" }
+# The `ShapeService` the shaper implements.
+tf-engine = { path = "../tf-engine" }
+# One source of a designspace as a font of its own.
+tf-interp = { path = "../tf-interp" }
+tf-model = { path = "../tf-model" }
+tf-ports = { path = "../tf-ports" }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3.27"
+# The real compiler and repository, for `tests/`.
+tf-compile = { path = "../tf-compile" }
+tf-io = { path = "../tf-io" }
+
+[lints]
+workspace = true

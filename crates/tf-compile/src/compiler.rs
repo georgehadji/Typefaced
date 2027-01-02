@@ -42,21 +42,23 @@ impl Compiler {
         font: &Font,
         request: &CompileRequest,
         then: impl FnOnce(Vec<u8>, &Path) -> Result<T, CompileError>,
-    ) -> Result<T, CompileError> {
+    ) -> Result<T, PortError> {
+        let folder = TempDir::with_prefix_in("typefaced-", &self.temp)
+            .map_err(|e| PortError::from(CompileError::from(e)).without_folder(&self.temp))?;
         // The checks as well: the parser of feature code panics on some broken files. What is
         // borrowed here is only read.
         capture_panic(AssertUnwindSafe(|| {
-            let folder = TempDir::with_prefix_in("typefaced-", &self.temp)?;
             let font = checked(font, request, folder.path())?;
             let source = tf_io::write_scratch(&font, folder.path())?;
             then(generate(&Input::new(&source)?)?, &source)
         }))
+        .map_err(|error| PortError::from(error).without_folder(folder.path()))
     }
 }
 
 impl FontCompiler for Compiler {
     fn compile_ttf(&self, font: &Font, request: &CompileRequest) -> Result<Vec<u8>, PortError> {
-        Ok(self.compile(font, request, |ttf, _| Ok(ttf))?)
+        self.compile(font, request, |ttf, _| Ok(ttf))
     }
 
     fn compile_otf(&self, font: &Font, request: &CompileRequest) -> Result<Vec<u8>, PortError> {
@@ -64,9 +66,9 @@ impl FontCompiler for Compiler {
             let reason = "an OTF is made from one source, not from a designspace";
             return Err(CompileError::Transplant(reason.into()).into());
         }
-        Ok(self.compile(font, request, |ttf, ufo| {
+        self.compile(font, request, |ttf, ufo| {
             ttf_to_otf(&ttf, &SourceOutlines::from_ufo(ufo)?)
-        })?)
+        })
     }
 
     fn version(&self) -> String {

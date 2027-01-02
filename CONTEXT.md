@@ -54,6 +54,7 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | Geometry kernel (hit testing, point edits) | `crates/tf-geometry/src/lib.rs` → `crates/tf-wasm/src/lib.rs` → `packages/geometry-wasm` |
 | Instances of a designspace, master compatibility | `crates/tf-interp/src/instance.rs` (a static font) → `glyphs.rs`, `kerning.rs`, `info.rs`, `rules.rs` → `model.rs` (master weights); `compat.rs` (what stops a glyph) |
 | Checks before an export (`qa.run`) | `crates/tf-qa/src/lib.rs` (`CHECKS`) → `glyphs.rs`, `names.rs`, `designspace.rs`; rules shared with `tf-compile`: `export/` |
+| Shaping a text with a document or sandbox (`shape.test`) | `crates/tf-shape/src/shaper.rs`; the trait and its dispatch in `crates/tf-engine/src/shape.rs` |
 | Export pipeline (profiles, stages, cancel, file names, build report) | `crates/tf-build/src/build.rs`, `plan.rs`, `names.rs` and `report.rs`; the tools behind it are the ports in `crates/tf-ports/src/`; the command `export.build` in `crates/tf-engine/src/build.rs`; the wiring in `crates/tf-cli/src/export.rs` |
 | UI code | `apps/desktop/src/` |
 | Repository gates (layering, licenses, coverage, corpus) | `xtask/src/` |
@@ -139,6 +140,9 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `crates/tf-qa/src/` | [CONTEXT.md](crates/tf-qa/src/CONTEXT.md) | The list of checks and the checks |
 | `crates/tf-qa/src/export/` | [CONTEXT.md](crates/tf-qa/src/export/CONTEXT.md) | Component and number rules, shared with `tf-compile` |
 | `crates/tf-qa/tests/` | [CONTEXT.md](crates/tf-qa/tests/CONTEXT.md) | One font per check; corpus families |
+| `crates/tf-shape/` | [CONTEXT.md](crates/tf-shape/CONTEXT.md) | Text shaping crate (adapter layer): harfrust, `shape.test` |
+| `crates/tf-shape/src/` | [CONTEXT.md](crates/tf-shape/src/CONTEXT.md) | The shape function, the service |
+| `crates/tf-shape/tests/` | [CONTEXT.md](crates/tf-shape/tests/CONTEXT.md) | `shape.test` with the real compiler |
 | `crates/tf-wasm/` | [CONTEXT.md](crates/tf-wasm/CONTEXT.md) | WebAssembly facade crate over `tf-geometry` (driver layer) |
 | `crates/tf-wasm/src/` | [CONTEXT.md](crates/tf-wasm/src/CONTEXT.md) | The exported WASM functions |
 | `docs/` | [CONTEXT.md](docs/CONTEXT.md) | Research, implementation plan, third-party notices |
@@ -164,7 +168,7 @@ version over typed IPC, its shell exposes the AI egress commands, and `packages/
 | `tests/ci/` | [CONTEXT.md](tests/ci/CONTEXT.md) | Checks of built fonts with OTS, `ttx` and fontspector |
 | `tests/differential/` | [CONTEXT.md](tests/differential/CONTEXT.md) | Compares our fonts with fontmake's |
 | `tests/corpus/` | [CONTEXT.md](tests/corpus/CONTEXT.md) | Pinned, downloaded font corpus |
-| `tests/fixtures/` | [CONTEXT.md](tests/fixtures/CONTEXT.md) | Small committed fonts; also covers `min.ufo/` |
+| `tests/fixtures/` | [CONTEXT.md](tests/fixtures/CONTEXT.md) | Small committed fonts; also covers `min.ufo/` and `ligatures.ufo/` |
 | `vendor/` | [CONTEXT.md](vendor/CONTEXT.md) | Changed copies of third-party crates, outside the workspace |
 | `vendor/linesweeper/` | [CONTEXT.md](vendor/linesweeper/CONTEXT.md) | linesweeper 0.4.0 with four fixes: what changed and why |
 | `vendor/linesweeper/src/` | [CONTEXT.md](vendor/linesweeper/src/CONTEXT.md) | The library: entry points, topology, output positions |
@@ -335,6 +339,7 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   │   ├── doc.saveAs.snap
 │   │   │   │   ├── doc.undo.snap
 │   │   │   │   ├── export.build.snap
+│   │   │   │   ├── features.editCode.snap
 │   │   │   │   ├── features.setCode.snap
 │   │   │   │   ├── font.setInfo.snap
 │   │   │   │   ├── font.setVerticalMetrics.snap
@@ -365,7 +370,8 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   │   ├── query.fontSummary.snap
 │   │   │   │   ├── query.getGlyph.snap
 │   │   │   │   ├── query.kerning.snap
-│   │   │   │   └── query.listGlyphs.snap
+│   │   │   │   ├── query.listGlyphs.snap
+│   │   │   │   └── shape.test.snap
 │   │   │   ├── build.rs
 │   │   │   ├── command.rs
 │   │   │   ├── error.rs
@@ -432,7 +438,8 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── patch.rs
 │   │   │   ├── query.rs
 │   │   │   ├── recovery.rs
-│   │   │   └── sandbox.rs
+│   │   │   ├── sandbox.rs
+│   │   │   └── shape.rs
 │   │   ├── tests/saved_files.rs
 │   │   └── Cargo.toml
 │   ├── tf-geometry/
@@ -565,6 +572,12 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   │   ├── checks.rs
 │   │   │   └── corpus.rs
 │   │   └── Cargo.toml
+│   ├── tf-shape/
+│   │   ├── src/
+│   │   │   ├── lib.rs
+│   │   │   └── shaper.rs
+│   │   ├── tests/shape_test.rs
+│   │   └── Cargo.toml
 │   └── tf-wasm/
 │       ├── src/lib.rs
 │       └── Cargo.toml
@@ -671,18 +684,32 @@ generates this block; never edit it by hand. Not shown because git ignores them:
 │   │   ├── requirements.in
 │   │   ├── requirements.txt
 │   │   └── test_compare_tables.py
-│   └── fixtures/min.ufo/
-│       ├── glyphs/
-│       │   ├── A_.glif
-│       │   ├── A_acute.glif
-│       │   ├── O_.glif
-│       │   ├── _notdef.glif
-│       │   ├── acute.glif
-│       │   ├── contents.plist
-│       │   └── space.glif
-│       ├── fontinfo.plist
-│       ├── layercontents.plist
-│       └── metainfo.plist
+│   └── fixtures/
+│       ├── ligatures.ufo/
+│       │   ├── glyphs/
+│       │   │   ├── _notdef.glif
+│       │   │   ├── contents.plist
+│       │   │   ├── f.glif
+│       │   │   ├── f_i.glif
+│       │   │   ├── f_l.glif
+│       │   │   ├── i.glif
+│       │   │   ├── l.glif
+│       │   │   └── space.glif
+│       │   ├── fontinfo.plist
+│       │   ├── layercontents.plist
+│       │   └── metainfo.plist
+│       └── min.ufo/
+│           ├── glyphs/
+│           │   ├── A_.glif
+│           │   ├── A_acute.glif
+│           │   ├── O_.glif
+│           │   ├── _notdef.glif
+│           │   ├── acute.glif
+│           │   ├── contents.plist
+│           │   └── space.glif
+│           ├── fontinfo.plist
+│           ├── layercontents.plist
+│           └── metainfo.plist
 ├── vendor/linesweeper/
 │   ├── src/
 │   │   ├── curve/

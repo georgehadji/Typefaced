@@ -35,8 +35,9 @@ pub enum CompileError {
     /// source describes: all of them, each with a fix. fontc did not run.
     #[error("{}", preflight::summary(.0))]
     Preflight(Vec<Finding>),
-    /// fontc could not read or compile the source.
-    #[error(transparent)]
+    /// fontc could not read or compile the source. For feature code the text has the line and
+    /// column of each problem, which fontc's own text only counts.
+    #[error("{}", fontc_text(.0))]
     Fontc(#[from] fontc::Error),
     /// fontc panicked. fontc 3.0.0 does this on some inputs it does not support,
     /// such as a designspace 5 discrete axis.
@@ -70,6 +71,21 @@ pub enum CompileError {
     /// The temporary folder cannot be made or written.
     #[error("cannot write the temporary project: {0}")]
     Temp(#[from] std::io::Error),
+}
+
+/// The most problems in feature code that an error lists.
+const MAX_FEATURE_ERRORS: usize = 10;
+
+fn fontc_text(error: &fontc::Error) -> String {
+    if let fontc::Error::Backend(fontbe::error::Error::FeaCompileError(feature)) = error
+        && let Some(problems) = feature.diagnostics()
+    {
+        let mut problems = problems.clone();
+        problems.set_max_to_print(MAX_FEATURE_ERRORS);
+        // Its `Display` adds colours when the program runs in a terminal; its `Debug` does not.
+        return format!("{error}\n{problems:?}");
+    }
+    error.to_string()
 }
 
 /// Choices for a compile; the defaults are the strict ones.

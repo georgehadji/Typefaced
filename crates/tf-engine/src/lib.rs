@@ -34,6 +34,7 @@ pub mod query;
 mod recovery;
 pub mod reduce;
 mod sandbox;
+mod shape;
 
 pub use build::{BuildJob, BuildService};
 pub use ctx::{ExecCtx, Origin, Revision, TxnId};
@@ -42,3 +43,4 @@ pub use engine::{Created, DocHandle, Engine, EngineEvent};
 pub use history::{CoalesceKey, DEFAULT_CAP, History};
 pub use journal::{JournalError, MemoryJournal, replay};
 pub use reduce::{Event, Reduced, Touched, reduce};
+pub use shape::{ShapeJob, ShapeService};
